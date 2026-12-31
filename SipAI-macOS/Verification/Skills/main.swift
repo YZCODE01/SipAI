@@ -149,8 +149,8 @@ check("an agent's own skill is drawn under that agent alone, with no one named b
       && row("commit-msg").map { SkillListing.sharedWith($0, besides: SkillAgent.claude, listed: listed) } == []
       && row("commit-msg")?.home == .agentFolder(SkillAgent.claude))
 check("a library skill nobody has is Not in use", SkillListing.unused(rows, listed: listed).map(\.name) == ["spare"])
-check("a common-folder skill is Codex's and Kimi's",
-      row("triage")?.agents == [SkillAgent.codex, SkillAgent.kimi]
+check("a project's common-folder skill is Codex's, Kimi's and the Antigravity CLI's",
+      row("triage")?.agents == [SkillAgent.codex, SkillAgent.kimi, SkillAgent.antigravity]
       && row("triage")?.home == .common && row("triage")?.scope == .folder)
 check("a broken link is a row with the problem",
       rows.contains { $0.problems.contains(.brokenLink) && $0.name == "gone" })
@@ -169,11 +169,13 @@ check("the share hint names listed agents only",
 check("the hint: a linked skill names the others, and no folder",
       row("review-pr").flatMap { SkillListing.hint($0, under: SkillAgent.claude, listed: listed) }
         == SkillShareHint(sharedWith: [SkillAgent.codex], inCommonFolder: false))
-check("…a common-folder skill names the other of its two readers, and the common folder",
+check("…a common-folder skill names its other readers, and the common folder",
       row("triage").flatMap { SkillListing.hint($0, under: SkillAgent.codex, listed: listed) }
-        == SkillShareHint(sharedWith: [SkillAgent.kimi], inCommonFolder: true)
+        == SkillShareHint(sharedWith: [SkillAgent.kimi, SkillAgent.antigravity], inCommonFolder: true)
       && row("triage").flatMap { SkillListing.hint($0, under: SkillAgent.kimi, listed: listed) }
-        == SkillShareHint(sharedWith: [SkillAgent.codex], inCommonFolder: true))
+        == SkillShareHint(sharedWith: [SkillAgent.codex, SkillAgent.antigravity], inCommonFolder: true)
+      && row("triage").flatMap { SkillListing.hint($0, under: SkillAgent.antigravity, listed: listed) }
+        == SkillShareHint(sharedWith: [SkillAgent.codex, SkillAgent.kimi], inCommonFolder: true))
 check("…with its other reader not listed it still says where it is, and names nobody",
       row("triage").flatMap { SkillListing.hint($0, under: SkillAgent.codex, listed: [SkillAgent.claude, SkillAgent.codex]) }
         == SkillShareHint(sharedWith: [], inCommonFolder: true))
@@ -182,7 +184,8 @@ check("…and an agent's own skill, in its own folder, has no hint",
       && row("review-pr").map { SkillListing.hint($0, under: SkillAgent.claude, listed: [SkillAgent.claude]) } == .some(nil))
 check("Share With offers every other listed agent, ticked where it has the skill already",
       row("review-pr").map { SkillListing.shareTargets($0, from: SkillAgent.claude, listed: listed) }
-        == [SkillShareTarget(agent: SkillAgent.codex, has: true), SkillShareTarget(agent: SkillAgent.kimi, has: false)])
+        == [SkillShareTarget(agent: SkillAgent.codex, has: true), SkillShareTarget(agent: SkillAgent.kimi, has: false),
+            SkillShareTarget(agent: SkillAgent.antigravity, has: false)])
 check("…and nobody for a skill an agent manages itself, or a link to nothing",
       row("imagegen").map { SkillListing.shareTargets($0, from: SkillAgent.codex, listed: listed) } == []
       && rows.first { $0.problems.contains(.brokenLink) }
@@ -1321,10 +1324,16 @@ if let dir = ProcessInfo.processInfo.environment["SIPAI_SKILLS_SHAPES_DIR"] {
             try! fm.createDirectory(at: fixed.deletingLastPathComponent(), withIntermediateDirectories: true)
             try! Data(fixedForAll(s.text, folder: s.name).utf8).write(to: fixed)
         }
+        let agyProblems = SkillFormat.problems(in: s.text, readBy: SkillAgent.antigravity)
         expect[s.name] = [
             "codex": s.problems.contains { SkillFormat.skips($0, agent: SkillAgent.codex) },
             "kimi": s.problems.contains { SkillFormat.skips($0, agent: SkillAgent.kimi) },
+            "agy": agyProblems.contains { SkillFormat.skips($0, agent: SkillAgent.antigravity) },
             "fixable": fixable,
+            // What the fixes cannot mend for agy (a merge key given twice):
+            // its fixed copy is no copy agy loads.
+            "agyFixable": fixable && agyProblems.filter { SkillFormat.skips($0, agent: SkillAgent.antigravity) }
+                .allSatisfy(SkillFormat.fixable),
         ]
     }
     let data = try! JSONSerialization.data(withJSONObject: expect, options: [.sortedKeys])
@@ -1354,11 +1363,15 @@ let claudeRefused: [(what: String, name: String)] = [
     ("combining grapheme joiner", "c\u{034F}x"), ("variation selector 1", "v\u{FE00}x"),
     ("variation selector 16", "v\u{FE0F}x"), ("variation selector 17", "v\u{E0100}x"),
     ("tag character", "t\u{E0041}x"), ("private use", "p\u{E000}x"),
-    // The rest of its test: a space at either end or doubled, a colon at
-    // the start, the other default-ignorable marks and fillers, an
-    // emoji's selector or joiner where no emoji follows, and a stray or
-    // piled-up combining mark.
+    // The rest of its test: a space at either end, doubled or beside a
+    // colon, a colon at the start, the other default-ignorable marks and
+    // fillers, an emoji's selector or joiner where no emoji follows, and
+    // a stray or piled-up combining mark. A space anywhere else is read,
+    // and still offers nothing here: these folders have no `name:` to go
+    // by, and a name with a space is no command.
     ("a space at the start", " lead"), ("a space at the end", "trail "), ("two spaces in a row", "dou  ble"),
+    ("a space after a colon", "col: on"), ("a space before a colon", "col :on"),
+    ("a plain space inside", "sp ace"), ("a space after a flag", "\u{1F1EB} x"),
     ("a colon at the start", ":lead"), ("Khmer vowel inherent AA", "k\u{17B5}x"),
     ("Mongolian free variation selector", "m\u{180B}x"), ("musical null notehead", "n\u{1D159}x"),
     ("a text-style selector after a letter", "a\u{FE0F}x"), ("a joiner between Latin letters", "ab\u{200D}cd"),
@@ -1369,24 +1382,24 @@ let claudeRefused: [(what: String, name: String)] = [
     ("nine combining marks in a row", "z\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}\u{0308}\u{0309}x"),
     ("a soft-dotted i with a combining dot", "i\u{0307}x"), ("a dotless i with a mark", "\u{0131}\u{0301}x"),
 ]
-// Offered: a plain space inside, an emoji with its text-style selector,
+// Offered: an emoji with its text-style selector,
 // a keycap, a skin tone, a joined emoji sequence, a flag, a joiner or
 // non-joiner inside an Indic or Arabic word, a letter with up to eight
 // marks, a colon inside or at the end, and letters of any script.
-let claudeOffered = ["plain-name", "sp ace", "em\u{1F600}x", "ca\u{0301}x", "\u{6280}\u{80FD}", "caf\u{00E9}",
+let claudeOffered = ["plain-name", "em\u{1F600}x", "ca\u{0301}x", "\u{6280}\u{80FD}", "caf\u{00E9}",
                      "he\u{2764}\u{FE0F}x", "gear\u{2699}\u{FE0F}", "\u{00A9}\u{FE0F}x", "1\u{FE0F}\u{20E3}x", "#\u{FE0F}\u{20E3}x",
                      "k\u{1F44D}\u{1F3FB}", "fam\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}x", "\u{1F3F3}\u{FE0F}\u{200D}\u{1F308}x",
-                     "\u{1F1EB}\u{1F1F7}x", "\u{1F1EB} x", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}x",
+                     "\u{1F1EB}\u{1F1F7}x", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}x",
                      "\u{0645}\u{06CC}\u{200C}\u{062E}\u{0648}\u{0627}\u{0647}\u{0645}", "\u{0915}\u{094D}\u{200D}\u{0937}",
                      "x\u{0301}\u{0302}\u{0303}\u{0304}\u{0305}\u{0306}\u{0307}\u{0308}", "1\u{0301}x", "a\u{064E}x",
-                     "\u{0627}\u{064E}x", "\u{0915}\u{093E}", "\u{1112}\u{1161}\u{11AB}x", "a:b", "lead:", "col: on",
-                     "mid dle", "under_score", "dot.name", "\u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}"]
+                     "\u{0627}\u{064E}x", "\u{0915}\u{093E}", "\u{1112}\u{1161}\u{11AB}x", "a:b", "lead:",
+                     "under_score", "dot.name", "\u{05E9}\u{05DC}\u{05D5}\u{05DD}", "\u{0E2A}\u{0E27}\u{0E31}\u{0E2A}\u{0E14}\u{0E35}"]
 check("Claude refuses every folder name measured as not offered (\(claudeRefused.count))",
       claudeRefused.allSatisfy { ClaudeSkillNames.refusesFolderName($0.name) },
       claudeRefused.filter { !ClaudeSkillNames.refusesFolderName($0.name) }.map(\.what).joined(separator: ", "))
 check("…and offers every folder name measured as offered (\(claudeOffered.count))",
-      !claudeOffered.contains(where: ClaudeSkillNames.refusesFolderName),
-      claudeOffered.filter(ClaudeSkillNames.refusesFolderName).joined(separator: ", "))
+      !claudeOffered.contains { ClaudeSkillNames.refusesFolderName($0) },
+      claudeOffered.filter { ClaudeSkillNames.refusesFolderName($0) }.joined(separator: ", "))
 check("a name: Claude ignores gives way to the folder's name; any other is the name",
       ClaudeSkillNames.offered(frontmatterName: "dirty\u{202E}name", folder: "clean-folder") == "clean-folder"
         && ClaudeSkillNames.offered(frontmatterName: "trail ", folder: "clean-folder") == "clean-folder"
@@ -1447,6 +1460,64 @@ let codexShare = SkillShareCheck.make(skillText: shape("x", "A skill."), codexYa
 check("sharing such a skill with Claude is refused with words — the link SipAI makes takes that name",
       refusedShare.refusal == .folderName && codexShare.refusal == nil,
       "claude \(String(describing: refusedShare.refusal)), codex \(String(describing: codexShare.refusal))")
+
+// A space inside a folder's name: Claude reads the skill, and calls it by
+// its `name:` — so only one with no `name:` Claude takes goes unoffered,
+// its folder's name being no command. Dimmed whatever its `name:`, a
+// working skill could not be picked, shared or scheduled.
+let spacedFolders = ["sp ace", "mid dle", "my skill folder", "\u{1F1EB} x", "a:b c", "a b:c"]
+check("Claude reads a folder with a space inside its name: its skill is offered under a name: Claude takes",
+      spacedFolders.allSatisfy { !ClaudeSkillNames.refusesFolderName($0, frontmatterName: "clean-name") }
+        && !ClaudeSkillNames.refusesFolderName("an other", frontmatterName: "Clean_Name9")
+        && !ClaudeSkillNames.refusesFolderName("an other", frontmatterName: "p:q"),
+      spacedFolders.filter { ClaudeSkillNames.refusesFolderName($0, frontmatterName: "clean-name") }.joined(separator: ", "))
+check("…and under none with no name:, or one Claude ignores — the folder's name is no command",
+      spacedFolders.allSatisfy {
+          ClaudeSkillNames.refusesFolderName($0, frontmatterName: nil)
+              && ClaudeSkillNames.refusesFolderName($0, frontmatterName: "also spaced")
+              && ClaudeSkillNames.refusesFolderName($0, frontmatterName: "dirty\u{202E}name")
+      })
+check("a folder name Claude refuses stays refused whatever its name:",
+      [" lead", "trail ", "dou  ble", "col: on", "col :on", "a<b", ":lead", "n\u{00A0}x", "zw\u{200B}x"]
+          .allSatisfy { ClaudeSkillNames.refusesFolderName($0, frontmatterName: "clean-name") })
+check("a name: with a space anywhere gives way to the folder's name",
+      ClaudeSkillNames.offered(frontmatterName: "spaced name", folder: "clean-folder") == "clean-folder"
+        && ClaudeSkillNames.offered(frontmatterName: "My Skill Title", folder: "clean-folder") == "clean-folder"
+        && ClaudeSkillNames.offered(frontmatterName: " lead", folder: "clean-folder") == "clean-folder"
+        && ClaudeSkillNames.offered(frontmatterName: "a: b", folder: "clean-folder") == "clean-folder"
+        && ClaudeSkillNames.offered(frontmatterName: "also spaced", folder: "sp ace") == "sp ace")
+skill(namesClaude.appendingPathComponent("Two Words"), name: "two-words", description: "A space in its folder, a name of its own.")
+write(namesClaude.appendingPathComponent("No Name Here/SKILL.md"), "---\ndescription: A space in its folder, no name.\n---\n\nBody.\n")
+skill(namesClaude.appendingPathComponent("Spaced Both"), name: "spaced both", description: "A space in its folder and its name.")
+let spacedFound = SkillScan.read(roots: namesRoots)
+let spacedRows = SkillGrouping.rows(entries: SkillScan.entries(from: spacedFound), library: spacedFound, roots: namesRoots)
+func claudeRow(inFolder folder: String) -> SkillRow? {
+    spacedRows.first { $0.entries[SkillAgent.claude]?.entryPath.hasSuffix("/" + folder) == true }
+}
+check("read off a scan: a skill in a folder with a space and a name of its own is Claude's under that name, and loads",
+      claudeRow(inFolder: "Two Words")?.entries[SkillAgent.claude]?.name == "two-words"
+        && claudeRow(inFolder: "Two Words")?.notLoaded(by: SkillAgent.claude) == nil,
+      "\(String(describing: claudeRow(inFolder: "Two Words")?.entries[SkillAgent.claude]?.name)), "
+        + "\(String(describing: claudeRow(inFolder: "Two Words")?.notLoaded(by: SkillAgent.claude)))")
+check("…one with no name:, or a name: with a space too, is listed as not loaded, and the words name the space",
+      claudeRow(inFolder: "No Name Here")?.notLoaded(by: SkillAgent.claude) == .folderName
+        && claudeRow(inFolder: "Spaced Both")?.notLoaded(by: SkillAgent.claude) == .folderName
+        && SkillFormat.notLoadedSentence("Claude Code", .folderName).contains("holds a space"),
+      "\(String(describing: claudeRow(inFolder: "No Name Here")?.notLoaded(by: SkillAgent.claude))), "
+        + "\(String(describing: claudeRow(inFolder: "Spaced Both")?.notLoaded(by: SkillAgent.claude)))")
+func claudeShare(_ text: String?, folder: String, target: String = SkillAgent.claude) -> SkillShareRefusal? {
+    SkillShareCheck.make(skillText: text, codexYaml: nil, folderName: folder, target: target,
+                         writable: true, nameTaken: false).refusal
+}
+check("a share to Claude of a skill in a folder with a space goes through when its name: is one Claude takes",
+      claudeShare(shape("two-words", "A skill."), folder: "Two Words") == nil,
+      String(describing: claudeShare(shape("two-words", "A skill."), folder: "Two Words")))
+check("…and is refused with words when it has no name:, or one with a space — never for another agent",
+      claudeShare("---\ndescription: A skill.\n---\n\nDo the thing.\n", folder: "Two Words") == .folderName
+        && claudeShare(shape("also spaced", "A skill."), folder: "Two Words") == .folderName
+        && claudeShare(shape("also spaced", "A skill."), folder: "Two Words", target: SkillAgent.codex) != .folderName
+        && claudeShare(shape("also spaced", "A skill."), folder: "Two Words", target: SkillAgent.kimi) != .folderName
+        && claudeShare(shape("also spaced", "A skill."), folder: "Two Words", target: SkillAgent.antigravity) != .folderName)
 
 section("3j. A plan is made from what the folders hold now, and reaches every link")
 // Each in a home of its own under the throwaway tree. No step that bins
@@ -1582,14 +1653,22 @@ do {
           local.flatMap { SkillPlanner.plan(row: $0, agent: K, include: true, env: between.env, projectRoot: repo) }?
             .steps.count == 1)
 
-    // The common folder's other reader: on this Mac, or not.
+    // The common folder's other readers: on this Mac, or not.
     let hidden = World("hidden")
     skill(hidden.common.appendingPathComponent("tri"), name: "tri", description: "d")
     let absent = hidden.remove(hidden.row("tri")!, from: X, present: [C, X])
     check("taken from Codex out of the folder Codex and Kimi both read, with no Kimi on the Mac: Codex is its last agent, and nothing is made for a tool that is not there",
           absent?.steps == [.trash(hidden.common.appendingPathComponent("tri").path)] && absent?.keeps == [])
-    let installed = hidden.remove(hidden.row("tri")!, from: X)
-    check("…with Kimi installed, it is moved out and linked for Kimi, which the plan names as keeping it",
+    let every = hidden.remove(hidden.row("tri")!, from: X)
+    let linkedFor = [K, SkillAgent.antigravity].map {
+        SkillStep.link(at: hidden.own($0).appendingPathComponent("tri").path,
+                       target: hidden.lib.appendingPathComponent("tri").path)
+    }
+    check("…with every tool installed, it is moved out and linked for each of the others that read that folder",
+          every?.movesFiles == true && every?.keeps == [K, SkillAgent.antigravity]
+          && linkedFor.allSatisfy { every?.steps.contains($0) == true }, "\(every?.keeps ?? []) \(every?.steps ?? [])")
+    let installed = hidden.remove(hidden.row("tri")!, from: X, present: [C, X, K])
+    check("…with Kimi alone of them installed, for Kimi, which the plan names as keeping it",
           installed?.movesFiles == true && installed?.keeps == [K]
           && installed?.steps.last == .link(at: hidden.own(K).appendingPathComponent("tri").path,
                                             target: hidden.lib.appendingPathComponent("tri").path))
@@ -1724,6 +1803,166 @@ do {
 
 // MARK: - 4. The once rule
 
+section("3l. The Antigravity CLI: its folders, how it reads a SKILL.md, sharing with it")
+do {
+    let agy = SkillAgent.antigravity
+    check("agy's own folders: ~/.gemini/config/skills, and a project's .agent/skills (it has no home variable)",
+          SkillRoots.ownFolder(agent: agy, scope: .global, env: env, projectRoot: nil)?.path
+            == home.path + "/.gemini/config/skills"
+          && SkillRoots.ownFolder(agent: agy, scope: .folder, env: env, projectRoot: URL(fileURLWithPath: "/p/proj"))?.path
+            == "/p/proj/.agent/skills")
+    // A tree of its own, so section 2's rows stay as they are.
+    let agyHome = root.appendingPathComponent("agyhome", isDirectory: true)
+    let agyEnv = SkillEnvironment.resolve([:], home: agyHome)
+    let repo = root.appendingPathComponent("agywork/repo", isDirectory: true)
+    let start = repo.appendingPathComponent("pkg/sub", isDirectory: true)
+    try fm.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+    try fm.createDirectory(at: start, withIntermediateDirectories: true)
+    let planted: [(String, URL)] = [
+        ("g-own", agyHome.appendingPathComponent(".gemini/config/skills/g-own")),
+        ("g-app", agyHome.appendingPathComponent(".gemini/antigravity-cli/skills/g-app")),
+        ("g-gemini", agyHome.appendingPathComponent(".gemini/skills/g-gemini")),
+        ("g-common", agyHome.appendingPathComponent(".agents/skills/g-common")),
+        ("p-own", repo.appendingPathComponent(".agent/skills/p-own")),
+        ("p-under", repo.appendingPathComponent("_agents/skills/p-under")),
+        ("p-common", repo.appendingPathComponent(".agents/skills/p-common")),
+        ("b-common", repo.appendingPathComponent("pkg/.agents/skills/b-common")),
+        ("b-under", repo.appendingPathComponent("pkg/_agent/skills/b-under")),
+        ("below", start.appendingPathComponent("below/.agents/skills/below")),
+    ]
+    for (name, dir) in planted { skill(dir, name: name, description: "A skill.") }
+    let agyRoots = SkillRoots.scanRoots(env: agyEnv, folder: start)
+    let agyFound = SkillScan.read(roots: agyRoots)
+    let agyEntries = SkillScan.entries(from: agyFound)
+    check("agy reads its three global folders and the common one, and, in a repository, the .agents family at every level from where it starts up to the root — nothing below (measured)",
+          Set(agyEntries.filter { $0.agent == agy }.map(\.name))
+            == ["g-own", "g-app", "g-gemini", "g-common", "p-own", "p-under", "p-common", "b-common", "b-under"],
+          "\(agyEntries.filter { $0.agent == agy }.map(\.name).sorted())")
+    let agyRows = SkillGrouping.rows(entries: agyEntries, library: agyFound, roots: agyRoots)
+    func agyRow(_ name: String) -> SkillRow? { agyRows.first { $0.name == name } }
+    check("…SipAI writes in agy's own folders alone: one in agy's app folder, Gemini CLI's or another spelling is listed, not managed",
+          agyRow("g-own")?.home == .agentFolder(agy) && agyRow("p-own")?.home == .agentFolder(agy)
+          && agyRow("g-app")?.isManaged == false && agyRow("g-gemini")?.isManaged == false
+          && agyRow("p-under")?.isManaged == false && agyRow("b-under")?.isManaged == false)
+    check("…a common folder is agy's too, beside Codex and Kimi: a project's, and the global one",
+          ["p-common", "g-common"].allSatisfy { name in
+              agyRow(name)?.home == .common
+                  && [agy, SkillAgent.codex, SkillAgent.kimi].allSatisfy { agyRow(name)?.entries[$0] != nil }
+          })
+    check("…between the root and where it starts, .agents/skills is Codex's and agy's, the other spellings agy's alone",
+          agyRow("b-common")?.entries[SkillAgent.codex] != nil && agyRow("b-common")?.entries[agy] != nil
+          && agyRow("b-under")?.entries[SkillAgent.codex] == nil)
+    let onlySpelling = root.appendingPathComponent("agywork/plain/pkg", isDirectory: true)
+    skill(onlySpelling.appendingPathComponent("_agent/skills/x"), name: "x", description: "d")
+    check("a subfolder holding only one of agy's spellings holds skills, by itself or inside a repository",
+          SkillRoots.holdsSkills(onlySpelling.path, ownProject: true)
+          && SkillRoots.holdsSkills(onlySpelling.path, ownProject: false))
+    check("…and a skill there is at that subfolder's level",
+          SkillRoots.level(of: onlySpelling.appendingPathComponent("_agent/skills/x").path) == onlySpelling.path)
+
+    // How agy reads a header — every shape the harness writes, handed to
+    // agy's own listing (`live.py`): it loads exactly these.
+    let agyLoads: Set<String> = [
+        "anchor", "bang", "block-comment-end", "bom", "colon", "colon-end", "comment", "comment-after",
+        "comment-before-nested", "comment-before-value", "comment-margin", "comment-nested", "crlf", "date-name",
+        "empty-header", "escaped", "fence-space", "flow-apostrophe", "flow-tools", "folded", "indent-first",
+        "indent-under-comment", "long-name", "no-description", "no-name", "number-name", "odd-case", "ok-basic",
+        "plain", "quoted", "quoted-below", "quoted-key", "quoted-margin", "separator-end", "separator-quoted",
+        "str-tag", "tab-after-plain", "tab-in-quotes", "type-other", "url", "zero-list",
+    ]
+    func agySkips(_ text: String) -> Bool {
+        SkillFormat.problems(in: text, readBy: agy).contains { SkillFormat.skips($0, agent: agy) }
+    }
+    let wrong = shapes.filter { agySkips($0.text) == agyLoads.contains($0.name) }.map(\.name)
+    check("the rules say exactly which of the harness's shapes agy skips (its listing, measured)", wrong.isEmpty,
+          "\(wrong)")
+    func header(_ lines: String) -> String { "---\n" + lines + "---\n\nBody.\n" }
+    check("agy mends a one-line description holding a colon, and reads it whole (measured)",
+          !agySkips(header("name: a\ndescription: Use when: asked\n"))
+          && !agySkips(header("name: a\ndescription: @Use when: asked # kept\n"))
+          && !agySkips(header("name: a\ndescription: key: value: deeper\n")))
+    check("…not one carried onto the next line, opening on a quote, a bracket or a list's dash, nor a name holding one",
+          agySkips(header("name: a\ndescription: Use when: asked\n  and more\n"))
+          && agySkips(header("name: a\ndescription: 'Use it': when\n"))
+          && agySkips(header("name: a\ndescription: [x] when: asked\n"))
+          && agySkips(header("name: a\ndescription: - Use when: asked\n"))
+          && agySkips(header("name: c: d\ndescription: Fine.\n")))
+    check("agy reads a typed name or description as text, and a tagged one as the value under the tag (measured)",
+          !agySkips(header("name: true\ndescription: Fine.\n")) && !agySkips(header("name: 1.5\ndescription: 123\n"))
+          && !agySkips(header("name: a\ndescription: !!int 5\n")) && !agySkips(header("name: !x b\ndescription: d\n")))
+    check("…a tag standing on a list is no text to it", agySkips(header("name: a\ndescription: !x [a, b]\n")))
+    check("agy refuses a merge key given twice, at the top or nested; once, or one key taking a list, loads",
+          agySkips(header("name: a\ndescription: d\nb: &b {a: 1}\no: &o {c: 2}\n<<: *b\n<<: *o\n"))
+          && agySkips(header("name: a\ndescription: d\nb: &b {a: 1}\nm:\n  <<: *b\n  <<: *b\n"))
+          && !agySkips(header("name: a\ndescription: d\nb: &b {a: 1}\nm:\n  <<: *b\n  x: 1\n"))
+          && !agySkips(header("name: a\ndescription: d\nb: &b {a: 1}\no: &o {c: 2}\nm:\n  <<: [*b, *o]\n")))
+    check("…and every other agent reads a header as written",
+          SkillFormat.problems(in: header("name: a\ndescription: Use when: asked\n"), readBy: SkillAgent.kimi)
+            == SkillFormat.problems(in: header("name: a\ndescription: Use when: asked\n")))
+
+    // Sharing with agy: the fixes it needs, as it reads the header.
+    func share(_ text: String, to target: String, yaml: String? = nil, writable: Bool = true) -> SkillShareCheck {
+        SkillShareCheck.make(skillText: text, codexYaml: yaml, folderName: "c", target: target,
+                             writable: writable, nameTaken: false)
+    }
+    let colonText = header("name: c\ndescription: Use when: asked\n")
+    check("sharing with agy: a description holding a colon needs nothing there, where Kimi's copy is quoted",
+          share(colonText, to: agy).fixes.isEmpty && share(colonText, to: agy).refusal == nil
+          && share(colonText, to: SkillAgent.kimi).fixes == [.quote(["description"])])
+    check("…one agy skips is fixed for it as for the others",
+          share(header("name: c\ndescription: @mention starts it\n"), to: agy).fixes == [.quote(["description"])])
+    check("…a merge key given twice is refused, in words: which one was meant is the user's",
+          share(header("name: c\ndescription: d\nb: &b {a: 1}\nm:\n  <<: *b\n  <<: *b\n"), to: agy).refusal
+            == .cannotFix(.repeatedKey("<<")))
+    check("…Codex's only-when-called reaches agy as disable-model-invocation, which agy reads (measured)",
+          share(header("name: c\ndescription: d\n"), to: agy,
+                yaml: "policy:\n  allow_implicit_invocation: false\n").fixes == [.onlyWhenCalledInSkill])
+
+    // Taking a skill out of a project's common folder: its other readers
+    // keep it, through links of their own — agy among them where installed.
+    if let row = agyRow("p-common"), let real = row.realPath {
+        let libraryDest = SkillRoots.library(scope: .folder, env: agyEnv, projectRoot: repo)
+            .appendingPathComponent("p-common").path
+        let fromCodex = SkillPlanner.plan(row: row, agent: SkillAgent.codex, include: false, env: agyEnv,
+                                          projectRoot: repo,
+                                          present: [SkillAgent.codex, SkillAgent.kimi, agy])
+        check("taken from Codex, a common-folder skill moves to the library and Kimi and agy each get a link",
+              fromCodex?.steps == [.move(from: real, to: libraryDest),
+                                   .link(at: repo.appendingPathComponent(".kimi-code/skills/p-common").path,
+                                         target: libraryDest),
+                                   .link(at: repo.appendingPathComponent(".agent/skills/p-common").path,
+                                         target: libraryDest)],
+              "\(String(describing: fromCodex?.steps))")
+        let agyAbsent = SkillPlanner.plan(row: row, agent: SkillAgent.codex, include: false, env: agyEnv,
+                                          projectRoot: repo, present: [SkillAgent.codex, SkillAgent.kimi])
+        check("…with agy not on this Mac, no folder and no link of its own",
+              agyAbsent?.steps.contains(.link(at: repo.appendingPathComponent(".agent/skills/p-common").path,
+                                              target: libraryDest)) == false)
+    } else {
+        check("the common-folder row is there to take from", false)
+    }
+
+    // The rest of agy's rules, asked directly.
+    let fmNoSlash = SkillFrontmatter.parse(header("name: x\ndescription: d\ndisable-slash-command: true\n"))
+    check("agy's disable-slash-command is read", fmNoSlash.slashCommandOff)
+    if let own = agyEntries.first(where: { $0.agent == agy && $0.name == "g-own" }) {
+        var quiet = own
+        quiet.frontmatter.disableModelInvocation = true
+        check("agy's only-when-called is the SKILL.md's own key, which it reads (measured)",
+              SkillGrouping.fileState(of: own) == .on && SkillGrouping.fileState(of: quiet) == .userInvocableOnly)
+    }
+    check("agy has no switch of its own for a skill, as Kimi has none",
+          agyRow("g-own").map { SkillSwitchRule.refusal(row: $0, agent: agy, label: "Antigravity CLI") } != nil)
+    check("…and loads no subfolder's skill from a session started above, as Kimi loads none",
+          SkillSubfolderReach.refusal(agent: agy) == SkillSubfolderReach.refusal(agent: SkillAgent.kimi))
+    check("agy calls a skill /name, and takes several in one message",
+          SkillAgent.invocation(of: "x", agent: agy) == "/x" && !SkillAgent.oneSkillPerMessage(agy))
+    check("a /name the user typed is no load by its text alone: only agy's own note says one loaded",
+          SkillEvidenceReader.typedSkills(in: "/alpha words", agent: agy).isEmpty)
+} catch {
+    check("the Antigravity CLI's section", false, "\(error)")
+}
+
 section("4. Preloading")
 check("nothing held: every pick loads",
       SkillPreload.toLoad(picks: ["a", "b"], evidence: []) == ["a", "b"])
@@ -1800,39 +2039,56 @@ check("…a tool call answers too",
                                       turnInFlight: false), agent: SkillAgent.claude) == [.loaded(["a"])])
 
 // After a compaction: Claude re-attaches only what its own process loaded
-// and Codex drops a skill, so their picks go again. Kimi keeps the user's
-// own messages — a skill they started among them — while they fit its
-// budget for them, and its record says when they did not (measured): kept
-// whole, a Kimi pick is not sent again; trimmed, it is, like anyone's.
+// and Codex drops a skill, so their picks go again. Kimi keeps messages of
+// the user's own — a skill they started among them — and its record counts
+// the ones it kept from each end: a pick goes again exactly when the
+// message that loaded it was left out.
 func due(_ marks: [SkillTranscriptMark], _ agent: String, picks: [String] = ["a"]) -> [String] {
     SkillPreload.toLoad(picks: picks, evidence: SkillEvidenceReader.evidence(marks, agent: agent))
 }
-let summarised: [SkillTranscriptMark] = [.user(text: "x", loadedSkills: ["a"]), .compaction(keepsUserLoads: false)]
-let summarisedKept: [SkillTranscriptMark] = [.user(text: "x", loadedSkills: ["a"]), .compaction(keepsUserLoads: true)]
+func said(_ count: Int) -> [SkillTranscriptMark] { (0..<count).map { .user(text: "message \($0)", loadedSkills: []) } }
+let keptNone: SkillTranscriptMark = .compaction(keeping: (0, 0)), keptAll: SkillTranscriptMark = .compaction(keeping: (0, .max))
+let withA: SkillTranscriptMark = .user(text: "x", loadedSkills: ["a"])
+let opensWithA: SkillTranscriptMark = .user(text: "x", loadedSkills: ["a"], opensSession: true)
 check("a compaction: claude and codex send a held pick again",
-      due(summarised, SkillAgent.claude) == ["a"] && due(summarised, SkillAgent.codex) == ["a"])
+      due([withA, keptNone], SkillAgent.claude) == ["a"] && due([withA, keptNone], SkillAgent.codex) == ["a"])
 check("…kimi does not, when its record says it kept the user's messages whole",
-      due(summarisedKept, SkillAgent.kimi).isEmpty)
-check("…and does when kimi had to trim them — sent again, not left cut short under a chip saying Loaded",
-      due(summarised, SkillAgent.kimi) == ["a"])
+      due([withA, keptAll], SkillAgent.kimi).isEmpty)
 check("…a skill the MODEL loaded itself is gone after any kimi summary, kept or not",
-      due([.tool(name: "Skill", input: ["skill": "a"]), .compaction(keepsUserLoads: true)], SkillAgent.kimi) == ["a"])
-check("…what the user loaded before a kept summary is still held after a second one, and a trimmed one ends it",
-      due([.user(text: "x", loadedSkills: ["a"]), .compaction(keepsUserLoads: true),
-           .user(text: "y", loadedSkills: ["b"]), .compaction(keepsUserLoads: true)],
-          SkillAgent.kimi, picks: ["a", "b"]).isEmpty
-      && due([.user(text: "x", loadedSkills: ["a"]), .compaction(keepsUserLoads: true),
-              .compaction(keepsUserLoads: false), .user(text: "y", loadedSkills: ["b"])],
-             SkillAgent.kimi, picks: ["a", "b"]) == ["a"])
-// Kimi's own record of a summary, in the three shapes it writes (2.1.1).
-check("kimi's record: kept whole, trimmed (a head is counted), and the older shape with no count",
-      KimiSessionScanner.compactionKeepsUserMessages(["type": "context.apply_compaction", "compactedCount": 6,
-                                                      "keptUserMessageCount": 2, "summary": "s"])
-      && !KimiSessionScanner.compactionKeepsUserMessages(["type": "context.apply_compaction", "compactedCount": 21,
-                                                          "keptUserMessageCount": 9, "keptHeadUserMessageCount": 1])
-      && !KimiSessionScanner.compactionKeepsUserMessages(["type": "context.apply_compaction", "count": 4, "summary": "s"])
-      && !KimiSessionScanner.compactionKeepsUserMessages(["type": "context.apply_compaction", "compactedCount": 4,
-                                                          "keptUserMessageCount": 0, "legacyTail": true]))
+      due([.tool(name: "Skill", input: ["skill": "a"]), keptAll], SkillAgent.kimi) == ["a"])
+check("…what the user loaded before a kept summary is still held after a second one, and one that kept nothing ends it",
+      due([withA, keptAll, .user(text: "y", loadedSkills: ["b"]), keptAll], SkillAgent.kimi, picks: ["a", "b"]).isEmpty
+      && due([withA, keptAll, keptNone, .user(text: "y", loadedSkills: ["b"])], SkillAgent.kimi, picks: ["a", "b"]) == ["a"])
+// Eleven messages, of which kimi kept the first and the last five.
+let trimmed: SkillTranscriptMark = .compaction(keeping: (1, 5))
+check("a summary that left messages out: the skill the session began with is still held — sent again it would be there twice",
+      due([opensWithA] + said(10) + [trimmed], SkillAgent.kimi).isEmpty)
+check("…one a message in the middle loaded goes again, and one of the last five does not",
+      due([.user(text: "hi", loadedSkills: [], opensSession: true)] + said(4) + [withA] + said(5) + [trimmed], SkillAgent.kimi) == ["a"]
+      && due([.user(text: "hi", loadedSkills: [], opensSession: true)] + said(5) + [withA] + said(4) + [trimmed], SkillAgent.kimi).isEmpty)
+check("…read from the middle of a session, its oldest message is not taken for the first",
+      due([withA] + said(10) + [trimmed], SkillAgent.kimi) == ["a"])
+// Three summaries of one conversation, as the installed kimi made them.
+let thrice = [opensWithA] + said(10) + [trimmed, .user(text: "y", loadedSkills: [])]
+    + [.user(text: "z", loadedSkills: ["b"])] + said(4) + [.compaction(keeping: (1, 7))]
+check("a later summary chooses again among what the one before kept and what came since",
+      due(thrice, SkillAgent.kimi, picks: ["a", "b"]).isEmpty
+      && due(thrice + said(10) + [trimmed], SkillAgent.kimi, picks: ["a", "b"]) == ["b"])
+// Kimi's own record of a summary, in the shapes it writes and has written.
+func kept(_ fields: [String: Any]) -> [Int] {
+    let kept = KimiSessionScanner.keptUserMessages(fields.merging(["type": "context.apply_compaction", "summary": "s"]) { a, _ in a })
+    return [kept.first, kept.last]
+}
+check("kimi's record: every message kept, and the first and last few",
+      kept(["compactedCount": 5, "keptUserMessageCount": 2, "retentionStrategy": "head-tail-v1"]) == [0, .max]
+      && kept(["compactedCount": 27, "keptUserMessageCount": 8, "keptHeadUserMessageCount": 1,
+               "retentionStrategy": "head-tail-v1"]) == [1, 7])
+check("…nothing is claimed for an older kimi that cut the messages at the edges, for one that kept none, or at a front that was not summarised",
+      kept(["compactedCount": 21, "keptUserMessageCount": 9, "keptHeadUserMessageCount": 1]) == [0, 0]
+      && kept(["count": 4]) == [0, 0]
+      && kept(["compactedCount": 4, "keptUserMessageCount": 0, "legacyTail": true]) == [0, 0]
+      && kept(["compactedCount": 40, "keptUserMessageCount": 6, "keptHeadUserMessageCount": 2, "droppedCount": 3,
+               "retentionStrategy": "head-tail-v1"]) == [0, 4])
 check("kimi takes one skill per message; claude and codex every one a message names",
       SkillAgent.oneSkillPerMessage(SkillAgent.kimi)
       && !SkillAgent.oneSkillPerMessage(SkillAgent.claude) && !SkillAgent.oneSkillPerMessage(SkillAgent.codex))
@@ -1990,7 +2246,7 @@ let transcript = [
     user("u8", "<command-message>beta</command-message>\n<command-name>/beta</command-name>"),
     user("u9", body, meta: true),
     assistant("x3", "Fine"),
-    // A built-in command is drawn as before.
+    // A built-in command, which expands into nothing.
     user("u10", "<command-name>/mcp</command-name>\n<command-message>mcp</command-message>\n<command-args></command-args>"),
     record(["type": "system", "subtype": "local_command", "uuid": "s1",
             "content": "<local-command-stdout>No MCP servers</local-command-stdout>"]),
@@ -2013,8 +2269,8 @@ check("a typed command with words reads as typed",
       userRows.count > 1 && userRows[1].0 == "/alpha the auth module" && userRows[1].1.isEmpty)
 check("a typed command alone reads as typed",
       userRows.count > 2 && userRows[2].0 == "/beta" && userRows[2].1.isEmpty && userRows[2].2 == "u8")
-check("a built-in command is drawn as before",
-      userRows.contains { $0.0.contains("/mcp") })
+check("a built-in command reads as typed too",
+      userRows.contains { $0.0 == "/mcp" })
 // The branch cut for a LIVE row lands on the first load too.
 check("a live row's cut covers its loads",
       AgentSessionFork.resolveCutPoint(matchingUserText: "do X", in: claudeFile) == "u1")
@@ -2122,7 +2378,7 @@ let rollout = [
     record(["type": "response_item", "payload": ["type": "message", "role": "user",
             "content": [["type": "input_text", "text": "[$beta](/p/beta/SKILL.md)\n\ndo X"]]]]),
     record(["type": "response_item", "payload": ["type": "message", "role": "user",
-            "content": [["type": "input_text", "text": "<skill>\n<name>beta</name>\n<path>/p/beta/SKILL.md</path>\n---\nname: beta\n---\nBODY"]]]]),
+            "content": [["type": "input_text", "text": "<skill>\n<name>beta</name>\n<path>/p/beta/SKILL.md</path>\n---\nname: beta\n---\nBODY\n</skill>"]]]]),
     record(["type": "response_item", "payload": ["type": "message", "role": "assistant",
             "content": [["type": "output_text", "text": "OK"]]]]),
 ].joined(separator: "\n") + "\n"
@@ -2173,16 +2429,34 @@ let compactedWire = [
     record(["type": "context.apply_compaction", "agentId": "main", "summary": "s", "compactedCount": 6,
             "tokensBefore": 900, "tokensAfter": 300, "keptUserMessageCount": 2]),
     record(["type": "context.apply_compaction", "agentId": "main", "summary": "s", "compactedCount": 21,
-            "tokensBefore": 45892, "tokensAfter": 40848, "keptUserMessageCount": 9, "keptHeadUserMessageCount": 1]),
+            "tokensBefore": 45892, "tokensAfter": 40848, "keptUserMessageCount": 9, "keptHeadUserMessageCount": 1,
+            "retentionStrategy": "head-tail-v1"]),
 ].joined(separator: "\n") + "\n"
 let compactedFile = root.appendingPathComponent("wire-compacted.jsonl")
 try! Data(compactedWire.utf8).write(to: compactedFile)
 let summaryRows = KimiSessionScanner.readHistory(of: compactedFile).filter {
     if case .compaction = $0.kind { return true }; return false
 }
-check("…a summary row says whether kimi kept the user's messages whole, and its live event says the same",
-      summaryRows.map(\.compactionKeepsUserMessages) == [true, false]
-      && summaryRows.compactMap { AgentSessionTailer.liveEvent(for: $0)?.compactionKeepsUserMessages } == [true, false])
+check("…a summary row says how many of the user's messages kimi kept at each end, and its live event says the same",
+      summaryRows.map { [$0.keptUserMessages.first, $0.keptUserMessages.last] } == [[0, .max], [1, 8]]
+      && summaryRows.compactMap { AgentSessionTailer.liveEvent(for: $0)?.keptUserMessages }
+          .map { [$0.first, $0.last] } == [[0, .max], [1, 8]])
+// The front is counted from the session's first message: marked where the
+// file was read from its beginning, never on a `!` command, which kimi
+// does not count.
+let openingWire = [
+    record(["type": "context.append_message", "message": ["role": "user", "id": "msg_s", "origin": ["kind": "shell_command", "phase": "input"],
+            "content": [["type": "text", "text": "<bash-input>ls</bash-input>"]]]]),
+    record(["type": "context.append_message", "message": ["role": "user", "id": "msg_1", "origin": ["kind": "user"],
+            "content": [["type": "text", "text": "the first"]]]]),
+    record(["type": "context.append_message", "message": ["role": "user", "id": "msg_2", "origin": ["kind": "user"],
+            "content": [["type": "text", "text": "the second"]]]]),
+].joined(separator: "\n") + "\n"
+let openingFile = root.appendingPathComponent("wire-opening.jsonl")
+try! Data(openingWire.utf8).write(to: openingFile)
+check("…the session's first message is marked where the file was read whole, and in no later window",
+      KimiSessionScanner.readHistory(of: openingFile).filter(\.opensSession).map(\.recordUuid) == ["msg_1"]
+      && !KimiSessionScanner.readHistory(of: openingFile, byteBudget: 200).contains(where: \.opensSession))
 check("…and the user's own message stays", kimiUsers.contains { $0.0 == "plain" })
 
 // MARK: - 7b. Reads that are fresh for whoever asks
@@ -2505,6 +2779,8 @@ do {
                                                                     realPath: nil, isLink: false, frontmatter: noPath,
                                                                     sourceLabel: "Plugin")],
                             frontmatter: noPath)
+    check("a skill Claude itself reports, built in or a plugin's, is a loaded one: with no folder of its own it has no folder's name to refuse",
+          reported.notLoaded(by: SkillAgent.claude) == nil, "\(String(describing: reported.notLoaded(by: SkillAgent.claude)))")
     check("…so a plugin's skill is drawn under no subfolder, wherever the app was started from",
           SkillListing.rows(of: SkillAgent.claude, in: [reported], at: above.path).isEmpty
           && SkillListing.rows([reported], at: SkillLevel(path: above.path)).isEmpty)
@@ -2695,10 +2971,20 @@ if !src.isEmpty {
     check("a kimi command the user typed is read off the wire text, by kimi's own rule, a skill's bare name included",
           runnerSource.contains("let typed = KimiAcp.typedSkill(trimmed, isSkill: { [cwd] name in")
           && runnerSource.contains("SkillDirectory.lookup(name, SkillAgent.kimi, cwd) != nil"))
+    // The runner reads kimi's front end for such a turn by the one rule that
+    // says which sends do (`AgentTurnDriver.readsFrontEnd`), asked here.
+    var kimiSkillTurn = AgentLaunchOptions()
+    kimiSkillTurn.permissionMode = AgentAskingMode.kimiNeverAsk
+    kimiSkillTurn.skillTriggers = [SkillTrigger(name: "alpha")]
+    var kimiPlainTurn = kimiSkillTurn
+    kimiPlainTurn.skillTriggers = []
     check("a kimi turn that loads a skill goes through kimi's front end in any mode, the skill ahead of the message",
           source("Models/AgentLaunchOptions.swift").contains("if frontEndOffered, !options.skillTriggers.isEmpty { return .kimiAcp }")
-          && runnerSource.contains("options.permissionMode == nil || fixedCodexMode\n            || (agentKey == \"kimi\" && !options.skillTriggers.isEmpty)")
-          && source("Models/KimiAcpTurn.swift").contains("sessionId: sid, text: KimiAcp.promptText(text, skill: skill)))")
+          && AgentTurnDriver.readsFrontEnd(agentKey: "kimi", options: kimiSkillTurn)
+          && !AgentTurnDriver.readsFrontEnd(agentKey: "kimi", options: kimiPlainTurn)
+          && runnerSource.contains("if AgentTurnDriver.readsFrontEnd(agentKey: agentKey, options: options) {")
+          && kimiTurnSource.contains("let message = KimiAcp.promptText(text, skill: skill)")
+          && kimiTurnSource.contains("try await acp.prompt(message, sessionId: sid)")
           && source("Models/KimiAcpTurn.swift").contains("KimiAcp.answeredUnknownCommand(streamedText)"))
     check("the chip is on every agent; kimi's holds one skill; its picks, a subfolder's included, are read before a send",
           sessionViewSource.contains("SkillAgent.all.contains(sessionAgentKey)")
@@ -2719,9 +3005,14 @@ if !src.isEmpty {
           chipLabel.map { $0.contains(".foregroundColor(active ? .orange : SipDesign.textSecondary)")
                           && !$0.contains(".background(") && !$0.contains(".fill(") } == true)
     check("the summary a mark stands for carries the agent's own word on what it kept",
-          sessionView.contains("return .compaction(keepsUserLoads: item.compactionKeepsUserMessages)")
-          && sessionView.contains("return .compaction(keepsUserLoads: event.compactionKeepsUserMessages)")
-          && source("Models/KimiSessions.swift").contains("row.compactionKeepsUserMessages = KimiSessionScanner.compactionKeepsUserMessages(obj)"))
+          sessionView.contains("return .compaction(keeping: item.keptUserMessages)")
+          && sessionView.contains("return .compaction(keeping: event.keptUserMessages)")
+          && source("Models/KimiSessions.swift").contains("row.keptUserMessages = KimiSessionScanner.keptUserMessages(obj)"))
+    check("…and the message a session begins with is known live and reopened, a `!` command never counted",
+          sessionView.contains("where !item.isSystemNotice && !item.shellCommand:")
+          && sessionView.contains("where !event.isSystemNotice && !event.shellCommand:")
+          && source("Models/AgentRunner.swift").split(whereSeparator: \.isWhitespace).joined(separator: " ")
+              .contains("opensSession: shellCommand == nil && (sessionId?.isEmpty ?? true),"))
     check("the branch editor opens a kimi message on what was SENT: a typed skill command, unless the chip holds that skill",
           sessionView.contains("beginMessageEdit(rowId: rowId, text: text, loadedSkills: loadedSkills)")
           && sessionView.contains("editDraft = KimiAcp.promptText(text, skill: skill)")

@@ -173,6 +173,14 @@ MainActor.assumeIsolated {
         class_getInstanceMethod(NSApplication.self, #selector(getter: NSApplication.linkPointersProbe_isActive))!)
     NSApplication.shared.setActivationPolicy(.accessory)
 
+    // The view macOS puts over a selectable text, by whatever name this
+    // macOS gives it: what a text with no link in it answers a point with.
+    let selectable = Stage(Text("No link here at all.").font(.system(size: 13)).textSelection(.enabled)
+        .frame(width: 300, height: 40, alignment: .topLeading), size: NSSize(width: 300, height: 40))
+    let selectionView = selectable.hitViewName(CGPoint(x: 20, y: 8))
+    selectable.close()
+    check("a selectable text has a view of its own under the pointer", !selectionView.hasPrefix("Host<"), selectionView)
+
     var opened: [URL] = []
     struct Case {
         let name: String
@@ -231,8 +239,8 @@ MainActor.assumeIsolated {
             if c.selectable {
                 // Read before the click: a click there puts the field's
                 // own editor over it, the same selection machinery.
-                check("\(c.name): beside the link the selection field keeps the pointer (its I-beam, its selection)",
-                      stage.hitViewName(beside) == "SelectionTextField", stage.hitViewName(beside))
+                check("\(c.name): beside the link the selection view keeps the pointer (its I-beam, its selection)",
+                      stage.hitViewName(beside) == selectionView, stage.hitViewName(beside))
             }
             let before = opened.count
             stage.click(beside)

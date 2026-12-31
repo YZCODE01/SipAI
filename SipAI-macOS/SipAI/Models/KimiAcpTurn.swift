@@ -1,7 +1,8 @@
 // KimiAcpTurn.swift
 // One kimi turn through kimi's own front end — Default (kimi's own
-// configured mode), Ask When Needed, Plan — spoken over `kimi acp` (the
-// rules are KimiAcp.swift). The runner owns
+// configured mode), Ask When Needed, Plan — spoken over `kimi acp` through
+// the ACP client every ACP agent shares (Acp.swift; kimi's own rules are
+// KimiAcp.swift). The runner owns
 // the child and the end of the turn (`AgentRPCTurn`); this owns the
 // conversation:
 //
@@ -44,6 +45,12 @@ final class KimiAcpTurn: AgentRPCTurn {
     private let model: String?
     private let agentName: String
     private let clientVersion: String
+    /// Kimi is told it may send its retries as notices
+    /// (`KimiAcp.declaresNotices`), and they become the turn's retry line.
+    private let declaresNotices: Bool
+    /// Kimi is left to stop its background tasks itself before it is
+    /// stopped (`KimiAcp.windsDownTasks`).
+    private let windsDownTasks: Bool
 
     private var sessionId: String?
     /// The session's record, read from where this turn began.
@@ -59,6 +66,9 @@ final class KimiAcpTurn: AgentRPCTurn {
     /// How many failed turns have a row already — against the record's own
     /// count (`KimiAcpWireFollow.failureCount`).
     private var failuresShown = 0
+    /// How many retries kimi has told of: the newest one's line is the one
+    /// shown (`showRetry`).
+    private var retriesTold = 0
 
     /// How far past kimi's OWN deadline for a background task the child is
     /// still kept up for it: kimi ends an overdue task itself, so past this
@@ -71,24 +81,33 @@ final class KimiAcpTurn: AgentRPCTurn {
     private static let noticeSettle: TimeInterval = 2
     /// How long kimi takes to stop its background tasks and exit once its
     /// stdin has closed (measured: five seconds), with a margin. A kimi
-    /// that is SIGTERMed before then exits at once and leaves those tasks
-    /// running with nobody to end them.
+    /// older than `KimiAcp.stopsTasksOnSignalFloor` that is SIGTERMed before
+    /// then exits at once and leaves those tasks running with nobody to end
+    /// them; a newer one stops them on the signal too, and is not waited for.
     private static let taskWindDown: TimeInterval = 8
     /// A poll of the record while the turn runs.
     private static let pollInterval: UInt64 = 200_000_000
     /// How long the record is given to show what a command kimi answered
-    /// itself has started. `/compact` is answered first and begun after —
-    /// its record lands about fifteen milliseconds behind the answer
-    /// (measured) — and a child let go in between cancels it.
+    /// itself has started. An older kimi answers `/compact` first and begins
+    /// it after — its record lands a few milliseconds behind the answer —
+    /// and a child let go in between cancels it; a newer one answers once it
+    /// has compacted, with the record already there.
     private static let selfAnswerSettle: TimeInterval = 0.4
+    /// How long a refused prompt's own account is waited for in the record.
+    private static let refusalSettle: TimeInterval = 0.5
+    /// How long an answered message is waited for there, where kimi cannot
+    /// have answered it itself.
+    private static let recordSettle: TimeInterval = 3
 
     /// nil unless `options` names a mode that runs through kimi's front
     /// end: Default (in kimi's own configured mode, `defaultPermissionMode`)
     /// or one of the asking modes — or the turn loads a chosen skill
     /// (`options.skillTriggers`), which only this front end can, in any
-    /// mode (`KimiAcp.modeId(for:…loadingSkill:)`).
+    /// mode (`KimiAcp.modeId(for:…loadingSkill:)`). `kimiVersion` is the
+    /// installed kimi's, nil while it has not been read.
     init?(text: String, options: AgentLaunchOptions, environment: [String: String],
-          agentName: String, clientVersion: String, defaultPermissionMode: String? = nil) {
+          agentName: String, clientVersion: String, defaultPermissionMode: String? = nil,
+          kimiVersion: String? = nil) {
         let skill = options.chatOnly ? nil : options.skillTriggers.first?.name
         guard let mode = KimiAcp.modeId(for: options.permissionMode,
                                         defaultPermissionMode: defaultPermissionMode,
@@ -103,22 +122,25 @@ final class KimiAcpTurn: AgentRPCTurn {
         self.environment = environment
         self.agentName = agentName
         self.clientVersion = clientVersion
+        self.declaresNotices = KimiAcp.declaresNotices(kimiVersion: kimiVersion)
+        self.windsDownTasks = KimiAcp.windsDownTasks(kimiVersion: kimiVersion)
     }
 
     // MARK: - The turn
 
     func run(peer: JSONRPCLinePeer, host: AgentRPCHost) async {
-        peer.onNotification = { [weak self] method, params in
-            self?.notification(method: method, params: params)
+        let acp = AcpClient(peer: peer)
+        acp.onUpdate { [weak self, weak host] _, update in
+            self?.noteUpdate(update, host: host)
         }
-        peer.handle("session/request_permission") { [weak self, weak host, weak peer] inbound in
+        acp.onPermissionRequest { [weak self, weak host, weak peer] inbound in
             guard let self, let host else {
-                inbound.reply(KimiAcp.permissionReply(to: .cancelled, options: []))
+                inbound.reply(AcpProtocol.permissionReply(to: .cancelled, options: []))
                 return
             }
             self.askPermission(inbound, host: host, peer: peer)
         }
-        peer.handle("elicitation/create") { [weak self, weak host] inbound in
+        acp.onQuestion { [weak self, weak host] inbound in
             guard let self, let host else {
                 inbound.reply(KimiAcp.questionReply(to: .cancelled, form: nil))
                 return
@@ -131,29 +153,30 @@ final class KimiAcpTurn: AgentRPCTurn {
         // Kimi refused a step and gave no words for it.
         var refusedWithoutWords = false
         do {
-            let hello = try await peer.request(
-                "initialize", params: KimiAcp.initializeParams(clientVersion: clientVersion))
-                as? [String: Any]
-            guard (hello?["protocolVersion"] as? NSNumber)?.intValue == KimiAcp.protocolVersion else {
+            let hello = try await acp.initialize(clientVersion: clientVersion,
+                                                 forms: KimiAcp.asksInForms,
+                                                 notices: declaresNotices)
+            guard hello != nil else {
                 endOnFailure(AgentAskingMode.unreadableAnswerMessage(agentName: agentName), host: host)
                 return
             }
+            // The PHYSICAL path, `/private` included: kimi files the session
+            // under a bucket computed from it, and a later headless turn
+            // computes that from its own `process.cwd()` — always the
+            // physical path.
             let cwd = KimiWebTurn.resolvedPath(host.cwd)
             if let existing = host.sessionId, !existing.isEmpty {
-                _ = try await peer.request(
-                    "session/resume", params: KimiAcp.resumeParams(sessionId: existing, cwd: cwd))
+                try await acp.resumeSession(existing, cwd: cwd)
                 sessionId = existing
             } else {
-                let answer = try await peer.request(
-                    "session/new", params: KimiAcp.newSessionParams(cwd: cwd)) as? [String: Any]
                 // A session opened without a name cannot be prompted — and
                 // a turn that just stopped here would end without a word.
-                guard let id = answer?["sessionId"] as? String, !id.isEmpty else {
+                guard let opened = try await acp.newSession(cwd: cwd) else {
                     endOnFailure(AgentAskingMode.unreadableAnswerMessage(agentName: agentName), host: host)
                     return
                 }
-                sessionId = id
-                created = id
+                sessionId = opened.id
+                created = opened.id
             }
             guard let sid = sessionId else { return }
             // The mode, where the turn states one (`KimiAcp.statedMode`).
@@ -163,8 +186,7 @@ final class KimiAcpTurn: AgentRPCTurn {
                                                isNewSession: created != nil,
                                                planModeOn: planning) {
                 do {
-                    _ = try await peer.request("session/set_mode",
-                                               params: ["sessionId": sid, "modeId": stated])
+                    try await acp.setMode(stated, sessionId: sid)
                 } catch let failure as JSONRPCLinePeer.Failure {
                     // Kimi refuses `plan` for a session already in plan mode,
                     // which is the state the turn asked for — a session kimi
@@ -174,10 +196,7 @@ final class KimiAcpTurn: AgentRPCTurn {
                           await sessionIsPlanning(sid) else { throw failure }
                 }
             }
-            if let model {
-                _ = try await peer.request("session/set_model",
-                                           params: ["sessionId": sid, "modelId": model])
-            }
+            if let model { try await acp.setModel(model, sessionId: sid) }
             // Where the record is, and how long it is before this turn —
             // read BEFORE the last look at Stop, so nothing waits between
             // that look and the message going out.
@@ -185,6 +204,7 @@ final class KimiAcpTurn: AgentRPCTurn {
             // Stopped while the session was being opened: nothing has been
             // asked, and a session made for this turn goes with it.
             guard host.turnIsLive else {
+                // `session/delete` is kimi's own method, beyond the protocol.
                 if let created { _ = try? await peer.request("session/delete",
                                                              params: ["sessionId": created]) }
                 return
@@ -201,9 +221,9 @@ final class KimiAcpTurn: AgentRPCTurn {
                 }
             }
             defer { poller.cancel() }
-            _ = try await peer.request("session/prompt",
-                                       params: KimiAcp.promptParams(
-                                           sessionId: sid, text: KimiAcp.promptText(text, skill: skill)))
+            let message = KimiAcp.promptText(text, skill: skill)
+            try await acp.prompt(message, sessionId: sid)
+            await awaitRecordedTurn(of: message, host: host, peer: peer)
             // A skill kimi does not list: kimi answers the command itself
             // and runs no turn, so the message never reached the model.
             // Said, the row no longer naming a skill that did not load,
@@ -215,23 +235,26 @@ final class KimiAcpTurn: AgentRPCTurn {
                     host.emit([StreamEvent(kind: .error(message:
                         SkillLoadWords.notFound(agentName: agentName, skill: skill)))])
                     streamedText = ""
-                    _ = try await peer.request("session/prompt",
-                                               params: KimiAcp.promptParams(sessionId: sid, text: text))
+                    try await acp.prompt(text, sessionId: sid)
+                    await awaitRecordedTurn(of: text, host: host, peer: peer)
                 }
             }
         } catch let failure as JSONRPCLinePeer.Failure {
             if case .remote(_, let message) = failure {
-                // Kimi refused a step, in its own words: the turn ends
-                // here. The record's own account of the same failure (a
-                // prompt the provider refused is both) is not said a
-                // second time. With no words, the record is given the
-                // chance to supply them first.
+                // Kimi refused a step: the turn ends here. A prompt the
+                // provider refused is in the record too, in the words
+                // kimi's terminal says it with — ACP puts words of its own
+                // in front ("Authentication required: …") — so the record's
+                // come first, and the failure is said once.
                 let words = message.trimmingCharacters(in: .whitespacesAndNewlines)
-                if words.isEmpty {
+                if prompted { await awaitRecordedFailure(host: host, peer: peer) }
+                if follow.failureCount > failuresShown, follow.failure != nil {
+                    reportFailure(host: host)
+                } else if words.isEmpty {
                     refusedWithoutWords = true
                 } else {
                     endOnFailure(words, host: host)
-                    failuresShown = 1
+                    failuresShown = max(1, follow.failureCount)
                 }
             }
             // A session made for this turn that never got its message is
@@ -266,9 +289,9 @@ final class KimiAcpTurn: AgentRPCTurn {
             // skill named under them (`AgentRunner.send`), and kimi has
             // just said it knows no such command.
             host.retractSkillLoads(nil)
-            // What such a command starts in the background, it starts after
-            // answering: the record is given a moment to show it, so the
-            // wait below can keep the child up for it.
+            // What such a command starts in the background, an older kimi
+            // starts after answering: the record is given a moment to show
+            // it, so the wait below can keep the child up for it.
             let settled = Date().addingTimeInterval(Self.selfAnswerSettle)
             while follow.compactionsBegun == 0, Date() < settled,
                   host.turnIsLive, !peer.isClosed {
@@ -311,40 +334,60 @@ final class KimiAcpTurn: AgentRPCTurn {
         guard let sid = sessionId else { return 3 }
         // Kimi answers the prompt `cancelled` at once and records the
         // turn as cancelled; the conversation then ends as any other —
-        // unless a background task is running, which kimi stops only as
-        // it winds down.
-        peer.notify("session/cancel", params: ["sessionId": sid])
-        return follow.tasksPending ? Self.taskWindDown : 2
+        // unless a background task is running, which a kimi that does not
+        // stop its tasks when signalled stops only as it winds down.
+        AcpClient(peer: peer).cancel(sessionId: sid)
+        return follow.tasksPending && windsDownTasks ? Self.taskWindDown : 2
     }
 
     var exitGrace: TimeInterval {
-        follow.tasksPending ? Self.taskWindDown : AgentRPCTurnDefaults.exitGrace
+        follow.tasksPending && windsDownTasks ? Self.taskWindDown : AgentRPCTurnDefaults.exitGrace
     }
 
     // MARK: - What kimi says while it works
 
-    private func notification(method: String, params: Any?) {
-        guard method == "session/update",
-              let params = params as? [String: Any],
-              let update = params["update"] as? [String: Any]
-        else { return }
+    /// One update of the prompt's: a call's input, kept for the card that
+    /// may ask about it, the text of a message chunk, or a retry kimi tells
+    /// of — the turn's retry line, until the record lets it go.
+    private func noteUpdate(_ update: [String: Any], host: AgentRPCHost?) {
         if let call = KimiAcp.toolCallArguments(update: update) {
             callArguments[call.id] = call.arguments
-        } else if let chunk = KimiAcp.messageChunk(update: update) {
+        } else if let chunk = AcpProtocol.messageChunk(update: update) {
             streamedText += chunk
+        } else if let line = KimiAcp.retryNotice(update: update) {
+            showRetry(line, host: host)
+        }
+    }
+
+    /// A retry kimi told of becomes the turn's retry line once the record
+    /// has been read up to it. Kimi writes a step's opening records before
+    /// it tries the model, and the record is read on a poll: read after the
+    /// line was set, those records would let it go, and it would show for
+    /// one poll and be gone until kimi's next retry.
+    private func showRetry(_ line: String, host: AgentRPCHost?) {
+        retriesTold += 1
+        let told = retriesTold
+        Task { @MainActor [weak self, weak host] in
+            guard let self, let host else { return }
+            await self.readWire(host: host)
+            // A retry told of since is the one to show, and a turn that
+            // was stopped shows none.
+            guard told == self.retriesTold, host.turnIsLive else { return }
+            self.follow.noteRetry(line)
+            host.setNotice(self.follow.retryNotice)
         }
     }
 
     private func askPermission(_ inbound: JSONRPCLinePeer.Inbound, host: AgentRPCHost,
                                peer: JSONRPCLinePeer?) {
         let params = inbound.params as? [String: Any] ?? [:]
-        let options = KimiAcp.options(in: params)
+        let options = AcpProtocol.permissionOptions(in: params)
         let callId = (params["toolCall"] as? [String: Any])?["toolCallId"] as? String
         let cwd = KimiWebTurn.resolvedPath(host.cwd)
         guard let card = KimiAcp.permissionCard(params: params,
                                                 arguments: callId.flatMap { callArguments[$0] },
                                                 cwd: cwd, turnMode: turnMode) else {
-            inbound.reply(KimiAcp.permissionReply(to: .cancelled, options: options))
+            inbound.reply(AcpProtocol.permissionReply(to: .cancelled, options: options))
             return
         }
         let defaultPermissionMode = self.defaultPermissionMode
@@ -352,7 +395,7 @@ final class KimiAcpTurn: AgentRPCTurn {
             toolName: card.toolName, toolInput: card.toolInput,
             presentation: card.presentation,
             respond: { [weak self, weak peer] resolution in
-                inbound.reply(KimiAcp.permissionReply(to: resolution, options: options))
+                inbound.reply(AcpProtocol.permissionReply(to: resolution, options: options))
                 // A plan approval that names the mode to continue in: the
                 // mode is set right after kimi has its answer, so the rest
                 // of this turn already runs in it (measured: a command after
@@ -369,8 +412,7 @@ final class KimiAcpTurn: AgentRPCTurn {
                       let sid = self?.sessionId, let peer, !peer.isClosed
                 else { return }
                 Task { @MainActor in
-                    _ = try? await peer.request("session/set_mode",
-                                                params: ["sessionId": sid, "modeId": acpMode])
+                    _ = try? await AcpClient(peer: peer).setMode(acpMode, sessionId: sid)
                 }
             }))
     }
@@ -384,6 +426,33 @@ final class KimiAcpTurn: AgentRPCTurn {
             respond: { resolution in
                 inbound.reply(KimiAcp.questionReply(to: resolution, form: form))
             }))
+    }
+
+    /// Reads the record until it holds the failure kimi has just answered
+    /// with, for the moment it may take to be written.
+    private func awaitRecordedFailure(host: AgentRPCHost, peer: JSONRPCLinePeer) async {
+        let settled = Date().addingTimeInterval(Self.refusalSettle)
+        await readWire(host: host)
+        while follow.failureCount <= failuresShown, !peer.isClosed, Date() < settled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            await readWire(host: host)
+        }
+    }
+
+    /// Kimi writes its record a beat behind what it says, so the turn it has
+    /// just answered may not be in it yet — and a message with no turn there
+    /// is one kimi answered itself, which is drawn another way. It answers
+    /// only a command so; any other message is in the record sooner or later,
+    /// and is waited for longer.
+    private func awaitRecordedTurn(of message: String, host: AgentRPCHost, peer: JSONRPCLinePeer) async {
+        guard reader != nil, !KimiAcp.answeredUnknownCommand(streamedText) else { return }
+        let settled = Date().addingTimeInterval(
+            KimiAcp.slashCommand(message) == nil ? Self.recordSettle : Self.selfAnswerSettle)
+        await readWire(host: host)
+        while follow.promptsSeen == 0, Date() < settled, host.turnIsLive, !peer.isClosed {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            await readWire(host: host)
+        }
     }
 
     /// A failed turn's row, once per failed turn, in kimi's words — or,
@@ -462,18 +531,13 @@ final class KimiAcpTurn: AgentRPCTurn {
     /// step or the conversation ended first.
     static func leavePlanMode(peer: JSONRPCLinePeer, sessionId: String, cwd: String,
                               clientVersion: String) async -> Bool {
+        let acp = AcpClient(peer: peer)
         do {
-            let hello = try await peer.request(
-                "initialize", params: KimiAcp.initializeParams(clientVersion: clientVersion),
-                timeout: 15) as? [String: Any]
-            guard (hello?["protocolVersion"] as? NSNumber)?.intValue == KimiAcp.protocolVersion
+            guard try await acp.initialize(clientVersion: clientVersion, forms: KimiAcp.asksInForms,
+                                           timeout: 15) != nil
             else { return false }
-            _ = try await peer.request("session/resume",
-                                       params: KimiAcp.resumeParams(sessionId: sessionId, cwd: cwd),
-                                       timeout: 15)
-            _ = try await peer.request("session/set_mode",
-                                       params: ["sessionId": sessionId, "modeId": "default"],
-                                       timeout: 15)
+            try await acp.resumeSession(sessionId, cwd: cwd, timeout: 15)
+            try await acp.setMode("default", sessionId: sessionId, timeout: 15)
             return true
         } catch {
             return false

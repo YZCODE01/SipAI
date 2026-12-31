@@ -15,7 +15,8 @@
 // flip's seed), the flag covered one, and the other was saved as the
 // user's pick. This pass reads the page for the shape that cannot
 // miscount: the chips write through a binding that saves, and nothing
-// else saves a pick.
+// else saves a pick but the one that is typed (Codex's `/persistent`, the
+// session's alone).
 //
 //   swiftc main.swift && ./main <source-root>
 
@@ -110,10 +111,14 @@ check("nothing infers a pick from a change of the chips' state afterwards: no `o
         && !changeHandlers.contains { h in pickActs.contains { h.contains($0) } },
       "\(changeHandlers.count) handler(s)")
 
-let save = slice(view, from: "private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions) {", to: "\n    }\n")
+let save = slice(view, from: "private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions,", to: "\n    }\n")
 check("a pick is saved for the session and as the agent's starting picks",
-      save.contains("config.setAgentLaunchOptions(picked, for: sessionAgentKey)")
+      save.contains("config.setAgentLaunchOptions(picked.forNewSession, for: sessionAgentKey)")
         && save.contains("config.setAgentSessionLaunchOptions(picked, for: id)"))
+check("…and one thing the user does is the session's alone: Codex's /persistent saves no starting pick",
+      save.contains("if forNewSessions { config.setAgentLaunchOptions(")
+        && occurrences("forNewSessions: false", in: view) == 1
+        && view.contains("saveUserPick(left, replacing: old, forNewSessions: false)"))
 check("…the user's own Non-stop pick while a turn runs (`ownPick`)",
       save.contains("let picked = ownPick(new, nonStopFlipped: old.nonStop != new.nonStop)"))
 check("…and the turn in flight hears a Non-stop flip and a codex chip moved to Plan",

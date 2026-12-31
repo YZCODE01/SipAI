@@ -94,7 +94,7 @@ PLIST
 # The bridge draws an agent's questions through the rules in
 # AgentQuestions.swift (see Verification/AgentQuestions); a checkout
 # older than those rules has no such file and needs none.
-sources=("$here/Stubs.swift" "$bridge" "$src/SipAI/Models/SkillModel.swift")
+sources=("$here/Stubs.swift" "$bridge" "$src/SipAI/Models/SkillModel.swift" "$src/SipAI/Models/SkillModel+Antigravity.swift")
 mcp="$src/SipAI/Models/McpElicitation.swift"
 if [ -f "$mcp" ]; then sources+=("$mcp"); fi
 questions="$src/SipAI/Models/AgentQuestions.swift"
@@ -122,13 +122,19 @@ if ! swiftc -O -o "$out/modes" \
   "$here/../KimiCode/Stubs.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
   "$here/modes/main.swift" 2>"$out/modes-build.log"; then

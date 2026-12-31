@@ -1101,6 +1101,53 @@ final class Harness {
             } else {
                 check("the neutral form takes a kimi question", false)
             }
+            // A newer kimi's form takes the user's own words on each of its
+            // questions: instead of a single choice, beside a multiple one's
+            // picks.
+            let kimiExtras = "Which extras do you want?"
+            let kimiWordedForm = AgentQuestionForm(questions: [
+                AgentQuestionForm.Question(
+                    text: kimiQuestion, header: "DB",
+                    options: [AgentQuestionForm.Option(label: "Postgres", description: "robust", preview: nil),
+                              AgentQuestionForm.Option(label: "SQLite", description: "simple", preview: nil)],
+                    multiSelect: false, id: "q0", allowsOther: true, isSecret: false),
+                AgentQuestionForm.Question(
+                    text: kimiExtras, header: "",
+                    options: ["Lint", "Tests", "Docs"].map {
+                        AgentQuestionForm.Option(label: $0, description: "", preview: nil)
+                    },
+                    multiSelect: true, id: "q1", allowsOther: true, isSecret: false)],
+                offersSkip: true, offersChat: false)
+            if let kimiWordedForm {
+                let asked = askAgent("kimi", "AskUserQuestion", .question, form: kimiWordedForm)
+                press(Key.down)             // SQLite
+                press(Key.down)             // the user's own answer
+                pump(0.3)
+                type("DuckDB")
+                render("6-kimi-question-own-words")
+                press(Key.ret)              // on to the second question
+                pump(0.6)
+                check("a kimi question that takes the user's own words: typed, Return turns to the next question and sends nothing yet",
+                      asked.answers.isEmpty && bridge.pending.contains { $0.id == asked.request?.id },
+                      "\(asked.answers)")
+                press(Key.down)             // Tests
+                press(Key.down)             // Docs
+                press(Key.ret)              // pick it: a multiple choice stays where it is
+                press(Key.down)             // the user's own answer
+                pump(0.3)
+                type("Benchmarks")
+                render("6-kimi-question-own-words-2")
+                press(Key.ret)              // Submit
+                var first = AgentQuestionAnswer(), second = AgentQuestionAnswer(labels: ["Docs"])
+                (first.otherText, first.otherPicked) = ("DuckDB", true)
+                (second.otherText, second.otherPicked) = ("Benchmarks", true)
+                check("…and a pick and words together answer the second: both go, each as the user gave it",
+                      asked.answers == [.answered([kimiQuestion: first, kimiExtras: second])], "\(asked.answers)")
+                if let id = asked.request?.id, asked.answers.isEmpty { bridge.skipQuestion(requestId: id) }
+                focusComposer()
+            } else {
+                check("the neutral form takes a kimi question with the user's own words", false)
+            }
             let codexQuestion = "Which UI toolkit?"
             let codexForm = AgentQuestionForm(questions: [
                 AgentQuestionForm.Question(

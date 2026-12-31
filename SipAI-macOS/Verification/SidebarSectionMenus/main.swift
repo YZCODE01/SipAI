@@ -311,9 +311,9 @@ for line in slice(sidebarSource, from: "private enum SectionId", to: "\n    }\n"
         sectionIds.append(String(t.dropFirst("case ".count)))
     }
 }
-check("the sidebar's seven sections are read",
+check("the sidebar's eight sections are read",
       sectionIds == ["notes", "files", "chats", "chat_groups",
-                     "agent_claude_code", "agent_codex", "agent_kimi"],
+                     "agent_claude_code", "agent_codex", "agent_kimi", "agent_agy"],
       "— got \(sectionIds)")
 
 check("a drop moving down lands after its target, an id not on screen left where it is",

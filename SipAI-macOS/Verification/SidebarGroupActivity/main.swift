@@ -55,6 +55,8 @@
 //     2d: the pulse is the same circle as the steady dot, its beat a
 //     pure function of the clock (never an animation started on
 //     appear), and the pair's gap is 8 pt.
+//     (1d, 2e, 3d, 3e: the raised hand a row shows in the pulse's place
+//     while a card waits on the user — RaisedHand.swift.)
 //
 //  3. Rendered (SKIP without a window server): the REAL agent-group and
 //     chat-group title lines and the REAL section header, extracted,
@@ -506,13 +508,18 @@ let allDotted = SidebarRowCap.visible(capRows, revealed: false) { _ in true }
 check("…and dotted rows do not spend the cap",
       allDotted.rows == capRows && allDotted.overflow == 0)
 
+checkRaisedHandRules()
+
 // MARK: - 2. Wiring the rules cannot run on their own
 
 print("2. wiring")
 
 let cfg = code("SipAI-macOS/SipAI/Models/ConfigManager.swift")
+/// The section's two files as one text: the view, and its tests of what is
+/// true of a row (`AgentSessionsSection+LiveState.swift`).
 let sec = code("SipAI-macOS/SipAI/Views/Sidebar/AgentSessionsSection.swift")
-let ds = code("SipAI-macOS/SipAI/Utilities/DesignSystem.swift")
+    + "\n" + code("SipAI-macOS/SipAI/Views/Sidebar/AgentSessionsSection+LiveState.swift")
+let signals = code("SipAI-macOS/SipAI/Views/Sidebar/SidebarSignals.swift")
 
 let setter = body(of: "setAgentGroupOrder(", in: cfg)
 check("the drag's writer stamps the time",
@@ -544,11 +551,12 @@ check("…judging each group by its newest row, taken before the cap",
 
 let layout = body(of: "listLayout(", in: sec)
 check("\"running\" is judged over the WHOLE group, before any trim",
-      precedes("let live = group.items.contains(where: isActive)", "if perGroup {", in: layout))
+      precedes("let live = group.items.contains(where: isPulsing)", "if perGroup {", in: layout))
 check("the header is told",
       sec.contains("live: entry.live,"))
 check("one test of \"running\" behind every dot: the task row…",
-      body(of: "scheduledTaskRow(", in: sec).contains("isActive(.scheduled(task))"))
+      body(of: "scheduledTaskRow(", in: sec).contains("isPulsing(.scheduled(task))")
+        && body(of: "isPulsing(", in: sec).contains("guard isActive(item) else { return false }"))
 check("…the session row…",
       body(of: "sessionRow(", in: sec).contains("isActive(.regular(session))"))
 check("…and the scheduler's firing window is read in that one place",
@@ -560,19 +568,19 @@ check("the header draws the real title line",
       header.contains("AgentGroupHeaderLabel(label: group.label"))
 check("VoiceOver hears the dots on a folded group",
       header.contains(".accessibilityValue(folded")
-        && header.contains("GroupActivityDots.accessibilityText(live: live, unread: unread)"),
+        && header.contains("GroupActivityDots.accessibilityText(waiting: waiting,"),
       "— the header's own label replaces the dots'")
 /// `GroupActivityDots`, whole — the pair every folded header draws.
-let foldedDots = slice(ds, from: "struct GroupActivityDots: View {", to: "\n}\n")
-let foldedSpoken = slice(ds, from: "static func accessibilityText(live: Bool, unread: Bool)",
+let foldedDots = slice(signals, from: "struct GroupActivityDots: View {", to: "\n}\n")
+let foldedSpoken = slice(signals, from: "static func accessibilityText(waiting: WaitingCard?,",
                          to: "\n    }\n")
 check("…both sentences when both are true, the pulse's first",
       precedes("if live { parts.append(ActivityDot.accessibilityText) }",
                "if unread { parts.append(UnreadDot.accessibilityText) }", in: foldedSpoken)
         && !foldedSpoken.contains("else"))
 check("…in the dots' own words, spelled once",
-      ds.contains("static var accessibilityText: String")
-        && occurrences("\"Session is running\"", in: ds) == 1
+      signals.contains("static var accessibilityText: String")
+        && occurrences("\"Session is running\"", in: signals) == 1
         && !sec.contains("\"Session is running\""))
 
 let titleLine: Substring = {
@@ -593,7 +601,7 @@ let titleRun: Substring = {
 check("the title line exists as its own view",
       !titleLine.isEmpty && !lineBody.isEmpty && !titleRun.isEmpty)
 check("the dots are drawn only while the group is folded",
-      lineBody.contains("if folded && (live || unread) {"))
+      lineBody.contains("if folded && (waiting != nil || live || unread) {"))
 check("name and parent folder are ONE run of text, name first",
       precedes("Text(label)", "+ Text(detail)", in: titleRun)
         && !lineBody.contains("Text(detail)") && !lineBody.contains("Text(label)"),
@@ -621,10 +629,10 @@ let chatList = code("SipAI-macOS/SipAI/Views/Sidebar/ChatListView.swift")
 let chatManager = code("SipAI-macOS/SipAI/Models/ChatManager.swift")
 
 let sectionLive = slice(sec, from: "private var sectionLive: Bool {", to: "\n    }\n")
-check("an agent section is lit through the same isActive as its rows",
+check("an agent section is lit through the same isPulsing as its rows",
       sec.contains("live: sectionLive,")
-        && sectionLive.contains("isActive(.regular(")
-        && sectionLive.contains("isActive(.scheduled("),
+        && sectionLive.contains("isPulsing(.regular(")
+        && sectionLive.contains("isPulsing(.scheduled("),
       "— sessions AND scheduled tasks, or a collapsed section hides a run the task row would show")
 check("the Chats section is lit by the root scope",
       chatList.contains("live: chats.hasChatInFlight(inProject: nil)"))
@@ -641,7 +649,7 @@ check("the chat scope is spelled through the live key",
 
 let disclosure = slice(chatList, from: "struct DisclosureSection<", to: "\n}\n")
 check("a section header draws the dots only while collapsed",
-      disclosure.contains("if !isExpanded && (live || unread) {"))
+      disclosure.contains("if !isExpanded && (waiting != nil || live || unread) {"))
 check("…after its title and before the spacer",
       precedes("Text(title)", "GroupActivityDots(", in: disclosure)
         && precedes("GroupActivityDots(", "Spacer(minLength: 0)", in: disclosure))
@@ -743,9 +751,9 @@ check("…and a trimmed group carries its tier over",
 check("a dotted row is never capped, in either cap",
       layout.contains("for item in items where tier(item) < .rest { dotted.insert(item.id) }")
         && occurrences("case .regular where dotted.contains(item.id):", in: String(layout)) == 2)
-check("placement's \"running\" is the pulse's own test",
-      body(of: "tier(", in: sec).contains("if isActive(item) { return .running }"),
-      "— a row placed as running without pulsing is a row that seems out of order")
+check("placement's \"running\" is the pulse's own test, and the hand's",
+      body(of: "tier(", in: sec).contains("if isActive(item) || waitingCard(in: item) != nil { return .running }"),
+      "— a row placed as running without a pulse or a hand is a row that seems out of order")
 let unreadTest = body(of: "isUnread(", in: sec)
 check("ONE test behind every steady dot in a section",
       unreadTest.contains("agents.isSessionUnread(session.id)")
@@ -755,11 +763,6 @@ check("…asked by the rows, the folded groups and the collapsed section alike",
         && body(of: "scheduledTaskRow(", in: sec).contains("isUnread(.scheduled(task))")
         && layout.contains("group.items.contains(where: isUnread)")
         && sec.contains("unread: sectionUnread,"))
-let glyphSrc = body(of: "leadingGlyph(", in: sec)
-check("a row's glyph: the pulse while running, else the steady dot, else the icon",
-      precedes("if active {", "ActivityDot()", in: glyphSrc)
-        && precedes("ActivityDot()", "} else if unread {", in: glyphSrc)
-        && precedes("} else if unread {", "UnreadDot()", in: glyphSrc))
 // A task's row opens no run, so it reads none: each run's dot goes when
 // that run is opened, and the task's row keeps its dot while any run is
 // unopened. (It used to open the newest run and mark every run read.)
@@ -779,12 +782,14 @@ check("a folded header draws the pulse, then the steady dot BESIDE it — never 
         && !foldedDots.contains("else"),
       "— a group holding a running session and an unopened finished one showed the pulse alone")
 check("…one view for all three header kinds, none drawing a dot of its own",
-      [lineBody, disclosure, chatTitle].allSatisfy {
-          $0.contains("GroupActivityDots(live: live, unread: unread)")
-            && !$0.contains("ActivityDot()") && !$0.contains("UnreadDot()")
-      },
+      [lineBody, disclosure].allSatisfy {
+          $0.contains("GroupActivityDots(waiting: waiting, live: live, unread: unread)")
+      } && chatTitle.contains("GroupActivityDots(waiting: nil, live: live, unread: unread)")
+        && [lineBody, disclosure, chatTitle].allSatisfy {
+            !$0.contains("ActivityDot()") && !$0.contains("UnreadDot()") && !$0.contains("WaitingHand(")
+        },
       "— a header with its own spelling is how the three come to disagree")
-let unreadDotSrc = slice(ds, from: "struct UnreadDot: View {", to: "\n}\n")
+let unreadDotSrc = slice(signals, from: "struct UnreadDot: View {", to: "\n}\n")
 let modeChipSrc = slice(code("SipAI-macOS/SipAI/Views/Chat/AgentComposer.swift"),
                         from: "private var modeChip: some View {", to: "\n    }\n")
 check("the steady dot is the mode chip's blue, never the pulse's orange",
@@ -802,7 +807,7 @@ check("…the collapsed Chats and Chat groups sections and a chat row carry the 
         && precedes("} else if isUnread {", "UnreadDot()",
                     in: slice(chatList, from: "private var normalRow", to: "RowEllipsisMenu")))
 check("the steady dot has its own spoken words, spelled once",
-      occurrences("\"Finished, not opened yet\"", in: ds) == 1
+      occurrences("\"Finished, not opened yet\"", in: signals) == 1
         && !sec.contains("\"Finished, not opened yet\"")
         && !chatList.contains("\"Finished, not opened yet\""))
 
@@ -868,7 +873,8 @@ check("its label: the glyph, then the name, in the column every row's title is i
         && body(of: "sessionRow(", in: sec).contains("HStack(spacing: 6) {"))
 check("…and says what its click does as the hint, its state and its runs' dots as the value",
       taskRow.contains(".accessibilityLabel(task.description)")
-        && taskRow.contains("GroupActivityDots.accessibilityText(live: hasActivity,")
+        && taskRow.contains("let spoken = GroupActivityDots.accessibilityText(waiting: waiting, live: pulses, unread: hasUnread)")
+        && taskRow.contains(".accessibilityValue([scheduleStatusLabel(task), spoken]")
         && taskRow.contains("\"Collapse scheduled runs\"")
         && taskRow.contains("\"Expand scheduled runs and open the task's page\"")
         && !sec.contains("\"Expand scheduled runs\"")
@@ -885,16 +891,16 @@ check("…both hints are in the catalog, translated, and the retired one is gone
       zhHans("Collapse scheduled runs") != nil
         && zhHans("Expand scheduled runs and open the task's page") != nil
         && catalog["Expand scheduled runs"] == nil)
-check("its runs' dots come right after its name — the pair when both — and before its status tag",
+check("its runs' dots come right after its name — all that are true — and before its status tag",
       precedes("Text(task.description)", ".truncationMode(.tail)", in: taskBody)
-        && precedes(".truncationMode(.tail)", "if hasActivity || hasUnread {", in: taskBody)
-        && precedes("if hasActivity || hasUnread {",
-                    "GroupActivityDots(live: hasActivity, unread: hasUnread)", in: taskBody)
-        && precedes("GroupActivityDots(live: hasActivity, unread: hasUnread)",
+        && precedes(".truncationMode(.tail)", "if waiting != nil || pulses || hasUnread {", in: taskBody)
+        && precedes("if waiting != nil || pulses || hasUnread {",
+                    "GroupActivityDots(waiting: waiting, live: pulses, unread: hasUnread)", in: taskBody)
+        && precedes("GroupActivityDots(waiting: waiting, live: pulses, unread: hasUnread)",
                     "scheduleStatusLabel(task)", in: taskBody),
       "— a pulse after \"Active\" reads as a light on the tag, which describes the schedule")
 let dotsGate = between(taskBody, ".truncationMode(.tail)", "scheduleStatusLabel(task)")
-check("…gated on nothing but the two tests: folded or open, the row speaks for its runs",
+check("…gated on nothing but the three tests: folded or open, the row speaks for its runs",
       !dotsGate.contains("isExpanded") && !dotsGate.contains("expandedScheduledTasks"),
       "— the row always said a run was going; gated on the fold, a firing task's first seconds would show nothing")
 check("a task being renamed keeps its glyph",
@@ -915,8 +921,8 @@ check("…the bars turn with the fold, and hold still under Reduce Motion",
         && taskGlyph.contains(".animation(reduceMotion ? nil : .easeInOut(duration: 0.16),"))
 
 print("2d. the pulse and the pair")
-let activityDotSrc = slice(ds, from: "struct ActivityDot: View {", to: "\n}\n")
-let unreadDotBody = slice(ds, from: "struct UnreadDot: View {", to: "\n}\n")
+let activityDotSrc = slice(signals, from: "struct ActivityDot: View {", to: "\n}\n")
+let unreadDotBody = slice(signals, from: "struct UnreadDot: View {", to: "\n}\n")
 check("the pulse is the steady dot's circle — a 6 pt frame and a fill — its beat in the fill's alpha",
       activityDotSrc.contains(".fill(Color.orange.opacity(Self.alpha(at: context.date)))")
         && activityDotSrc.contains(".frame(width: 6, height: 6)")
@@ -953,6 +959,8 @@ check("the pair's gap is 8 pt, spelled once, and the stack uses it",
       GroupActivityDots.spacing == 8 && foldedDots.contains("HStack(spacing: Self.spacing)"),
       "— \(GroupActivityDots.spacing)")
 
+checkRaisedHandWiring()
+
 // MARK: - 3. Rendered
 
 print("3. the headers, rendered (real views, offscreen)")
@@ -965,6 +973,8 @@ struct Columns {
     let blue: [Int]
     let ink: [Int]
     let gapLimit: Int
+    /// How tall the whole view came out.
+    let height: Int
     /// Where the orange and the blue sit vertically: the centroid of the
     /// warm and of the cool pixels, each weighted by its chroma, so an
     /// antialiased edge counts for what it shows. Nil when none is drawn.
@@ -1030,7 +1040,7 @@ func columns<V: View>(_ view: V, width: CGFloat) -> Columns? {
     // Digits in the count, and the strokes of a glyph, sit closer than
     // this; the spacer in front of either is at least 4 pt.
     return Columns(orange: orange.sorted(), blue: blue.sorted(), ink: ink.sorted(),
-                   gapLimit: Int(3 * scale),
+                   gapLimit: Int(3 * scale), height: h,
                    orangeY: warm > 0 ? warmY / warm : nil,
                    blueY: cool > 0 ? coolY / cool : nil)
 }
@@ -1078,7 +1088,7 @@ for (name, label, detail) in agentNames {
             for tier in tiers {
                 func line(_ folded: Bool, _ live: Bool, _ unread: Bool = false) -> AnyView {
                     AnyView(AgentGroupHeaderLabel(label: label, detail: detail, count: count,
-                                                  folded: folded, live: live, unread: unread,
+                                                  folded: folded, waiting: nil, live: live, unread: unread,
                                                   titleSize: SipFont.sidebarRow(tier.scale)))
                 }
                 probes.append(Probe(kind: "agent group", name: "\(name), count \(count)",
@@ -1131,11 +1141,12 @@ let sectionNames: [(String, String)] = [
     ("default title", "Claude Code"),
     ("longest label", "A Coding Agent Named Long"),
 ]
-func sectionHeader(_ title: String, expanded: Bool, live: Bool,
+func sectionHeader(_ title: String, expanded: Bool, waiting: WaitingCard? = nil, live: Bool,
                    unread: Bool = false, tier: FontTier) -> AnyView {
     AnyView(DisclosureSection(
         title: title,
         isExpanded: .constant(expanded),
+        waiting: waiting,
         live: live,
         unread: unread,
         accessory: {
@@ -1176,7 +1187,7 @@ struct PairHost: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             AgentGroupHeaderLabel(label: "Work", detail: "", count: 3,
-                                  folded: model.folded, live: true, unread: true,
+                                  folded: model.folded, waiting: nil, live: true, unread: true,
                                   titleSize: SipFont.sidebarRow(tier.scale))
                 .padding(.leading, 8)
                 .padding(.trailing, 8)
@@ -1571,6 +1582,9 @@ let rendered: Bool = MainActor.assumeIsolated {
               apart.allSatisfy { abs($0 - 14 * Double(px)) <= 0.5 },
               "— \(apart.min()!)…\(apart.max()!) px")
     }
+
+    checkRaisedHandGlyph()
+    checkRaisedHandHeaders()
 
     // The fixtures must actually be long, or the checks above prove
     // nothing about long names.

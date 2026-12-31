@@ -698,7 +698,10 @@ check(list.contains("\"Factory reset?\"") && list.contains("\"Reset was incomple
       && list.contains("DispatchQueue.main.async { resetFailures = failed }")
       && list.contains("FactoryReset.perform("),
       "the factory reset and both its alerts live on the settings list")
-check(!settings.contains("Factory reset") && !settings.contains("FactoryReset.perform("),
+// Help may name Factory reset (what it removes); the reset itself — its
+// alert, its call, its confirmation — is not on the page.
+check(!settings.contains("\"Factory reset?\"") && !settings.contains("FactoryReset.perform(")
+      && !settings.contains("confirmingFactoryReset"),
       "…and not on the page")
 
 // Every section opens its own pane.

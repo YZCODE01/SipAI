@@ -1,32 +1,26 @@
 #!/bin/bash
-# Headless check of which group an agent section draws first, and of
-# the activity dot a FOLDED group header or a COLLAPSED section header
-# draws for something running inside it — see the header of main.swift
-# for the passes.
+# Headless check of which group an agent section draws first, of the
+# activity dot a FOLDED group header or a COLLAPSED section header draws
+# for something running inside it, and of the raised hand all of them —
+# and the session's own row — draw while a card waits on the user. See
+# the headers of main.swift and RaisedHand.swift for the passes.
 #
 # Everything under test is compiled from the SHIPPING sources, never
 # copied: AgentSessionGrouping.swift whole, DesignSystem.swift whole
-# (`SidebarOrdering`, `ActivityDot`, `UnreadDot`, `GroupActivityDots`,
-# `SipFont`), and — EXTRACTED by text, because the files around them
-# need the whole app — the agent group's title line, a scheduled task's
-# glyph, the section header and the chat group's title line, and
-# ChatManager's two live-set members. Only the two row types are stubbed.
+# (`SidebarOrdering`, `SipFont`), SidebarSignals.swift whole (the hand,
+# the dots, the session row's glyph), AgentSessionsSection+LiveState.swift
+# whole (what is true of a row), and — EXTRACTED by text, because the
+# files around them need the whole app — the agent group's title line, a
+# scheduled task's glyph, the section header and the chat group's title
+# line, and ChatManager's two live-set members. Only the two row types and
+# the three managers the row tests read are stubbed.
 #
-# An explicit source root points the whole thing at another checkout,
-# which needs only the six files read here. Against 1.0.3 it stops
-# before the build — the rule and the title lines do not exist there —
-# which is what makes it worth having:
-#
-#   for f in Models/AgentSessionGrouping.swift Models/ConfigManager.swift \
-#            Models/ChatManager.swift Utilities/DesignSystem.swift \
-#            Views/Sidebar/AgentSessionsSection.swift Views/Sidebar/ChatListView.swift; do
-#     mkdir -p "/tmp/sipai-103/SipAI-macOS/SipAI/$(dirname $f)"
-#     git -C <repo> show "v1.0.3:SipAI-macOS/SipAI/$f" > "/tmp/sipai-103/SipAI-macOS/SipAI/$f"
-#   done
-#   ./run.sh /tmp/sipai-103
+# An explicit source root points the whole thing at another checkout.
+# Against one without the raised hand it stops before the build, naming
+# what is missing.
 #
 # Run it after touching the bucketer, the group-order rule, the drag
-# ordering, or a group header.
+# ordering, a group header, or anything a row says of its session.
 #
 #   ./run.sh [source-root]
 set -e
@@ -37,6 +31,14 @@ root="$(cd "${1:-$here/../../..}" && pwd)"
 app="$root/SipAI-macOS/SipAI"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
+
+if ! grep -qs "struct WaitingHand: View" "$app/Views/Sidebar/SidebarSignals.swift" \
+   || ! grep -qs "func waitingCard(" "$app/Views/Sidebar/AgentSessionsSection+LiveState.swift"; then
+  echo "PRE-FIX: no WaitingHand, or no waitingCard(...) — a session waiting on"
+  echo "  the user blinks as if it were working, with a second sign after its"
+  echo "  name, and a folded group over it only blinks."
+  exit 1
+fi
 
 {
   echo "import SwiftUI"
@@ -109,11 +111,14 @@ fi
 if ! swiftc -O -target arm64-apple-macos15.0 -o "$out/groupactivity" \
   "$here/Stubs.swift" \
   "$app/Utilities/DesignSystem.swift" \
+  "$app/Views/Sidebar/SidebarSignals.swift" \
+  "$app/Views/Sidebar/AgentSessionsSection+LiveState.swift" \
   "$app/Models/AgentSessionGrouping.swift" \
   "$out/HeaderLabel.swift" \
   "$out/TaskGlyph.swift" \
   "$out/ChatHeaders.swift" \
   "$out/ChatLive.swift" \
+  "$here/RaisedHand.swift" \
   "$here/main.swift" 2>"$out/build.log"; then
   cat "$out/build.log"
   exit 1

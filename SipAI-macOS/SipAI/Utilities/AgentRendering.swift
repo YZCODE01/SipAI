@@ -58,6 +58,7 @@ enum AgentRendering {
     /// One-line summary of a tool call's input, for a collapsed row.
     static func summarizeToolInput(name: String, input: [String: Any]) -> String {
         let inp = input
+        if isNamesakeOfAntigravityTool(name: name, input: inp) { return summarizeUnnamedInput(inp) }
         switch name {
         case "Read":
             // Claude names the file `file_path` and the lines `offset` /
@@ -90,6 +91,8 @@ enum AgentRendering {
             let paths = fileChanges(inp).compactMap { $0["path"] as? String }
             if paths.count == 1 { return shortenPath(paths[0]) }
             return truncate(paths.map { ($0 as NSString).lastPathComponent }.joined(separator: ", "), 60)
+        case "sleep" where inp["duration_ms"] != nil:
+            return sleepSummary(durationMs: asInt(inp["duration_ms"]) ?? 0)
         case "web_search", "web_search_call":
             // Codex spells a lookup's terms, page or find-in-page as one
             // value: `query` on the live feed, `command` reopened.
@@ -108,7 +111,7 @@ enum AgentRendering {
             return truncate((inp["url"] as? String) ?? "", 60)
         case "WebSearch":
             return truncate((inp["query"] as? String) ?? "", 60)
-        case "Task":
+        case "Task", "Agent":
             return truncate((inp["description"] as? String) ?? "", 60)
         case "Skill":
             // The skill the model loaded, and what it handed it.
@@ -128,30 +131,61 @@ enum AgentRendering {
                 if !line.isEmpty { return truncate(line, 60) }
             }
             return ""
-        case MCPBridge.questionTool:
+        case _ where antigravitySummarized.contains(name):
+            // A tool of another agent's may share one of these names too
+            // (Codex has a `send_message` of its own): where agy's spelling
+            // finds nothing to say, the call says what any tool's does.
+            let own = summarizeAntigravityInput(name: name, input: inp)
+            return own.isEmpty ? summarizeUnnamedInput(inp) : own
+        case MCPBridge.questionTool, "ask_question":
             // The first question itself — the input's only top-level value
-            // is an array, which the generic rule below would reduce to a
-            // key name.
+            // is an array, which the generic rule would reduce to a key
+            // name.
             let questions = (inp["questions"] as? [[String: Any]]) ?? []
             let first = truncate((questions.first?["question"] as? String) ?? "", 60)
             return questions.count > 1 ? "\(first) (+\(questions.count - 1) more)" : first
         default:
-            // Unknown tools (MCP tools, codex tool calls): the value is
-            // what tells the reader something — a bare key list doesn't.
-            for key in ["description", "summary", "command", "cmd",
-                        "message", "query", "path", "url", "prompt"] {
-                if let v = inp[key] as? String, !v.isEmpty {
-                    return truncate(v, 60)
-                }
-            }
-            for value in inp.values {
-                if let v = value as? String, !v.isEmpty {
-                    return truncate(v, 60)
-                }
-            }
-            let keys = Array(inp.keys.prefix(3))
-            return keys.joined(separator: ", ")
+            return summarizeUnnamedInput(inp)
         }
+    }
+
+    /// A tool SipAI has no rule for (an MCP tool, a codex tool call): the
+    /// value is what tells the reader something — a bare key list doesn't.
+    private static func summarizeUnnamedInput(_ inp: [String: Any]) -> String {
+        for key in ["description", "summary", "command", "cmd",
+                    "message", "query", "path", "url", "prompt"] {
+            if let v = inp[key] as? String, !v.isEmpty {
+                return truncate(v, 60)
+            }
+        }
+        for value in inp.values {
+            if let v = value as? String, !v.isEmpty {
+                return truncate(v, 60)
+            }
+        }
+        let keys = Array(inp.keys.prefix(3))
+        return keys.joined(separator: ", ")
+    }
+
+    /// A sleep's line in Persistent mode: how long Codex's model asked to
+    /// sleep ("up to 2h 30m"). A message wakes it sooner, so the time is a
+    /// ceiling — and is rounded up to the unit shown: cut short, the line
+    /// would name less than the model asked for.
+    static func sleepSummary(durationMs: Int) -> String {
+        let hours = durationMs >= 3_600_000
+        let unit = hours ? 60_000 : 1_000
+        // The value is a session file's: bounded, so a corrupt one cannot
+        // overflow the rounding.
+        let asked = min(max(0, durationMs), Int.max - unit)
+        let shown = (asked + unit - 1) / unit * unit
+        let formatter = DateComponentsFormatter()
+        formatter.unitsStyle = .abbreviated
+        formatter.allowedUnits = hours ? [.hour, .minute] : [.minute, .second]
+        formatter.maximumUnitCount = 2
+        let span = formatter.string(from: TimeInterval(shown) / 1000) ?? ""
+        return String(
+            localized: "up to \(span)",
+            comment: "Line of a tool row: how long Codex's model asked to sleep")
     }
 
     /// A tool row's title. Where the row's name is SipAI's own word for
@@ -164,13 +198,13 @@ enum AgentRendering {
     /// word, and reads differently there.
     static func displayToolName(_ name: String) -> String {
         switch name {
-        case "command_execution":
+        case "command_execution", "run_command":
             return String(localized: "tool.title.shell", defaultValue: "Shell",
                           comment: "Title of a tool row: a command Codex ran")
-        case "file_change", "patch_apply", "Edit", "MultiEdit":
+        case "file_change", "patch_apply", "Edit", "MultiEdit", "edit_file":
             return String(localized: "tool.title.update", defaultValue: "Update",
                           comment: "Title of a tool row: files the agent edited")
-        case "web_search", "web_search_call":
+        case "web_search", "web_search_call", "search_web":
             return String(localized: "tool.title.search", defaultValue: "Search",
                           comment: "Title of a tool row: a web search Codex ran")
         case "image_view", "view_image":
@@ -181,11 +215,24 @@ enum AgentRendering {
         case "todo_list":
             return String(localized: "tool.title.todo", defaultValue: "Todo",
                           comment: "Title of a tool row: Codex's to-do list")
-        case MCPBridge.questionTool:
+        case "sleep":
+            // Codex's terminal shows "∞ Sleeping" meanwhile.
+            return String(
+                localized: "tool.title.sleep", defaultValue: "Sleep",
+                comment: "Title of a tool row: Codex's model sleeping in Persistent mode")
+        case MCPBridge.questionTool, "ask_question":
             return String(localized: "tool.title.question", defaultValue: "Question",
                           comment: "Title of a tool row: a question the agent asked the user")
-        case "mcp_tool_call":
-            // The protocol's name, the same in every language.
+        case "read_file":
+            // The Antigravity CLI's file tools read as the Read and Write
+            // rows of the agents that name them so.
+            return "Read"
+        case "write_file":
+            return "Write"
+        case "mcp_tool_call", "call_mcp_tool", "list_resources", "read_resource":
+            // The protocol's name, the same in every language: Codex's server
+            // calls, and the Antigravity CLI's one tool for every server's
+            // tools and its two for their resources.
             return "MCP"
         default:
             return name
@@ -198,19 +245,20 @@ enum AgentRendering {
     static func toolSymbol(_ name: String) -> String {
         if name.hasPrefix("mcp__") { return "puzzlepiece.extension" }
         switch name {
-        case "Bash", "BashOutput", "KillShell", "command_execution": return "terminal"
-        case "Edit", "MultiEdit", "NotebookEdit", "file_change", "patch_apply": return "pencil"
-        case "Write": return "square.and.pencil"
-        case "Read": return "doc.text"
+        case "Bash", "BashOutput", "KillShell", "command_execution", "run_command": return "terminal"
+        case "Edit", "MultiEdit", "NotebookEdit", "file_change", "patch_apply", "edit_file": return "pencil"
+        case "Write", "write_file": return "square.and.pencil"
+        case "Read", "read_file": return "doc.text"
         case "Grep", "Glob": return "magnifyingglass"
-        case "WebFetch", "WebSearch", "FetchURL", "web_search", "web_search_call": return "globe"
-        case "Task", "Agent": return "person.2"
+        case "WebFetch", "WebSearch", "FetchURL", "web_search", "web_search_call", "search_web": return "globe"
+        case "Task", "Agent", "invoke_subagent": return "person.2"
         case "TodoWrite", "todo_list": return "checklist"
         case "Skill": return "book.closed"
         case "ExitPlanMode", "EnterPlanMode": return "map"
         case "image_view", "view_image": return "photo"
-        case "mcp_tool_call": return "puzzlepiece.extension"
-        case MCPBridge.questionTool: return "questionmark.bubble"
+        case "sleep": return "moon.zzz"
+        case "mcp_tool_call", "call_mcp_tool", "list_resources", "read_resource": return "puzzlepiece.extension"
+        case MCPBridge.questionTool, "ask_question": return "questionmark.bubble"
         default: return "wrench.and.screwdriver"
         }
     }
@@ -281,7 +329,8 @@ enum AgentRendering {
     /// any other result says "(no output)".
     static func toolResultRows(name: String, output: String) -> [ToolBodyRow] {
         if codexLookupNames.contains(name) || name == CodexToolInput.imageViewName { return [] }
-        if CodexToolInput.fileChangeNames.contains(name),
+        // Codex's file change and its model's sleep end with nothing to say.
+        if CodexToolInput.fileChangeNames.contains(name) || name == "sleep",
            output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return []
         }
@@ -310,20 +359,132 @@ enum AgentRendering {
             rows = renderTodoWrite(input)
         case "WebSearch", "web_search", "web_search_call", "image_view", "view_image":
             rows = []
+        case "sleep" where input["duration_ms"] != nil:
+            // The time asked for is the row's summary; there is no more.
+            rows = []
         case "file_change", "patch_apply":
             rows = renderFileChanges(input)
         case "WebFetch", "FetchURL":
             rows = renderWebFetch(input)
-        case "Task":
+        case "Task", "Agent":
             rows = renderTaskInput(input)
         case "ExitPlanMode":
             rows = renderPlanInput(input)
         case MCPBridge.questionTool:
             rows = renderQuestionInput(input)
+        case _ where isNamesakeOfAntigravityTool(name: name, input: input):
+            rows = renderGenericInput(input)
+        case "read_file", "search_web", "list_resources", "read_resource":
+            rows = []
+        case "call_mcp_tool":
+            // The server and the tool are the row's summary; inside, what the
+            // tool was handed.
+            switch input["Arguments"] {
+            case let arguments as [String: Any]: rows = renderGenericInput(arguments)
+            case nil, is NSNull: rows = []
+            case let other?: rows = renderGenericInput(["Arguments": other])
+            }
+        case "run_command", "write_file", "edit_file", "ask_question":
+            let counterpart = antigravityCounterpart[name] ?? name
+            rows = fullToolBody(name: counterpart, input: antigravityInputAsCounterpart(name: name, input: input))
         default:
             rows = renderGenericInput(input)
         }
         return reindexed(rows)
+    }
+
+    // MARK: - The Antigravity CLI's tools
+
+    /// The Antigravity CLI names its tools in its own words (`read_file`,
+    /// `run_command`) and their arguments in Google's spelling (`Path`,
+    /// `CommandLine`, `Target`); a row says what ran as the rows of the
+    /// other agents' tools that do the same thing say it.
+    private static let antigravityCounterpart: [String: String] = [
+        "run_command": "Bash", "write_file": "Write", "edit_file": "Edit", "ask_question": MCPBridge.questionTool,
+    ]
+
+    /// The argument each of those tools cannot be called without, in agy's
+    /// spelling.
+    private static let antigravityArgument: [String: String] = [
+        "read_file": "Path", "write_file": "Path", "edit_file": "Path", "run_command": "CommandLine",
+        "search_web": "query", "ask_question": "questions", "call_mcp_tool": "ToolName",
+        "list_resources": "ServerName", "read_resource": "ServerName",
+    ]
+
+    /// Whether a call under one of agy's tool names is another agent's tool
+    /// of the same name: it lacks the argument agy's is made with. Codex
+    /// records an MCP server's tool under the tool's bare name — a
+    /// `read_file`, a `run_command` — and a reopened call of its carries a
+    /// one-line summary in place of its arguments; drawn by agy's rules,
+    /// such a row would say nothing of what it did.
+    private static func isNamesakeOfAntigravityTool(name: String, input: [String: Any]) -> Bool {
+        guard let argument = antigravityArgument[name] else { return false }
+        return input[argument] == nil
+    }
+
+    /// A call's input in the spelling of its counterpart's renderer.
+    private static func antigravityInputAsCounterpart(name: String, input: [String: Any]) -> [String: Any] {
+        switch name {
+        case "run_command":
+            return ["command": input["CommandLine"] ?? "", "description": input["toolSummary"] ?? ""]
+        case "write_file":
+            return ["file_path": input["Path"] ?? "", "content": input["Content"] ?? ""]
+        case "edit_file":
+            return ["file_path": input["Path"] ?? "", "old_string": input["Target"] ?? "",
+                    "new_string": input["Replacement"] ?? ""]
+        case "ask_question":
+            // Its options are plain words where the counterpart's are labels.
+            let questions = (input["questions"] as? [[String: Any]] ?? []).map { question -> [String: Any] in
+                var shaped = question
+                shaped["options"] = (question["options"] as? [Any] ?? []).map { option -> [String: Any] in
+                    (option as? [String: Any]) ?? ["label": "\(option)"]
+                }
+                return shaped
+            }
+            return ["questions": questions]
+        default:
+            return input
+        }
+    }
+
+    /// The tools whose one-line summary reads agy's argument spelling.
+    private static let antigravitySummarized: Set<String> = [
+        "read_file", "write_file", "edit_file", "run_command", "search_web", "manage_task", "invoke_subagent",
+        "send_message", "schedule", "define_subagent", "manage_subagents", "run_workflow", "swarm",
+        "call_mcp_tool", "list_resources", "read_resource",
+    ]
+
+    private static func summarizeAntigravityInput(name: String, input: [String: Any]) -> String {
+        func text(_ key: String) -> String {
+            ((input[key] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        switch name {
+        case "read_file":
+            // Lines from `StartLine` to `EndLine`, both counted.
+            let path = shortenPath(text("Path"))
+            guard let start = asInt(input["StartLine"]), let end = asInt(input["EndLine"]) else { return path }
+            return "\(path), lines \(start)-\(end)"
+        case "write_file", "edit_file":
+            return shortenPath(text("Path"))
+        case "run_command":
+            return truncate(text("toolSummary").isEmpty ? text("CommandLine") : text("toolSummary"), 60)
+        case "search_web":
+            return truncate(text("query"), 60)
+        case "manage_task":
+            return truncate([text("Action"), text("TaskId")].filter { !$0.isEmpty }.joined(separator: " "), 60)
+        case "call_mcp_tool", "list_resources", "read_resource":
+            // The server, then the tool or the resource it names.
+            let named = name == "call_mcp_tool" ? text("ToolName") : text("Uri")
+            return truncate([text("ServerName"), named].filter { !$0.isEmpty }.joined(separator: " · "), 60)
+        default:
+            // The argument that says what the call is for, in the first
+            // spelling the tool has.
+            let keys = ["Prompt", "Message", "Description", "Name", "title", "Action", "action"]
+            for key in keys where !text(key).isEmpty {
+                return truncate(text(key), 60)
+            }
+            return ""
+        }
     }
 
     // MARK: - Per-tool body renderers

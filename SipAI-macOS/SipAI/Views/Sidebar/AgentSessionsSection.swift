@@ -116,6 +116,9 @@ struct AgentSessionsSection: View {
     @State private var renameFailure: RenameFailure? = nil
     /// Session under the ⋮ Delete confirmation.
     @State private var deletingSession: AgentSession? = nil
+    /// Session under the alert that says why it cannot be deleted now: the
+    /// agent's own terminal has it open (the Antigravity CLI's lock).
+    @State private var openElsewhere: AgentSession? = nil
     /// Scheduled task under the ⋮ Delete definition confirmation.
     @State private var deletingTask: ScheduledAgentTask? = nil
     /// Scheduled task under the ⋮ Delete all confirmation.
@@ -165,12 +168,22 @@ struct AgentSessionsSection: View {
         config.agentCustomGroups(for: agentKey)
     }
 
-    /// Some row in this section is running — what the section header
-    /// draws its dot from while the section is collapsed. The same
-    /// `isActive` every row and every folded group reads.
+    /// The most pressing card waiting on the user in this section — what
+    /// the section header raises its hand for while the section is
+    /// collapsed. The same `waitingCard` every row and every folded group
+    /// reads.
+    private var sectionWaiting: WaitingCard? {
+        (sectionRegularSessions + sectionScheduledTasks.flatMap(\.sessions))
+            .compactMap { waitingCard($0.id) }
+            .min()
+    }
+
+    /// Some row in this section pulses — what the section header draws
+    /// its dot from while the section is collapsed. The same `isPulsing`
+    /// every row and every folded group reads.
     private var sectionLive: Bool {
-        sectionRegularSessions.contains { isActive(.regular($0)) }
-            || sectionScheduledTasks.contains { isActive(.scheduled($0)) }
+        sectionRegularSessions.contains { isPulsing(.regular($0)) }
+            || sectionScheduledTasks.contains { isPulsing(.scheduled($0)) }
     }
 
     /// Some row in this section finished and has not been opened since —
@@ -185,6 +198,7 @@ struct AgentSessionsSection: View {
         DisclosureSection(
             title: sectionTitle,
             isExpanded: $expanded,
+            waiting: sectionWaiting,
             live: sectionLive,
             unread: sectionUnread,
             accessory: { groupMenu }
@@ -266,7 +280,14 @@ struct AgentSessionsSection: View {
             presenting: deletingSession
         ) { session in
             Button(role: .destructive) {
-                deleteSession(session)
+                if AntigravityStore.deleteMustWait(for: session) {
+                    // Opened in agy's terminal while this was up. Raised a
+                    // run-loop turn later: a second alert raised inside this
+                    // one's action is dropped (Factory reset's second alert).
+                    DispatchQueue.main.async { openElsewhere = session }
+                } else {
+                    deleteSession(session)
+                }
             } label: {
                 Text("Delete", comment: "Confirm deleting a session")
             }
@@ -274,8 +295,33 @@ struct AgentSessionsSection: View {
                 Text("Cancel", comment: "Dismiss the session delete confirmation")
             }
         } message: { session in
-            Text(String(localized: "“\(displayName(for: session, nested: false))” is removed for every app that reads it — SipAI, the CLI, and the desktop app. This cannot be undone.",
-                        comment: "Body of the session delete confirmation"))
+            if session.agentKey == "agy" {
+                // Its files go and agy's own list is left; agy leaves out a
+                // conversation whose files are gone (`AntigravityStore
+                // .conversationFiles`).
+                Text(String(localized: "“\(displayName(for: session, nested: false))” is deleted from this computer, and \(agentName) no longer lists it either. This cannot be undone.",
+                            comment: "Body of the session delete confirmation for an Antigravity CLI conversation; placeholders are the session's name and the agent's name"))
+            } else {
+                Text(String(localized: "“\(displayName(for: session, nested: false))” is removed for every app that reads it — SipAI, the CLI, and the desktop app. This cannot be undone.",
+                            comment: "Body of the session delete confirmation"))
+            }
+        }
+        .alert(
+            String(localized: "Can't delete this session yet",
+                   comment: "Title of the alert shown instead of the delete confirmation while the agent's own terminal has the session open"),
+            isPresented: Binding(
+                get: { openElsewhere != nil },
+                set: { if !$0 { openElsewhere = nil } }
+            ),
+            presenting: openElsewhere
+        ) { _ in
+            Button(role: .cancel) { } label: {
+                Text("OK", comment: "Alert dismiss button")
+            }
+        } message: { session in
+            // Named: a group's or a task's Delete all raises it too.
+            Text(String(localized: "“\(displayName(for: session, nested: false))” is open in \(agentName)'s terminal. Close it there, then try again.",
+                        comment: "Body of the alert shown instead of a delete confirmation while the agent's own terminal has a session open; placeholders are the session's name and the agent's name"))
         }
         .alert(
             String(localized: "Delete this task's definition?",
@@ -602,9 +648,13 @@ struct AgentSessionsSection: View {
         /// Those rows themselves — what the header's ⋮ acts on, the rows
         /// behind "Show all" and inside a folded group included.
         let members: [AgentListItem]
-        /// Some row in the group — ALL of them, taken before the cap —
-        /// is running (`isActive`). A folded header draws the dot for
-        /// it, since none of its rows are on screen to draw their own.
+        /// The most pressing card waiting on the user in the group — ALL
+        /// of its rows, taken before the cap (`waitingCard(in:)`). A folded
+        /// header raises the hand for it, since none of its rows are on
+        /// screen to raise their own.
+        let waiting: WaitingCard?
+        /// Some row in the group pulses (`isPulsing`), over the same
+        /// untrimmed rows: the folded header's dot.
         let live: Bool
         /// Some row in the group finished and has not been opened since
         /// (`isUnread`), over the same untrimmed rows: the folded
@@ -729,12 +779,13 @@ struct AgentSessionsSection: View {
     /// draws no header at all — an empty date group is noise, which is
     /// why `buckets` drops empty groups too.
     ///
-    /// A row with a dot — running, or finished and unopened — is never
-    /// behind the button, and does not spend the cap: the cap is for
-    /// rows with nothing new to show. The tiers already put dotted rows
-    /// first in every group; the exemption is what covers Date's
-    /// section-wide budget, spent bucket by bucket, where an unread row
-    /// in an older bucket would otherwise fall past the tenth row.
+    /// A row with a raised hand or a dot — waiting on the user, running,
+    /// or finished and unopened — is never behind the button, and does not
+    /// spend the cap: the cap is for rows with nothing new to show. The
+    /// tiers already put such rows first in every group; the exemption is
+    /// what covers Date's section-wide budget, spent bucket by bucket,
+    /// where an unread row in an older bucket would otherwise fall past
+    /// the tenth row.
     ///
     /// `folded` is the set of group keys the user has collapsed, and in
     /// the PER-GROUP modes a folded group is NOT trimmed. Its rows are
@@ -776,7 +827,8 @@ struct AgentSessionsSection: View {
             assignments: config.agentSessionGroupAssignments
         ) {
             let total = group.items.count
-            let live = group.items.contains(where: isActive)
+            let waiting = group.items.compactMap(waitingCard(in:)).min()
+            let live = group.items.contains(where: isPulsing)
             let unread = group.items.contains(where: isUnread)
             // Cap only REGULAR sessions, in both branches. Scheduled
             // task parents must survive the trim (the documented
@@ -789,6 +841,7 @@ struct AgentSessionsSection: View {
                     groups.append(ListGroup(group: group, overflow: 0,
                                             revealed: false, total: total,
                                             members: group.items,
+                                            waiting: waiting,
                                             live: live, unread: unread))
                     continue
                 }
@@ -825,6 +878,7 @@ struct AgentSessionsSection: View {
                     revealed: revealed,
                     total: total,
                     members: group.items,
+                    waiting: waiting,
                     live: live,
                     unread: unread
                 ))
@@ -858,6 +912,7 @@ struct AgentSessionsSection: View {
                     revealed: false,
                     total: total,
                     members: group.items,
+                    waiting: waiting,
                     live: live,
                     unread: unread
                 ))
@@ -865,6 +920,7 @@ struct AgentSessionsSection: View {
                 groups.append(ListGroup(group: group, overflow: 0,
                                         revealed: sectionRevealed, total: total,
                                         members: group.items,
+                                        waiting: waiting,
                                         live: live, unread: unread))
             }
         }
@@ -922,6 +978,7 @@ struct AgentSessionsSection: View {
                                        count: entry.total,
                                        members: entry.members,
                                        folded: folded.contains(group.key),
+                                       waiting: entry.waiting,
                                        live: entry.live,
                                        unread: entry.unread,
                                        mode: mode)
@@ -1015,17 +1072,18 @@ struct AgentSessionsSection: View {
     /// header saying "10" directly above "Show all (24 more)" contradicts
     /// the button it is sitting on top of. `members` are those rows.
     ///
-    /// `live` says a row inside is running. While the group is FOLDED
-    /// the header draws the activity dot after its name (see
-    /// `AgentGroupHeaderLabel`); unfolded, the running row's own glyph
-    /// already says it, so the header draws nothing. `unread` is the
-    /// same for a row whose run finished and is unopened — the steady
-    /// dot, right after the pulse when a row is running as well.
+    /// `waiting` is the card a row inside has up for the user, `live` says
+    /// one is running with nothing to ask, and `unread` that one's run
+    /// finished and is unopened. While the group is FOLDED the header draws
+    /// the hand, the pulse and the steady dot for them after its name (see
+    /// `AgentGroupHeaderLabel`); unfolded, each row's own glyph already
+    /// says it, so the header draws nothing.
     @ViewBuilder
     private func groupHeaderRow(_ group: AgentSessionGroup,
                                 count: Int,
                                 members: [AgentListItem],
                                 folded: Bool,
+                                waiting: WaitingCard?,
                                 live: Bool,
                                 unread: Bool,
                                 mode: AgentGroupMode) -> some View {
@@ -1046,6 +1104,7 @@ struct AgentSessionsSection: View {
                                       detail: group.detail,
                                       count: count,
                                       folded: folded,
+                                      waiting: waiting,
                                       live: live,
                                       unread: unread,
                                       titleSize: SipFont.sidebarRow(fontScale))
@@ -1057,11 +1116,10 @@ struct AgentSessionsSection: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(group.label)
-            // The label above replaces the dots' own, so a folded group
-            // says what they say as its value instead: a running row, an
-            // unopened finished one, or both.
+            // The label above replaces the hand's and the dots' own, so a
+            // folded group says what they say as its value instead.
             .accessibilityValue(folded
-                ? GroupActivityDots.accessibilityText(live: live, unread: unread)
+                ? GroupActivityDots.accessibilityText(waiting: waiting, live: live, unread: unread)
                 : "")
             .accessibilityHint(folded
                 ? String(localized: "Expand group",
@@ -1147,6 +1205,11 @@ struct AgentSessionsSection: View {
         }
         if menu == .namedGroup {
             Button(role: .destructive) {
+                if let open = AntigravityStore.firstDeleteMustWait(
+                    in: AgentSessionGrouping.sessionsDeleted(from: members)) {
+                    openElsewhere = open
+                    return
+                }
                 groupDeletion = GroupDeletion(key: group.key, mode: mode, menu: menu,
                                               label: group.label, keepsTasks: keepsTasks)
             } label: {
@@ -1155,6 +1218,11 @@ struct AgentSessionsSection: View {
             }
         } else {
             Button(role: .destructive) {
+                if let open = AntigravityStore.firstDeleteMustWait(
+                    in: AgentSessionGrouping.sessionsDeleted(from: members)) {
+                    openElsewhere = open
+                    return
+                }
                 groupDeletion = GroupDeletion(key: group.key, mode: mode, menu: menu,
                                               label: group.label, keepsTasks: keepsTasks)
             } label: {
@@ -1223,6 +1291,12 @@ struct AgentSessionsSection: View {
             assignments: config.agentSessionGroupAssignments
         ).first { $0.key == deletion.key }?.items ?? []
         let doomed = AgentSessionGrouping.sessionsDeleted(from: members)
+        // Opened in agy's terminal while the confirmation was up: nothing
+        // goes. Raised a run-loop turn later, as the single delete's is.
+        if let open = AntigravityStore.firstDeleteMustWait(in: doomed) {
+            DispatchQueue.main.async { openElsewhere = open }
+            return
+        }
         if let open = appState.openAgentSessionId,
            doomed.contains(where: { $0.id == open }) {
             appState.openAgentSessionId = nil
@@ -1281,9 +1355,10 @@ struct AgentSessionsSection: View {
     private func scheduledTaskRow(_ task: ScheduledAgentTask) -> some View {
         let isExpanded = expandedScheduledTasks.contains(task.id)
         let hasActivity = isActive(.scheduled(task))
+        let waiting = waitingCard(in: .scheduled(task))
+        let pulses = isPulsing(.scheduled(task))
         let hasUnread = isUnread(.scheduled(task))
-        let hasApproval = task.sessions.contains { isAwaitingApproval($0.id) }
-        let hasQuestion = task.sessions.contains { isAwaitingAnswer($0.id) }
+        let spoken = GroupActivityDots.accessibilityText(waiting: waiting, live: pulses, unread: hasUnread)
 
         return VStack(alignment: .leading, spacing: 0) {
             if renamingTaskId == task.id {
@@ -1312,14 +1387,15 @@ struct AgentSessionsSection: View {
                             .lineLimit(1)
                             .truncationMode(.tail)
                         // What the task's runs are doing, right after its
-                        // name as on a folded group — the pulse, the
-                        // steady dot, or both — whether the task is folded
-                        // or open: the row speaks for its runs in both.
-                        // Before the status tag: an orange pulse after
-                        // "Active" reads as a light on the tag, which
-                        // describes the schedule, not the runs.
-                        if hasActivity || hasUnread {
-                            GroupActivityDots(live: hasActivity, unread: hasUnread)
+                        // name as on a folded group — the raised hand, the
+                        // pulse, the steady dot, whichever are true —
+                        // whether the task is folded or open: the row
+                        // speaks for its runs in both. Before the status
+                        // tag: an orange pulse after "Active" reads as a
+                        // light on the tag, which describes the schedule,
+                        // not the runs.
+                        if waiting != nil || pulses || hasUnread {
+                            GroupActivityDots(waiting: waiting, live: pulses, unread: hasUnread)
                         }
                         if let status = scheduleStatusLabel(task) {
                             Text(verbatim: status)
@@ -1329,14 +1405,11 @@ struct AgentSessionsSection: View {
                                 .lineLimit(1)
                                 .fixedSize()
                         }
-                        if hasApproval {
-                            ApprovalBadge(forQuestion: hasQuestion)
-                        }
                         Spacer(minLength: 4)
                         // Same rule as a session row, and the same
                         // reason: while this task is mid-run the column
                         // would be printing when it last ran, next to a
-                        // dot saying it is running now. "Never" goes
+                        // sign saying it is running now. "Never" goes
                         // with it — a task firing its first run has not
                         // never run.
                         //
@@ -1367,11 +1440,9 @@ struct AgentSessionsSection: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(task.description)
                 // The label above replaces what the row draws after the
-                // name, so its state and its runs' dots are said as the
-                // value, as a folded group's header says its dots.
-                .accessibilityValue([scheduleStatusLabel(task),
-                                     GroupActivityDots.accessibilityText(live: hasActivity,
-                                                                         unread: hasUnread)]
+                // name, so its state and its runs' signs are said as the
+                // value, as a folded group's header says its rows'.
+                .accessibilityValue([scheduleStatusLabel(task), spoken]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
                 .accessibilityHint(isExpanded
                     ? String(localized: "Collapse scheduled runs",
@@ -1475,22 +1546,19 @@ struct AgentSessionsSection: View {
                     appState.openScheduledTaskName = taskName
                 } label: {
                     HStack(spacing: 6) {
-                        leadingGlyph(icon: sessionIcon(for: session),
-                                     size: 10,
-                                     active: active,
-                                     unread: unread)
+                        SessionRowGlyph(icon: sessionIcon(for: session),
+                                        waiting: waitingCard(session.id),
+                                        running: active,
+                                        unread: unread)
                         Text(displayName(for: session, nested: nested))
                             .font(.system(size: SipFont.sidebarRow(fontScale)))
                             .lineLimit(1)
                             .truncationMode(.tail)
-                        if isAwaitingApproval(session.id) {
-                            ApprovalBadge(forQuestion: isAwaitingAnswer(session.id))
-                        }
                         Spacer(minLength: 4)
                         // Nothing while the turn is in flight — ours or
                         // another terminal's. This column answers "when
                         // did I last talk to this?", and mid-turn the
-                        // honest answer is the one the leading dot is
+                        // honest answer is the one the leading glyph is
                         // already giving; a relative time beside a
                         // pulsing dot reads as the turn's own clock,
                         // which lives in the composer and not here. It
@@ -1516,7 +1584,8 @@ struct AgentSessionsSection: View {
                 // Says in words what the two-person glyph says in a
                 // picture. The row is deliberately still a row — see
                 // `originHint`.
-                .help(ifPresent: originHint(for: session))
+                .help(ifPresent: AgentAccountDetails.shared.rowHint(
+                    origin: originHint(for: session), session: session, config: config))
                 // The ⋮ sits outside the open-button so its click never
                 // also opens the session (nested SwiftUI buttons both fire).
                 RowEllipsisMenu {
@@ -1638,44 +1707,6 @@ struct AgentSessionsSection: View {
                       comment: "Tooltip on a sidebar row for a session another session spawned")
     }
 
-    /// The row's leading glyph. While the session is streaming, the
-    /// pulsing dot REPLACES the origin icon rather than trailing the
-    /// title; when the run finishes, the steady dot takes its place
-    /// until the session is opened (`unread`), and then the icon comes
-    /// back. All three states share one fixed frame so the title never
-    /// shifts when they swap.
-    ///
-    /// The frame is fixed in BOTH axes and the swap is explicitly
-    /// unanimated. The glyphs have very different intrinsic sizes — the
-    /// activity dot is 6 pt, `bubble.left.and.text.bubble.right` is
-    /// wider than the frame itself — and a width-only frame centres
-    /// them, which lands the drawn glyph on a fractional pixel that can
-    /// round differently from one render pass to the next. Opening a
-    /// session publishes a new runner, so clicking quickly between
-    /// sessions re-renders every row in rapid succession, and that
-    /// rounding would read as the icon jittering sideways while the
-    /// title (pinned to the frame, not the glyph) stays put.
-    @ViewBuilder
-    private func leadingGlyph(icon: String, size: CGFloat,
-                              active: Bool, unread: Bool) -> some View {
-        Group {
-            if active {
-                ActivityDot()
-            } else if unread {
-                UnreadDot()
-            } else {
-                Image(systemName: icon)
-                    .font(.system(size: size))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: 14, height: 14)
-        // No enclosing transaction may animate one glyph into the
-        // other: this is a state swap, not a movement.
-        .animation(nil, value: active)
-        .animation(nil, value: unread)
-    }
-
     /// Rename / Add to group / Copy session ID / Delete — the ⋮ and
     /// right-click menu.
     @ViewBuilder
@@ -1700,7 +1731,12 @@ struct AgentSessionsSection: View {
         }
         Divider()
         Button(role: .destructive) {
-            deletingSession = session
+            // Its files would go from under the agy that is writing them.
+            if AntigravityStore.deleteMustWait(for: session) {
+                openElsewhere = session
+            } else {
+                deletingSession = session
+            }
         } label: {
             Text("Delete", comment: "Session row menu item")
         }
@@ -1933,6 +1969,10 @@ struct AgentSessionsSection: View {
             }
         }
         Button(role: .destructive) {
+            if let open = AntigravityStore.firstDeleteMustWait(in: task.sessions) {
+                openElsewhere = open
+                return
+            }
             deletingTaskAndRuns = task
         } label: {
             Text("Delete all",
@@ -2001,6 +2041,10 @@ struct AgentSessionsSection: View {
         // run that started and got its id since is only on the
         // manager's copy, and must go with the rest.
         let task = agents.scheduledTasks.first { $0.id == task.id } ?? task
+        if let open = AntigravityStore.firstDeleteMustWait(in: task.sessions) {
+            DispatchQueue.main.async { openElsewhere = open }
+            return
+        }
         // Nothing of the task is left to show: its page, or any run.
         if let openId = appState.openAgentSessionId,
            task.sessions.contains(where: { $0.id == openId }) {
@@ -2091,146 +2135,12 @@ struct AgentSessionsSection: View {
             appState.renameNewSessionGroup(old, to: name, agentKey: agentKey)
         }
     }
-
-    // MARK: - Live state
-
-    private func isRunning(_ sessionId: String) -> Bool {
-        agents.inFlightSends[sessionId] != nil
-            || agents.externalInFlightSessions.contains(sessionId)
-    }
-
-    /// Whether a row is running right now — the one test behind every
-    /// activity dot in this section: a session row's leading glyph, a
-    /// task row's dots after its name, a FOLDED group's header, and the
-    /// COLLAPSED section's header (`sectionLive`), each answering for the
-    /// rows it stands for. One spelling, so a header can never say a
-    /// group is idle while a row inside it pulses, or the reverse.
-    ///
-    /// A task counts while it has a run in flight AND while the
-    /// scheduler is firing one: `scheduler.isRunning` covers the window
-    /// a scheduled run spends as a fresh draft, with no session id until
-    /// claude's first system.init lands, so a per-session check alone
-    /// leaves the row inert for the first seconds of every run it fires.
-    private func isActive(_ item: AgentListItem) -> Bool {
-        switch item {
-        case .regular(let session):
-            return isRunning(session.id)
-        case .scheduled(let task):
-            return scheduler.isRunning(task.name)
-                || task.sessions.contains { isRunning($0.id) }
-        }
-    }
-
-    /// Whether a row finished a run nobody has opened since — the one
-    /// test behind every STEADY dot in this section: a session row's
-    /// glyph, a task row's dots, a folded group's header, the collapsed
-    /// section's header. A task counts while any of its runs does. What
-    /// is true NOW: it never reads the place an open row is held at
-    /// (`tier`).
-    private func isUnread(_ item: AgentListItem) -> Bool {
-        switch item {
-        case .regular(let session):
-            return agents.isSessionUnread(session.id)
-        case .scheduled(let task):
-            return task.sessions.contains { agents.isSessionUnread($0.id) }
-        }
-    }
-
-    /// Where a row is PLACED — running, unread, or the rest (see
-    /// `SidebarTier`), with the open row held at its best tier since it
-    /// was opened. Running is `isActive`, the test every pulse reads, so
-    /// a row is never placed as running without pulsing — a task while
-    /// the scheduler fires it included; otherwise a task stands with its
-    /// best run.
-    private func tier(_ item: AgentListItem) -> SidebarTier {
-        if isActive(item) { return .running }
-        switch item {
-        case .regular(let session):
-            return agents.sidebarTier(forSession: session.id)
-        case .scheduled(let task):
-            return task.sessions
-                .map { agents.sidebarTier(forSession: $0.id) }
-                .min() ?? .rest
-        }
-    }
-
-    /// Whether a card of this session — an approval or a question — is
-    /// waiting on the user. Matched through the bridge's ownership rule:
-    /// a new session's FIRST turn asks under its draft's uuid for the
-    /// whole turn, and that is exactly where an agent's clarifying
-    /// questions arrive.
-    private func isAwaitingApproval(_ sessionId: String) -> Bool {
-        mcpBridge.pending.contains(where: { mcpBridge.owningSessionId(of: $0) == sessionId })
-    }
-
-    /// The same, for a question card only — what the badge names.
-    private func isAwaitingAnswer(_ sessionId: String) -> Bool {
-        mcpBridge.pending.contains(where: {
-            $0.isQuestion && mcpBridge.owningSessionId(of: $0) == sessionId
-        })
-    }
-
-    /// Which state bucket a row belongs in. Reads the same signals the row
-    /// itself renders, so a row with an approval badge lands under "Waiting
-    /// for you" and one with an activity dot under "Working".
-    ///
-    /// "Unread" asks the PLACED tier, so an unread session opened a moment
-    /// ago stays under it until the user moves on, as it does in every
-    /// other mode. The running groups ask what is true now: a group
-    /// called "Working" makes a claim about the row.
-    private func groupState(for item: AgentListItem) -> AgentGroupState {
-        switch item {
-        case .regular(let session):
-            if isAwaitingApproval(session.id) { return .awaitingApproval }
-            if agents.inFlightSends[session.id] != nil { return .working }
-            if agents.externalInFlightSessions.contains(session.id) {
-                return .runningElsewhere
-            }
-            if agents.sidebarTier(forSession: session.id) == .unread {
-                return .unread
-            }
-            return .idle
-        case .scheduled(let task):
-            if task.sessions.contains(where: { isAwaitingApproval($0.id) }) {
-                return .awaitingApproval
-            }
-            if task.sessions.contains(where: { isRunning($0.id) }) {
-                return .working
-            }
-            if task.sessions.contains(where: {
-                agents.sidebarTier(forSession: $0.id) == .unread
-            }) {
-                return .unread
-            }
-            return .scheduled
-        }
-    }
-}
-
-/// A small yellow warning badge indicating a session has one or more
-/// unresolved MCP approvals — or a question the agent asked. Distinct
-/// from `ActivityDot` (orange, running) — the two can both appear on the
-/// same row when a session is mid-send AND waiting on the user.
-private struct ApprovalBadge: View {
-    /// The card waiting is a question, not a permission.
-    var forQuestion = false
-
-    var body: some View {
-        Image(systemName: "exclamationmark.circle.fill")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundColor(.yellow)
-            .accessibilityLabel(forQuestion
-                ? String(localized: "Session is waiting for your answer",
-                         comment: "Accessibility label for the sidebar badge while the agent waits for the user to answer its question")
-                : String(localized: "Session is waiting for approval",
-                         comment: "Accessibility label for the sidebar approval badge"))
-    }
 }
 
 /// The title line of a session-group header: the fold chevron, the
-/// group's name, the dim parent folder in Folder mode, the dots while
-/// the group is FOLDED over a running or an unopened row, and the row
-/// count at the trailing edge.
+/// group's name, the dim parent folder in Folder mode, the raised hand and
+/// the dots while the group is FOLDED over a waiting, a running or an
+/// unopened row, and the row count at the trailing edge.
 ///
 /// The dots are a sibling AFTER the text, never part of it, and the text
 /// is the only thing on the line that gives way. Group names run long —
@@ -2265,12 +2175,13 @@ struct AgentGroupHeaderLabel: View {
     let detail: String
     let count: Int
     let folded: Bool
-    /// A row in the group is running. Drawn only while folded: an open
-    /// group's running row carries its own dot.
+    /// A card in the group waits on the user: the raised hand. Drawn only
+    /// while folded, as the dots are: an open group's row carries its own.
+    let waiting: WaitingCard?
+    /// A row in the group is running with nothing to ask: the pulse.
     let live: Bool
     /// A row in the group finished and has not been opened since: the
-    /// steady dot, while folded — right after the pulse when a row is
-    /// running too (`GroupActivityDots`).
+    /// steady dot, after the others (`GroupActivityDots`).
     var unread: Bool = false
     let titleSize: CGFloat
 
@@ -2283,8 +2194,8 @@ struct AgentGroupHeaderLabel: View {
             title
                 .lineLimit(1)
                 .truncationMode(.tail)
-            if folded && (live || unread) {
-                GroupActivityDots(live: live, unread: unread)
+            if folded && (waiting != nil || live || unread) {
+                GroupActivityDots(waiting: waiting, live: live, unread: unread)
             }
             Spacer(minLength: 4)
             Text("\(count)")
@@ -2321,9 +2232,9 @@ struct AgentGroupHeaderLabel: View {
 /// the task. The fold itself is the whole row's click.
 ///
 /// It says nothing about the runs: the clock stays the clock while a run
-/// goes or sits unopened, and the row draws those dots after the task's
-/// name (`GroupActivityDots`), where there is room for both at once — a
-/// dot swapped in for the clock could only ever be one of the two.
+/// goes, waits on the user or sits unopened, and the row draws those signs
+/// after the task's name (`GroupActivityDots`), where there is room for all
+/// of them at once — one swapped in for the clock could only ever be one.
 ///
 /// Laid out in the row's usual 14 pt slot, so the title keeps every
 /// other row's column and the row is no taller than any other. The

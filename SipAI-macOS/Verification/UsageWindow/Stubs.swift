@@ -43,6 +43,7 @@ enum AgentManager {
 }
 
 enum AgentRunner {
+    nonisolated static func kimiEnvironment() -> [String: String] { buildEnvironment() }
     nonisolated static func buildEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         for key in env.keys where key.hasPrefix("DYLD_") { env[key] = nil }
@@ -68,4 +69,12 @@ enum KimiSessionScanner {
             .appendingPathComponent(".kimi-code", isDirectory: true)
     }
     static var configFile: URL { home.appendingPathComponent("config.toml") }
+}
+
+/// agy's presence question, which `UsageMonitor` asks before it reads agy's
+/// figures. The real one is an `agy acp` conversation (AntigravityAccount
+/// .swift, which AntigravityCode drives against the real agy); section 4f
+/// hands `AntigravityUsage.read` its answer directly.
+enum AntigravityAccount {
+    @MainActor static func probe(binary: String, scratchDirectory: URL) async -> PlanAccountKind { .unknown }
 }

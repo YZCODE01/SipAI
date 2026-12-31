@@ -7,9 +7,9 @@
 // file we wrote ourselves, as long as it is a clean linear PREFIX of a
 // real transcript with a new session id.
 //
-// (This file is claude's writer. `CodexSessionFork` and `KimiSessionFork`
-// are the other two; they share this file's error vocabulary and
-// `branchTitle`, and each speaks its own agent's format.)
+// (This file is claude's writer. `CodexSessionFork`, `KimiSessionFork` and
+// `AntigravitySessionFork` are the others; they share this file's error
+// vocabulary and `branchTitle`, and each speaks its own agent's format.)
 //
 // So a branch is a new session file:
 //
@@ -42,10 +42,10 @@ enum AgentSessionFork {
 
     // MARK: - Errors
 
-    /// Shared by all three writers (`CodexSessionFork`, `KimiSessionFork`
-    /// alias it): the sentences are about the message and the
-    /// transcript, so one vocabulary serves every agent and the view
-    /// catches one type.
+    /// Shared by every writer (`CodexSessionFork` and `KimiSessionFork`
+    /// alias it, `AntigravitySessionFork` throws it): the sentences are
+    /// about the message and the transcript, so one vocabulary serves
+    /// every agent and the view catches one type.
     enum ForkError: LocalizedError {
         /// The record the row pointed at is no longer in the transcript
         /// (compacted away, or the file was rewritten under us).
@@ -56,10 +56,10 @@ enum AgentSessionFork {
         case nothingToBranch
         case unreadableSource
         case writeFailed(String)
-        /// The agent that forks its own threads (codex) gave no answer
-        /// — no CLI, no app-server, or the ceiling passed. The view
-        /// words this one with the agent's label; the description here
-        /// names none.
+        /// An agent that makes its own forks (codex, the Antigravity
+        /// CLI) gave no answer — no CLI, no front end, or the ceiling
+        /// passed. The view words this one with the agent's label; the
+        /// description here names none.
         case agentUnavailable
         /// An agent SipAI has no branch writer for (`hasWriter`).
         case agentNotSupported
@@ -99,7 +99,7 @@ enum AgentSessionFork {
     /// a file its own CLI cannot read.
     static func hasWriter(agentKey: String) -> Bool {
         switch agentKey {
-        case "claude_code", "codex", "kimi": return true
+        case "claude_code", "codex", "kimi", "agy": return true
         default: return false
         }
     }
@@ -174,6 +174,13 @@ enum AgentSessionFork {
         // was.
         if (obj["type"] as? String) == "user" {
             obj["message"] = strippingScheduledTaskMarker(obj["message"])
+        }
+        // A model claude switched the parent session to after a refusal
+        // (`ClaudeModelSwitch`) is the parent's: claude's own fork marks the
+        // record `neutralizedByFork`, so a branch resumed without a model
+        // named does not restore the parent's switched model.
+        if (obj["type"] as? String) == "system", (obj["subtype"] as? String) == "model_refusal_fallback" {
+            obj["neutralizedByFork"] = true
         }
         // Every record that carries the session id has to be re-pointed;
         // `uuid`/`parentUuid` are deliberately left alone so the chain

@@ -935,15 +935,25 @@ let kimiSourceDir = bucket.appendingPathComponent(kimiSourceId, isDirectory: tru
 try! fm.createDirectory(at: kimiSourceDir.appendingPathComponent("agents/main"), withIntermediateDirectories: true)
 let kimiSourceWire = KimiSessionScanner.wireFile(inSessionDir: kimiSourceDir)
 // The fixture's binding is the older record, naming the bucket it was
-// captured in. The store holds the record kimi writes now, which names no
-// bucket: `kimi fork` below appends one of its own after `forked` to a wire
-// that has none, and its copy would no longer be the source plus that record.
-try! Data(kimiLines.map { line -> String in
-    object(line)["type"] as? String == "runtime.set_binding" ? kimiLocalEnvironment : line
+// captured in, and what kimi keeps to notice changes by is not there at all.
+// The store holds the two records kimi opens a session with now: `kimi fork`
+// below appends its own of either after `forked` to a wire that has none, and
+// its copy would no longer be the source plus that record.
+let kimiChangeSnapshot = #"{"type":"changeNotifier.snapshot","agentId":"main","agentsMdHash":null,"agentsMdFiles":{},"#
+    + #""skillsHash":null,"subagentNames":["plan","agent","coder","explore"],"modelPool":null,"#
+    + #""workspacePrimaryByWorkspace":null,"workspaceAdditionalDirs":[],"time":1788531929653}"#
+try! Data(kimiLines.flatMap { line -> [String] in
+    object(line)["type"] as? String == "runtime.set_binding" ? [kimiLocalEnvironment, kimiChangeSnapshot] : [line]
 }.joined(separator: "\n").utf8 + [0x0A]).write(to: kimiSourceWire)
 let boundLines = lines(of: kimiSourceWire)
 var kimiSourceState = fixtureState
 kimiSourceState["cwd"] = real(kimiCwd)
+// The keys a newer kimi writes into every session at birth (measured): the
+// client that made it, the clients that list it, and the organisation's
+// instructions as they stood. A branch carries them as the source has them.
+kimiSourceState["clientKind"] = "cli"
+kimiSourceState["visibility"] = ["cli"]
+kimiSourceState["snapshot"] = ["organizationInstructions": NSNull()]
 kimiSourceState["agents"] = ["main": ["homedir": kimiSourceDir.appendingPathComponent("agents/main").path, "type": "main"]]
 try! JSONSerialization.data(withJSONObject: kimiSourceState).write(to: kimiSourceDir.appendingPathComponent("state.json"))
 let kimiIndex = kimiHome.appendingPathComponent("session_index.jsonl")
@@ -960,7 +970,7 @@ check("source wire untouched", (try! Data(contentsOf: kimiSourceWire)) == kimiBe
 check("no staging directory left behind",
       !(try! fm.contentsOfDirectory(atPath: bucket.path)).contains { $0.hasPrefix(".sipai-branch-") })
 let branchLines = lines(of: kresult.wireURL)
-let boundPrefix = Array(boundLines[0..<(cutAgain ?? 0)])
+let boundPrefix = Array(boundLines[0..<(KimiSessionFork.cutIndex(lines: boundLines, promptId: againId) ?? 0)])
 check("branch wire = prefix + forked record",
       Array(branchLines.dropLast()) == boundPrefix && (branchLines.last?.hasPrefix(#"{"type":"forked","agentId":"main","time":"#) ?? false),
       "\(branchLines.count) records")
@@ -969,6 +979,10 @@ check("branch state.json: new id, our title, forkedFrom, cwd carried",
       branchState["id"] as? String == kresult.sessionId && branchState["title"] as? String == "probe branch"
         && branchState["forkedFrom"] as? String == kimiSourceId && branchState["cwd"] as? String == real(kimiCwd))
 check("branch notify/state.json", lines(of: kdir.appendingPathComponent("notify/state.json")) == [#"{"enabled":false}"#])
+check("branch state.json carries the source's client, the clients that list it and its snapshot (kimi 2.10's keys)",
+      branchState["clientKind"] as? String == "cli" && branchState["visibility"] as? [String] == ["cli"]
+        && (branchState["snapshot"] as? [String: Any]).map { $0.keys.sorted() == ["organizationInstructions"] } == true,
+      "\(branchState["clientKind"] as? String ?? "none") \((branchState["visibility"] as? [String])?.joined(separator: ",") ?? "none")")
 let indexLines = lines(of: kimiIndex)
 check("index gained exactly one line naming the branch",
       indexLines.count == 2 && (object(indexLines[1])["sessionId"] as? String) == kresult.sessionId
@@ -1103,6 +1117,7 @@ if let kimi = binary("kimi") {
         let theirState = object(lines(of: theirs.appendingPathComponent("state.json")).joined())
         check("the same state.json keys", Set(theirState.keys) == Set(branchState.keys),
               "theirs \(theirState.keys.sorted()) ours \(branchState.keys.sorted())")
+        print("  note kimi's own fork names its client \(theirState["clientKind"] as? String ?? "none") and lists it to \((theirState["visibility"] as? [String])?.joined(separator: ", ") ?? "none"); ours carries the source's, and a message sent to the branch over kimi's own front end adds that client (a headless one adds none)")
         check("kimi's fork carries titleKind replaceable + forkedFrom, as ours does",
               theirState["titleKind"] as? String == "replaceable" && theirState["forkedFrom"] as? String == kimiSourceId)
         let theirLines = lines(of: KimiSessionScanner.wireFile(inSessionDir: theirs))

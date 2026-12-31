@@ -67,9 +67,13 @@ def text_block(index, pieces):
     return events
 
 
-def message_end(stop, output_tokens):
+DECLINED = {"type": "refusal", "category": "cyber",
+            "explanation": "This request was declined because it could enable cyber harm."}
+
+
+def message_end(stop, output_tokens, details=None):
     return [{"type": "message_delta",
-             "delta": {"stop_reason": stop, "stop_sequence": None},
+             "delta": {"stop_reason": stop, "stop_sequence": None, "stop_details": details},
              "usage": {"output_tokens": output_tokens}},
             {"type": "message_stop"}]
 
@@ -99,6 +103,13 @@ def messages(model, stream):
             return 200, ([message_start(model)] + thinking_block(0)
                          + message_end("max_tokens", 32000)), None
         return 200, None, whole(model, [THINKING], "max_tokens", 32000)
+    # Anthropic declining a request: an ordinary answer (HTTP 200) that ends
+    # on `refusal`, before any output or partway through it.
+    if model == "claude-declines":
+        return 200, [message_start(model)] + message_end("refusal", 0, DECLINED), None
+    if model == "claude-declines-midway":
+        return 200, ([message_start(model)] + text_block(0, ["Here is how to"])
+                     + message_end("refusal", 6, {"type": "refusal", "category": None, "explanation": None})), None
     if model == "claude-no-stream":
         if stream:
             return 400, None, {"type": "error", "error": {

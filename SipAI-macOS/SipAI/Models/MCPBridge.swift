@@ -402,6 +402,9 @@ final class MCPBridge: ObservableObject {
     /// constants and the `--permission-prompt-tool mcp__<server>__<tool>`
     /// argument format Claude Code expects.
     private static let serverName = "sipai"
+    /// The name claude lists SipAI's approval helper under in its own
+    /// report of a turn's MCP servers.
+    static var approverServerName: String { serverName }
     private static let toolName = "approve"
     static var permissionPromptToolName: String {
         "mcp__\(serverName)__\(toolName)"

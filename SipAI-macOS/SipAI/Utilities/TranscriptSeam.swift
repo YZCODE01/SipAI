@@ -104,6 +104,37 @@ enum TranscriptSeam {
         turnStartAtRead != nil && turnStartNow != turnStartAtRead
     }
 
+    // MARK: - A session that began as a copy
+
+    /// Whether a page owes the transcript a read the draft→session flip
+    /// does not make (`readsTranscript`): the session began as its agent's
+    /// own copy of another, so its file opens with the turns it copied —
+    /// which the live buffer never streamed — and the page holds none of
+    /// them. Left alone, the page shows the copy's own message and nothing
+    /// above it until the session is opened again.
+    ///
+    /// Never after a turn that failed: its error row is the buffer's alone,
+    /// and a read landing with no turn running empties the buffer. The
+    /// copied turns are read in when the next turn starts.
+    static func copyOwesRead(beganAsCopy: Bool, historyOnScreen: Bool,
+                             turnRunning: Bool, turnFailed: Bool) -> Bool {
+        beganAsCopy && !historyOnScreen && (turnRunning || !turnFailed)
+    }
+
+    /// How many times a copy's read is taken again while it comes early
+    /// (`copyReadCameEarly`), a moment apart: a bound, so a turn whose
+    /// record is never matched cannot keep the page reading.
+    static let copyRereads = 20
+
+    /// A copy's transcript is on disk before its agent has written the
+    /// copied turns into it: they land with the copy's own first message.
+    /// So a read owed to a copy (`copyOwesRead`) that does not hold the
+    /// running turn's opening record yet says nothing about the turns
+    /// above it, and is taken again rather than landed.
+    static func copyReadCameEarly(turnRunning: Bool, readHeldRunningTurn: Bool, rereads: Int) -> Bool {
+        turnRunning && !readHeldRunningTurn && rereads < copyRereads
+    }
+
     // MARK: - The window drawn
 
     /// Live rows the window keeps while it slides with a streaming turn.

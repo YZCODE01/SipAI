@@ -128,7 +128,7 @@ check("slash commands: kimi's ACP server answers its own; the headless kimi send
         && AgentSlashCommands.resolvesLocally(agentKey: "codex", driver: .codexExec) == false)
 check("the handshake declares forms and neither files nor a terminal",
       { () -> Bool in
-          let p = KimiAcp.initializeParams(clientVersion: "1.0.5")
+          let p = AcpProtocol.initializeParams(clientVersion: "1.0.5", forms: KimiAcp.asksInForms)
           let caps = p["clientCapabilities"] as? [String: Any]
           let fs = caps?["fs"] as? [String: Any]
           return (p["protocolVersion"] as? Int) == 1
@@ -179,7 +179,7 @@ check("an edit: the diff kimi sent, its old lines removed and its new ones added
       edit?.presentation == .permission(PermissionCardContent(
           prompt: nil,
           preview: .fileChanges([CardFileChange(path: "/w/seed.txt", kind: "", diff: "-two\n+TWO\n+three")], reason: nil),
-          choices: KimiAcp.choices(for: KimiAcp.options(in: ["options": canonicalOptions])))),
+          choices: AcpProtocol.choices(for: AcpProtocol.permissionOptions(in: ["options": canonicalOptions])))),
       "\(String(describing: edit?.presentation))")
 
 let writeCard = KimiAcp.permissionCard(
@@ -234,7 +234,7 @@ if case .plan(let content)? = plan?.presentation {
             && CardChoiceLayout.initial(drawn) == PlanContinue.id(answer: "plan_approve",
                                                                   mode: AgentAskingMode.adoptDefault))
     check("…each goes back to kimi as kimi's own answer, the mode set after it",
-          (KimiAcp.permissionReply(to: .chose(drawn[1].id), options: KimiAcp.options(in: request(
+          (AcpProtocol.permissionReply(to: .chose(drawn[1].id), options: AcpProtocol.permissionOptions(in: request(
               title: "ExitPlanMode", content: [], options: planOptions)))["outcome"] as? [String: Any])?["optionId"]
             as? String == "plan_approve"
             && KimiAcp.acpModeId(continuingIn: AgentAskingMode.kimiAskWhenNeeded, defaultPermissionMode: nil) == "yolo"
@@ -296,18 +296,18 @@ check("a plan text with a path and nothing after it",
       KimiAcp.planContent(from: "Plan saved to: /x/p.md").plan == ""
         && KimiAcp.planContent(from: "Plan saved to: /x/p.md").filePath == "/x/p.md")
 
-let opts = KimiAcp.options(in: ["options": canonicalOptions])
+let opts = AcpProtocol.permissionOptions(in: ["options": canonicalOptions])
 func outcome(_ reply: [String: Any]) -> String {
     let o = reply["outcome"] as? [String: Any] ?? [:]
     return "\(o["outcome"] as? String ?? "?")/\(o["optionId"] as? String ?? "-")"
 }
 check("the reply: the answer chosen, by kimi's own id",
-      outcome(KimiAcp.permissionReply(to: .chose("approve_always"), options: opts)) == "selected/approve_always")
+      outcome(AcpProtocol.permissionReply(to: .chose("approve_always"), options: opts)) == "selected/approve_always")
 check("…an id kimi did not offer is never sent (kimi would read it as a refusal) — cancelled instead",
-      outcome(KimiAcp.permissionReply(to: .chose("nonsense"), options: opts)) == "cancelled/-")
+      outcome(AcpProtocol.permissionReply(to: .chose("nonsense"), options: opts)) == "cancelled/-")
 check("…Stop, a quit and a card that could not be drawn are cancelled, never an error",
       [CardResolution.cancelled, .declined(.unreadable), .declined(.unanswerable), .skipped]
-        .allSatisfy { outcome(KimiAcp.permissionReply(to: $0, options: opts)) == "cancelled/-" })
+        .allSatisfy { outcome(AcpProtocol.permissionReply(to: $0, options: opts)) == "cancelled/-" })
 
 // Questions, as `elicitation/create` carries them.
 let elicitation: [String: Any] = [
@@ -336,7 +336,7 @@ check("a question form: every question, its own words from the message, its head
         && form?.questions.map(\.multiSelect) == [false, true]
         && form?.questions.map(\.id) == ["q0", "q1"],
       "\(String(describing: form))")
-check("…no answer in the user's own words (kimi's form has no field for one); Skip yes, Chat no",
+check("…no answer in the user's own words (this kimi's form has no field for one); Skip yes, Chat no",
       form?.questions.allSatisfy { !$0.allowsOther } == true
         && form?.offersSkip == true && form?.offersChat == false)
 if let form {
@@ -372,6 +372,90 @@ check("a form that cannot be drawn faithfully is no form (declined, never half-d
                                          "requestedSchema": ["properties": ["q0": ["type": "string", "oneOf": [["const": 1]]]]]]) == nil
         && KimiAcp.questionForm(params: ["mode": "form", "message": "x", "requestedSchema": ["properties": [:]]]) == nil)
 
+// The form a newer kimi sends: beside each question a text field for the
+// user's own answer, and nothing said to be required. Read as a question
+// of its own, that field has no options, the whole form reads as none, and
+// the question is declined before anyone sees it.
+let ownWordsProperties: [String: Any] = [
+    "q0": ["type": "string", "title": "DB",
+           "oneOf": [["const": "Postgres", "title": "Postgres", "description": "robust"],
+                     ["const": "SQLite", "title": "SQLite", "description": "simple"]]],
+    "q0_other": ["type": "string", "title": "Other",
+                 "description": "Type your own answer instead of choosing an option."],
+    "q1": ["type": "array", "title": "Which extras do you want?",
+           "items": ["anyOf": [["const": "Lint", "title": "Lint", "description": "l"],
+                               ["const": "Tests", "title": "Tests", "description": "t"],
+                               ["const": "Docs", "title": "Docs", "description": "d"]]]],
+    "q1_other": ["type": "string", "title": "Other",
+                 "description": "Type your own answer to add to the options you chose."],
+]
+func ownWordsForm(_ changed: [String: Any] = [:], required: [String]? = nil) -> AgentQuestionForm? {
+    var schema: [String: Any] = ["type": "object",
+                                 "properties": ownWordsProperties.merging(changed) { _, new in new }]
+    if let required { schema["required"] = required }
+    return KimiAcp.questionForm(params: [
+        "sessionId": "session_x", "toolCallId": "0:c1", "mode": "form",
+        "message": "Which database should we use?\nWhich extras do you want?", "requestedSchema": schema])
+}
+let worded = ownWordsForm()
+check("a form with a field for the user's own words is two questions, not four: each with its options and that field",
+      worded?.questions.map(\.text) == ["Which database should we use?", "Which extras do you want?"]
+        && worded?.questions.map(\.id) == ["q0", "q1"]
+        && worded?.questions.map(\.allowsOther) == [true, true]
+        && worded?.questions.map(\.multiSelect) == [false, true]
+        && worded?.questions.map(\.header) == ["DB", ""]
+        && worded?.questions.map { $0.options.count } == [2, 3]
+        && worded?.offersSkip == true && worded?.offersChat == false,
+      "\(String(describing: worded))")
+if let worded {
+    check("…so the card has the field, on each question's page, and the keyboard a stop for it",
+          [0, 1].allSatisfy { AgentQuestionKeys.grid(for: worded, page: $0).rows.joined().contains(.other) })
+}
+check("…only where kimi sent one: a question without the field takes no words",
+      KimiAcp.questionForm(params: ["mode": "form", "message": "First?\nSecond?", "requestedSchema": ["properties": [
+          "q0": ["type": "string", "title": "First?", "oneOf": [["const": "A"], ["const": "B"]]],
+          "q1": ["type": "string", "title": "Second?", "oneOf": [["const": "C"], ["const": "D"]]],
+          "q1_other": ["type": "string", "title": "Other"]]]])?
+        .questions.map(\.allowsOther) == [false, true])
+check("a field SipAI does not know, beside a question it does, costs no one the question: it is left out",
+      worded != nil && ownWordsForm(["q0_note": ["type": "string", "title": "A note"]]) == worded)
+check("…unless the form cannot be sent without it: then it is no form",
+      ownWordsForm(["q0_note": ["type": "string", "title": "A note"]], required: ["q0", "q1", "q0_note"]) == nil)
+check("…and a QUESTION it cannot draw is still no form, never one question short",
+      ownWordsForm(["q2": ["type": "number", "title": "How many?"]]) == nil)
+
+if let worded {
+    func reply(_ db: AgentQuestionAnswer?, _ extras: AgentQuestionAnswer?) -> [String: Any] {
+        var answers: [String: AgentQuestionAnswer] = [:]
+        answers["Which database should we use?"] = db
+        answers["Which extras do you want?"] = extras
+        return KimiAcp.questionReply(to: .answered(answers), form: worded)
+    }
+    /// A reply as sorted `key=value` words, `decline` for a dismissal.
+    func words(_ reply: [String: Any]) -> [String] {
+        guard reply["action"] as? String == "accept" else { return [reply["action"] as? String ?? "?"] }
+        return (reply["content"] as? [String: Any] ?? [:]).map { key, value in
+            "\(key)=\((value as? [String])?.joined(separator: "+") ?? value as? String ?? "?")"
+        }.sorted()
+    }
+    let typed = AgentQuestionAnswer(otherText: "  DuckDB, please ", otherPicked: true)
+    check("the user's own answer to a single choice goes back under the question's own-words field, INSTEAD of an option",
+          words(reply(typed, nil)) == ["q0_other=DuckDB, please"]
+            && words(reply(AgentQuestionAnswer(labels: ["SQLite"], otherText: "DuckDB", otherPicked: true), nil))
+                == ["q0_other=DuckDB"],
+          "\(words(reply(typed, nil)))")
+    check("…beside the picks of a multiple one, and alone where nothing is picked",
+          words(reply(nil, AgentQuestionAnswer(labels: ["Docs", "Lint"], otherText: "Benchmarks", otherPicked: true)))
+            == ["q1=Lint+Docs", "q1_other=Benchmarks"]
+            && words(reply(nil, AgentQuestionAnswer(otherText: "Benchmarks", otherPicked: true)))
+                == ["q1_other=Benchmarks"])
+    check("…words typed and then left for an option are not sent, nor are blank ones",
+          words(reply(AgentQuestionAnswer(labels: ["SQLite"], otherText: "DuckDB"), nil)) == ["q0=SQLite"]
+            && words(reply(AgentQuestionAnswer(otherText: "   ", otherPicked: true), nil)) == ["decline"])
+    check("…each question under its own keys: one in words, one by picks",
+          words(reply(typed, AgentQuestionAnswer(labels: ["Tests"]))) == ["q0_other=DuckDB, please", "q1=Tests"])
+}
+
 if let form {
     var answers: [String: AgentQuestionAnswer] = [:]
     answers["Which database should we use?"] = AgentQuestionAnswer(labels: ["SQLite"])
@@ -383,6 +467,10 @@ if let form {
             && content["q1"] as? [String] == ["Lint", "Docs"], "\(reply)")
     check("…a form answered nowhere is a dismissal, not an empty accept",
           KimiAcp.questionReply(to: .answered([:]), form: form)["action"] as? String == "decline")
+    check("…and to a kimi with no field for them, words are never sent",
+          (KimiAcp.questionReply(to: .answered(["Which database should we use?":
+              AgentQuestionAnswer(labels: ["SQLite"], otherText: "DuckDB", otherPicked: true)]), form: form)["content"]
+              as? [String: Any])?.keys.sorted() == ["q0"])
     check("…Skip, Non-stop and a card nobody can answer dismiss; Stop and a quit cancel",
           [CardResolution.skipped, .declined(.nonStop), .declined(.unanswerable), .declined(.unreadable)]
             .allSatisfy { KimiAcp.questionReply(to: $0, form: form)["action"] as? String == "decline" }
@@ -402,9 +490,9 @@ check("…a text not yet whole, or an update that is no call, is nothing",
                                          "content": [textItem("{\"command\": \"l")]]) == nil
         && KimiAcp.toolCallArguments(update: ["sessionUpdate": "agent_message_chunk"]) == nil)
 check("a streamed chunk's text — kept only for a prompt kimi answers itself",
-      KimiAcp.messageChunk(update: ["sessionUpdate": "agent_message_chunk",
+      AcpProtocol.messageChunk(update: ["sessionUpdate": "agent_message_chunk",
                                     "content": ["type": "text", "text": "Session: s"]]) == "Session: s"
-        && KimiAcp.messageChunk(update: ["sessionUpdate": "agent_thought_chunk",
+        && AcpProtocol.messageChunk(update: ["sessionUpdate": "agent_thought_chunk",
                                          "content": ["type": "text", "text": "x"]]) == nil)
 
 // The binding an ACP turn leaves behind — records in kimi's own shape.
@@ -466,8 +554,12 @@ check("…and a binding in the other spelling is never the one that goes back",
         == #"{"type":"environment.set_binding","environmentId":"local","cwd":"/w/x","agentId":"main","time":1790833314853}"#,
       String(describing: KimiRuntimeBinding.restoreLine(head: local, tail: envAcp, now: now)))
 
-let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kimiacp-\(UUID().uuidString)")
+/// This run's folder in the temp folder, where every other is made. Removed
+/// at exit: `exit` runs no `defer`.
+let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+    .appendingPathComponent("kimiacp-\(UUID().uuidString.prefix(8))", isDirectory: true)
 try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+atexit { try? FileManager.default.removeItem(at: tmp) }
 let wireFile = tmp.appendingPathComponent("wire.jsonl")
 try? (envLocal + "\n" + envAcp).write(to: wireFile, atomically: true, encoding: .utf8)  // no trailing newline
 let restored = KimiRuntimeBinding.restore(wire: wireFile, now: now)
@@ -585,6 +677,22 @@ check("…a background task is pending until kimi records its end, with kimi's o
       pendingMidway && follow.tasksPending && follow.taskDeadline == Date(timeIntervalSince1970: 1_790_833_025.44 + 600))
 check("…and once the turn has ended on its answer, the transcript's line names it by its description",
       follow.awaitedTasks.map(\.description) == ["bg"], "\(follow.awaitedTasks)")
+// Kimi 2.11 gives a background command no limit of its own, and writes 0 for
+// that: read as a limit, the task was overdue as it began.
+var unlimited = KimiAcpWireFollow()
+for line in recorded.prefix(7) {
+    _ = unlimited.feed(line: line.replacingOccurrences(of: #""timeoutMs":600000"#, with: #""timeoutMs":0"#),
+                       now: Date(timeIntervalSince1970: 1_790_833_025.5))
+}
+_ = unlimited.feed(line: recorded[9], now: Date(timeIntervalSince1970: 1_790_833_025.5))
+check("…one with no limit (kimi writes 0) keeps the child up for as long as it runs, hours on",
+      unlimited.tasksPending
+        && unlimited.keepsChildUp(at: Date(timeIntervalSince1970: 1_790_833_025 + 36_000), taskMargin: 120, noticeSettle: 2))
+_ = unlimited.feed(line: #"{"type":"task.terminated","agentId":"main","info":{"taskId":"bash-1","status":"completed","detached":true},"time":1790869025000}"#,
+                   now: Date(timeIntervalSince1970: 1_790_869_025))
+check("…and lets it go once it has ended and the turn it is owed did not come",
+      !unlimited.tasksPending
+        && !unlimited.keepsChildUp(at: Date(timeIntervalSince1970: 1_790_869_028), taskMargin: 120, noticeSettle: 2))
 // A compaction the user asked for: kimi answers `/compact` first and begins
 // it after, and cancels it if its stdin closes meanwhile.
 var compacting = KimiAcpWireFollow()
@@ -659,7 +767,7 @@ func failedTurnWire(error: String?) -> URL {
             ?? #"{"type":"turn.ended","agentId":"main","turnId":0,"reason":"failed","durationMs":10600,"time":1790000010701}"#,
         #"{"type":"prompt.completed","agentId":"main","promptId":"msg_F1","finishedAt":"2026-09-21T00:00:10.702Z","reason":"failed","time":1790000010702}"#,
     ]
-    let url = FileManager.default.temporaryDirectory
+    let url = tmp
         .appendingPathComponent("failed-\(UUID().uuidString).jsonl")
     try? (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     return url
@@ -696,6 +804,56 @@ check("…the retry line is kept up through the attempt that follows it, as kimi
       noticesAlong.count == 12 && noticesAlong[4] == nil
         && noticesAlong[5...9].allSatisfy { $0 == retryLine } && noticesAlong[10] == nil,
       "\(noticesAlong)")
+// A newer kimi keeps no retry in its record. Over ACP (from
+// `KimiAcp.noticesFloor`) it tells a client that declared notices of each
+// retry — kimi's own shape, `retryingToSessionUpdate` — and the driver sets
+// the line a retry record sets, which the record's rule then lets go.
+func retryNoticeUpdate(_ title: String, _ description: String) -> [String: Any] {
+    ["sessionUpdate": "notice", "severity": "warning", "title": title, "description": description]
+}
+check("over ACP, kimi's notice of a retry is the retry line: the attempt as the notice numbers it, and no countdown",
+      KimiAcp.retryNotice(update: retryNoticeUpdate("Model request failed; retrying (attempt 2)",
+                                                    "in 1s · status · 500 · upstream exploded"))
+        == "Retrying (attempt 2) · status · 500 · upstream exploded"
+        && KimiAcp.retryNotice(update: retryNoticeUpdate("Model request failed; retrying (attempt 3)",
+                                                         "immediately · APIConnectionError · Connection error."))
+        == "Retrying (attempt 3) · APIConnectionError · Connection error."
+        && KimiAcp.retryNotice(update: retryNoticeUpdate("Model request failed; retrying (attempt 4)", "in 12s"))
+        == "Retrying (attempt 4)",
+      "\(String(describing: KimiAcp.retryNotice(update: retryNoticeUpdate("Model request failed; retrying (attempt 2)", "in 1s · status · 500 · upstream exploded"))))")
+check("…and nothing else is one: another notice, the same words as reply text (what kimi sends a client that declared none)",
+      KimiAcp.retryNotice(update: retryNoticeUpdate("Context almost full", "compacting soon")) == nil
+        && KimiAcp.retryNotice(update: ["sessionUpdate": "agent_message_chunk",
+                                        "content": ["type": "text",
+                                                    "text": "\n\nModel request failed; retrying (attempt 2) · in 1s\n\n"]]) == nil
+        && KimiAcp.retryNotice(update: ["sessionUpdate": "notice", "severity": "warning"]) == nil)
+check("…kimi is told it may send notices only from 2.9.0, the oldest measured to; a version not read yet is not told",
+      !KimiAcp.declaresNotices(kimiVersion: nil) && !KimiAcp.declaresNotices(kimiVersion: "2.8.1")
+        && KimiAcp.declaresNotices(kimiVersion: "2.9.0") && KimiAcp.declaresNotices(kimiVersion: "2.10.1"))
+let declaredCapabilities = AcpProtocol.initializeParams(clientVersion: "1", forms: true, notices: true)["clientCapabilities"]
+    as? [String: Any]
+check("…the declaration is `session.notices` beside the rest, and absent unless it is asked for",
+      (declaredCapabilities?["session"] as? [String: Any])?["notices"] is [String: Any]
+        && declaredCapabilities?["elicitation"] != nil
+        && (AcpProtocol.initializeParams(clientVersion: "1", forms: true)["clientCapabilities"]
+            as? [String: Any])?["session"] == nil)
+var acpRetry = KimiAcpWireFollow()
+acpRetry.noteRetry("Retrying (attempt 2) · status · 500 · upstream exploded")
+var acpRetryAlong: [String?] = [acpRetry.retryNotice]
+for line in [#"{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s2","turnId":"0","step":1},"time":2}"#,
+             #"{"type":"tool_select.initialized","agentId":"main","time":3}"#,
+             #"{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.end","uuid":"s2","turnId":"0","step":1,"finishReason":"error"},"time":4}"#,
+             #"{"type":"turn.ended","agentId":"main","turnId":0,"reason":"failed","error":{"message":"upstream exploded"},"time":5}"#] {
+    _ = acpRetry.feed(line: line)
+    acpRetryAlong.append(acpRetry.retryNotice)
+}
+check("…the line a notice set is kept up through the attempt that follows, and gone with the turn — the record's own rule",
+      acpRetryAlong.dropLast().allSatisfy { $0 == "Retrying (attempt 2) · status · 500 · upstream exploded" }
+        && acpRetryAlong.last == .some(nil),
+      "\(acpRetryAlong)")
+check("a kimi below 2.10.0, or one whose version is not read yet, is left to stop its background tasks itself; from 2.10.0 it is stopped",
+      KimiAcp.windsDownTasks(kimiVersion: nil) && KimiAcp.windsDownTasks(kimiVersion: "2.9.0")
+        && !KimiAcp.windsDownTasks(kimiVersion: "2.10.0") && !KimiAcp.windsDownTasks(kimiVersion: "2.10.1"))
 let wireRetry = json(#"{"type":"turn.step.retrying","agentId":"main","turnId":0,"step":1,"failedAttempt":1,"nextAttempt":2,"maxAttempts":10,"delayMs":538.9,"errorName":"APIStatusError","errorMessage":"500 upstream exploded","statusCode":500,"time":1}"#)
 let stdoutRetry = #"{"role":"meta","type":"turn.step.retrying","failed_attempt":1,"next_attempt":2,"max_attempts":10,"delay_ms":538.9,"error_name":"APIStatusError","error_message":"500 upstream exploded","status_code":500}"#
 check("kimi's retry line reads the same off the session's record and off a headless run's stdout — two spellings, one line",
@@ -869,6 +1027,18 @@ let makeTurn = body(runnerSource, from: "private func makeRPCTurn(")
 check("an asking kimi send is driven by KimiAcpTurn, its effort riding the environment",
       makeTurn.contains("case .kimiAcp:") && makeTurn.contains("KimiAcpTurn(")
         && makeTurn.contains("KimiCapabilities.environmentOverlay"))
+check("…and handed the installed kimi's version, which decides the notices and the wind-down",
+      makeTurn.contains("kimiVersion: AgentCLIUpdateMonitor.shared.installed[agentKey]?.text"))
+// The read comes before anything judges how the turn ended: what it finds
+// in the record decides the row.
+let failedTurnRead = runnerSource.range(
+    of: "if watchesKimiTasks, Self.exitCodeIfExited(p) != 0, !Task.isCancelled {\n            await readKimiTasks(token: token)")
+let headlessEnd = runnerSource.range(of: "let exitCode = Self.exitCodeIfExited(p)\n        let errText: String? = {")
+check("a headless kimi turn that failed reads its record to the end before its end is judged, and its row is the words kimi kept there, before its stderr",
+      failedTurnRead.flatMap { read in headlessEnd.map { read.upperBound < $0.lowerBound } } == true
+        && runnerSource.contains("if watchesKimiTasks, let words = kimiRecordedFailure { return words }")
+        && body(runnerSource, from: "private func readKimiTasks(")
+            .contains("if let words = KimiSessionScanner.failedTurnReason(record), !words.isEmpty {"))
 let rpcTurn = body(runnerSource, from: "private func runRPCTurn(")
 // The end of a turn over JSON-RPC, by its one rule.
 var childAsked = 0
@@ -933,6 +1103,14 @@ check("…through kimi's own request, drained by the one loop, journalled, and t
         && leaveSource.contains("await restoreKimiBinding(sessionId: id)")
         && leaveSource.contains("KimiAcp.planModeLeftOn("))
 let driverSource = read("SipAI/Models/KimiAcpTurn.swift")
+let showRetrySource = body(driverSource, from: "private func showRetry(")
+check("the driver tells kimi it may send notices where its version reads them, and a retry notice is the turn's line — set once the record has been read up to it",
+      driverSource.contains("forms: KimiAcp.asksInForms,\n                                                 notices: declaresNotices)")
+        && body(driverSource, from: "private func noteUpdate(")
+            .contains("} else if let line = KimiAcp.retryNotice(update: update) {\n            showRetry(line, host: host)")
+        && showRetrySource.components(separatedBy: "await self.readWire(host: host)").last?
+            .contains("self.follow.noteRetry(line)\n            host.setNotice(self.follow.retryNotice)") == true
+        && showRetrySource.components(separatedBy: "await self.readWire(host: host)").count == 2)
 let driverRun = body(driverSource, from: "    func run(peer: JSONRPCLinePeer, host: AgentRPCHost) async")
 check("every read of the turn's record goes through the one reader, which reads it through (1b)",
       body(driverSource, from: "private func readWire(").contains("await reader.newLines()")
@@ -941,9 +1119,9 @@ check("every read of the turn's record goes through the one reader, which reads 
 check("the driver waits on kimi's background work only while there is a child to keep up, and by the record's own rule",
       driverRun.contains("while host.turnIsLive, !peer.isClosed,\n              follow.keepsChildUp(at: Date(), taskMargin: Self.lingerMargin,")
         && !driverRun.contains("?? started"))
-check("a kimi with background tasks to stop is given its own wind-down, on Stop and at the turn's end — a SIGTERM leaves them running",
-      driverSource.contains("return follow.tasksPending ? Self.taskWindDown : 2")
-        && driverSource.contains("follow.tasksPending ? Self.taskWindDown : AgentRPCTurnDefaults.exitGrace")
+check("a kimi below 2.10.0 with background tasks to stop is given its own wind-down, on Stop and at the turn's end — a SIGTERM leaves them running there",
+      driverSource.contains("return follow.tasksPending && windsDownTasks ? Self.taskWindDown : 2")
+        && driverSource.contains("follow.tasksPending && windsDownTasks ? Self.taskWindDown : AgentRPCTurnDefaults.exitGrace")
         && body(runnerSource, from: "private func runRPCTurn(").contains("self?.boundRPCChildExit(token: token, grace: turn.exitGrace)")
         && read("SipAI/Models/AgentRPCTurn.swift").contains("var exitGrace: TimeInterval { get }"))
 check("kimi's driver tells the runner each time it ends a turn on a failure row, and only then — never for a skill kimi did not know",
@@ -965,9 +1143,9 @@ let webTurn = body(runnerSource, from: "private func runKimiWebTurn(")
 let failedEnd = webTurn.range(of: "if let failure {\n            fail(failure)")
 let answeredEnd = webTurn.range(of: "} else if idle != nil {\n            finalizeTurn(token: token, exitCode: 0, errorMessage: nil)")
 check("a Chat only turn through kimi's server shows kimi's retries while it waits, and ends a turn kimi failed AS failed, in kimi's words — idle is not answered",
-      webTurn.contains("let retries = watchKimiRetries(sessionId: sid, token: token)")
-        && webTurn.contains("retries.cancel()")
-        && webTurn.contains("KimiWebTurn.failure(in: items, lastTurnReason: idle.lastTurnReason")
+      webTurn.contains("let watch = watchKimiRetries(sessionId: sid, token: token) { wait.cancel() }")
+        && webTurn.contains("watch.cancel()")
+        && webTurn.contains("KimiWebTurn.failure(in: items, lastTurnReason: idle.lastTurnReason, wordless: wordless)")
         && webTurn.contains("wordlessFailure: wordless")
         && failedEnd != nil && answeredEnd != nil
         && failedEnd!.lowerBound < answeredEnd!.lowerBound
@@ -984,15 +1162,24 @@ check("a card's mode switch asks the adoption rule before the chip moves",
         .contains("AgentAskingMode.adoption(of: target,"))
 check("a plan approval that names a mode sets it the moment kimi has its answer, in kimi's own ACP id",
       body(driverSource, from: "private func askPermission(").contains("PlanContinue.split(picked).mode")
-        && body(driverSource, from: "private func askPermission(").contains("\"session/set_mode\"")
+        && body(driverSource, from: "private func askPermission(").contains(".setMode(acpMode, sessionId: sid)")
         && body(driverSource, from: "private func askPermission(").contains("KimiAcp.acpModeId(continuingIn: mode,"))
 check("every ACP turn is given kimi's own configured mode, read as the file says it at the turn — a plan approved \"then Default\" continues in it whatever mode the turn was sent in",
-      read("SipAI/Models/AgentRunner.swift").contains("defaultPermissionMode: KimiCatalog.readDefaultPermissionMode())")
+      read("SipAI/Models/AgentRunner.swift").contains("defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),")
         && !read("SipAI/Models/AgentRunner.swift").contains("? KimiCatalog.readDefaultPermissionMode() : nil)"))
 check("the turn states its mode through the one rule, and a `plan` kimi refuses for a session already planning is no failure",
       driverRun.contains("if let stated = KimiAcp.statedMode(modeId, isDefault: turnMode == nil,")
         && driverRun.contains("guard case .remote = failure, stated == \"plan\",")
         && driverRun.contains("while follow.compactionsBegun == 0, Date() < settled,"))
+// When kimi answers `/compact` is kimi's own: an older one answers before it
+// compacts, a newer one after (D5). What the README may promise is that the
+// turn stays open until the compaction is done.
+let readmeSource = read("../README.md")
+check("the README says /compact keeps the turn open until kimi has compacted, and names both orders of kimi's answer",
+      readmeSource.contains("until Kimi has finished compacting")
+        && readmeSource.contains("from 2.12 it answers once it has compacted")
+        && !readmeSource.contains("is answered the same way and then runs"),
+      "— it may not say kimi answers first: a newer kimi answers once the compaction is done")
 check("every send this session makes asks the one hold — the composer's, a branch's, the branch editor's button",
       viewSource.contains("private var sendIsHeld: Bool")
         && body(viewSource, from: "private func handleSend()").contains("if sendIsHeld { return }")
@@ -1014,7 +1201,7 @@ check("a side conversation's reader keeps its descriptor open until it has seen 
         && sideSource.contains("withExtendedLifetime(readHandle) {}"))
 if let locate = driverRun.range(of: "await locateWire(sessionId: sid)"),
    let liveCheck = driverRun.range(of: "guard host.turnIsLive else {"),
-   let prompt = driverRun.range(of: "\"session/prompt\"") {
+   let prompt = driverRun.range(of: "acp.prompt(") {
     check("nothing waits between the last look at Stop and the message going out",
           locate.upperBound <= liveCheck.lowerBound && liveCheck.upperBound <= prompt.lowerBound
             && !String(driverRun[liveCheck.upperBound..<prompt.lowerBound]).contains("await locateWire"))
@@ -1041,7 +1228,7 @@ check("the composer offers kimi's modes from the installed version, and the slas
         && composerSource.contains("resolvesLocally(agentKey: agentKey, driver: driver)"))
 for key in ["Never interrupts you; everything runs and is decided automatically",
             "Routine edits and commands run automatically; risky actions, questions, and plans still ask",
-            "Plans first, and makes no edits until you approve the plan; commands ask",
+            "Plans first, and makes no edits until you approve the plan; asks before commands that do more than read",
             "Let %@ choose what it judges best, and keep the run going to the end even when it has questions.",
             "The installed %@ answered in a protocol version SipAI doesn’t speak. Pick another mode to send.",
             "%@ reported an error but gave no detail."] {
@@ -1073,6 +1260,9 @@ final class HarnessHost: AgentRPCHost {
     var adoptedBeforeFirstCard: Bool? = nil
     var events: [StreamEvent] = []
     var notices: [String] = []
+    /// Every change of the retry line as the page is handed it, the line
+    /// being let go (nil) included.
+    var noticeChanges: [String?] = []
     var tokens: [Int] = []
     var cards: [AgentCardRequest] = []
     var onCard: ((AgentCardRequest) -> Void)?
@@ -1093,7 +1283,10 @@ final class HarnessHost: AgentRPCHost {
         sessionId = id
     }
     func emit(_ e: [StreamEvent]) { events += e }
-    func setNotice(_ t: String?) { if let t { notices.append(t) } }
+    func setNotice(_ t: String?) {
+        noticeChanges.append(t)
+        if let t { notices.append(t) }
+    }
     func noteContextUsage(tokens: Int, window: Int?) { self.tokens.append(tokens) }
     @discardableResult
     func present(_ card: AgentCardRequest) -> String? {
@@ -1142,7 +1335,7 @@ struct Fake {
 }
 
 func startFake(script: [[String: Any]]) -> Fake? {
-    let records = URL(fileURLWithPath: NSTemporaryDirectory())
+    let records = tmp
         .appendingPathComponent("kimiacp-rec-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
     let scriptFile = records.deletingLastPathComponent()
@@ -1167,8 +1360,24 @@ func startFake(script: [[String: Any]]) -> Fake? {
     return Fake(process: p, port: port, records: records)
 }
 
+/// The stand-in that answers every request with Moonshot's refusal of a
+/// model the plan lacks.
+func startRefusal(script: String) -> (process: Process, port: Int)? {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    p.arguments = ["-I", script, tmp.appendingPathComponent("refusals-\(UUID().uuidString).jsonl").path]
+    let out = Pipe()
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return nil }
+    let line = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self)
+    guard let port = line.range(of: #"PORT=(\d+)"#, options: .regularExpression).flatMap({ Int(line[$0].dropFirst(5)) })
+    else { p.terminate(); return nil }
+    return (p, port)
+}
+
 func makeFolder(git: Bool = false) -> URL {
-    let base = URL(fileURLWithPath: NSTemporaryDirectory())
+    let base = tmp
         .appendingPathComponent("kimiacp-cwd-\(UUID().uuidString)")
     let dir = base.appendingPathComponent("w")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1292,7 +1501,7 @@ func runTurn(_ driver: KimiAcpTurn, host: HarnessHost, binary: String,
 func runStubTurn(_ driver: KimiAcpTurn, host: HarnessHost, mode: String) async
 -> (run: (exit: Int32, seconds: Double, stderr: String, closedUnderBody: Bool, bodySeconds: Double),
     methods: [String]) {
-    let log = URL(fileURLWithPath: NSTemporaryDirectory())
+    let log = tmp
         .appendingPathComponent("kimiacp-stub-\(UUID().uuidString).log")
     defer { try? FileManager.default.removeItem(at: log) }
     let run = await converse(binary: "/usr/bin/env", arguments: ["python3", stubServerPath, mode, log.path],
@@ -1338,7 +1547,7 @@ func printTurn(binary: String, cwd: URL, sessionId: String, text: String) -> Int
 /// reach costs seconds rather than minutes.
 func headlessTurn(binary: String, cwd: URL, text: String, model: String,
                   attempts: Int) -> (exit: Int32, stdout: String, stderr: String) {
-    let base = FileManager.default.temporaryDirectory.appendingPathComponent("kimiacp-headless-\(UUID().uuidString)")
+    let base = tmp.appendingPathComponent("kimiacp-headless-\(UUID().uuidString)")
     let outURL = base.appendingPathExtension("out"), errURL = base.appendingPathExtension("err")
     FileManager.default.createFile(atPath: outURL.path, contents: nil)
     FileManager.default.createFile(atPath: errURL.path, contents: nil)
@@ -1411,6 +1620,18 @@ func bindings(sessionId: String) -> [String] {
     }
 }
 
+/// Leave one of the session's agents on ACP's runtime, as an older kimi's ACP
+/// turn did: the record it wrote, added to the agent's own wire.
+func bindToACP(sessionId: String, agent: String, cwd: URL) {
+    guard let dir = KimiSessionScanner.sessionDirectory(forId: sessionId),
+          let handle = try? FileHandle(forWritingTo: dir.appendingPathComponent("agents/\(agent)/wire.jsonl"))
+    else { return }
+    defer { try? handle.close() }
+    _ = try? handle.seekToEnd()
+    let record = #"{"type":"environment.set_binding","environmentId":"acp:\#(sessionId)","cwd":"\#(cwd.path)","agentId":"\#(agent)","time":1}"#
+    try? handle.write(contentsOf: Data((record + "\n").utf8))
+}
+
 func sessionCount() -> Int {
     let root = KimiSessionScanner.sessionRoot
     let buckets = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
@@ -1420,10 +1641,17 @@ func sessionCount() -> Int {
     }
 }
 
+/// A command that does more than read: what Always Ask asks before. One that
+/// only reads runs without a card.
+let askedCommand = "touch from-bash.txt && echo hi-from-bash"
+
 let script: [[String: Any]] = [
     ["marker": "SIPAI-BASH", "steps": [
-        ["tool_calls": [["id": "c1", "name": "Bash", "arguments": ["command": "echo hi-from-bash"]]]],
+        ["tool_calls": [["id": "c1", "name": "Bash", "arguments": ["command": askedCommand]]]],
         ["text": "done after bash"]]],
+    ["marker": "SIPAI-READ", "steps": [
+        ["tool_calls": [["id": "c1", "name": "Bash", "arguments": ["command": "echo only-reading && ls"]]]],
+        ["text": "done after reading"]]],
     ["marker": "SIPAI-WRITE", "steps": [
         ["tool_calls": [["id": "c1", "name": "Write", "arguments": ["path": "probe.txt", "content": "hello\n"]]]],
         ["text": "done after write"]]],
@@ -1471,11 +1699,15 @@ let script: [[String: Any]] = [
         ["tool_calls": [["id": "c1", "name": "Write",
                          "arguments": ["path": "{PLAN_FILE}", "content": "# Plan\n\n1. Echo\n"]]]],
         ["tool_calls": [["id": "c2", "name": "ExitPlanMode", "arguments": [String: Any]()]]],
-        ["tool_calls": [["id": "c3", "name": "Bash", "arguments": ["command": "echo after-plan"]]]],
+        ["tool_calls": [["id": "c3", "name": "Bash",
+                         "arguments": ["command": "touch after-plan.txt && echo after-plan"]]]],
         ["text": "done after planx"]]],
     ["marker": "SIPAI-E400", "steps": [
         ["error": ["status": 400, "body": ["error": ["message": "Invalid request: scripted 400",
                                                      "type": "invalid_request_error"]]]]]],
+    ["marker": "SIPAI-E500", "steps": [
+        ["error": ["status": 500, "body": ["error": ["message": "upstream exploded",
+                                                     "type": "server_error"]]]]]],
     ["marker": "SIPAI-BG", "steps": [
         ["tool_calls": [["id": "c1", "name": "Bash",
                          "arguments": ["command": "sleep 4; echo bg-finished > bg.txt",
@@ -1511,7 +1743,7 @@ func live() async {
         return
     }
     defer { fake.process.terminate() }
-    let home = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kimiacp-home-\(UUID().uuidString)")
+    let home = tmp.appendingPathComponent("kimiacp-home-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     try? """
     default_model = "fake/fake-model"
@@ -1537,7 +1769,8 @@ func live() async {
     func driver(_ text: String, _ mode: String?) -> KimiAcpTurn {
         KimiAcpTurn(text: text, options: options(mode), environment: [:],
                     agentName: "Kimi Code", clientVersion: "harness",
-                    defaultPermissionMode: KimiCatalog.readDefaultPermissionMode())!
+                    defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                    kimiVersion: version)!
     }
     /// Run `body` with `line` at the top of kimi's config, as a user's own
     /// default would stand there, and take it out again.
@@ -1559,6 +1792,11 @@ func live() async {
         Task { @MainActor in card.respond(resolution) }
     }
 
+    // Whether an ACP turn of this kimi leaves its session on the session's
+    // own runtime. An older one bound it to ACP's, and what follows from that
+    // is checked on it; on a newer one the same checks say it stays so.
+    let keepsRuntime = ChatOnlyAvailability.versionAtLeast(version, "2.7.0")
+
     // A. A new session in Always Ask: a command asks; the answer runs it.
     let folderA = makeFolder()
     let hostA = HarnessHost(cwd: folderA)
@@ -1572,7 +1810,7 @@ func live() async {
     if case .permission(let content)? = hostA.cards.first?.presentation {
         check("A. Always Ask asks before a command: kimi's options, the command and the folder it runs in",
               hostA.cards.count == 1 && content.choices.map(\.id) == ["approve_once", "approve_always", "reject"]
-                && content.preview == .command("echo hi-from-bash", cwd: folderA.path, reason: nil),
+                && content.preview == .command(askedCommand, cwd: folderA.path, reason: nil),
               "\(content.preview)")
     } else {
         check("A. Always Ask asks before a command", false, "\(hostA.cards.map(\.presentation))")
@@ -1597,8 +1835,13 @@ func live() async {
     check("A. the context chip is fed from the record", hostA.tokens.last.map { $0 > 0 } == true)
 
     // The binding, and a headless turn after it.
-    check("A. an ACP turn leaves the session bound to ACP's runtime (the hazard)",
-          bindings(sessionId: sidA).last?.hasPrefix("acp:") == true, "\(bindings(sessionId: sidA))")
+    if keepsRuntime {
+        check("A. an ACP turn leaves the session on its own runtime: nothing to hand back",
+              bindings(sessionId: sidA).last == "local", "\(bindings(sessionId: sidA))")
+    } else {
+        check("A. an ACP turn leaves the session bound to ACP's runtime (the hazard)",
+              bindings(sessionId: sidA).last?.hasPrefix("acp:") == true, "\(bindings(sessionId: sidA))")
+    }
     let restoredA = KimiSessionScanner.sessionDirectory(forId: sidA)
         .map { KimiRuntimeBinding.restore(wire: KimiSessionScanner.wireFile(inSessionDir: $0)) } ?? false
     check("A. handed back: the session's newest binding is its own runtime again",
@@ -1619,20 +1862,45 @@ func live() async {
           "\(fake.toolMessages(after: requestsBefore).suffix(1))")
     try? FileManager.default.removeItem(atPath: folderA.path + "/probe.txt")
 
-    // B. The negative control: the same, never handed back.
+    // A2. A command that only reads: no card, in Plan as in Always Ask.
+    if ChatOnlyAvailability.versionAtLeast(version, "2.8.0") {
+        for mode in [nil, AgentAskingMode.kimiPlan] {
+            let host = HarnessHost(cwd: makeFolder())
+            host.onCard = { answer($0, with: .chose("reject")) }
+            _ = await runTurn(driver("SIPAI-READ please", mode), host: host, binary: binary)
+            check("A2. a command that only reads runs without a card (\(mode ?? "Always Ask"))",
+                  host.cards.isEmpty && host.events.map(signature).contains { $0.hasPrefix("tool_result:c1:false:only-reading") },
+                  "cards \(host.cards.count), \(host.events.map(signature))")
+        }
+    } else {
+        skip("A2. a command that only reads runs without a card", "the installed kimi \(version) asks before every command")
+    }
+
+    // B. The negative control: the same, never handed back. A newer kimi
+    //    leaves nothing to hand back, so the session is given the binding an
+    //    older one would have left — and kimi puts it back itself.
     let folderB = makeFolder()
     let hostB = HarnessHost(cwd: folderB)
     hostB.onCard = { answer($0, with: .chose("approve_once")) }
     _ = await runTurn(driver("SIPAI-BASH please", nil), host: hostB, binary: binary)
+    let sidB = hostB.sessionId ?? ""
+    if keepsRuntime { bindToACP(sessionId: sidB, agent: "main", cwd: folderB) }
     requestsBefore = fake.requests().count
-    _ = printTurn(binary: binary, cwd: folderB, sessionId: hostB.sessionId ?? "", text: "SIPAI-BASH again")
+    _ = printTurn(binary: binary, cwd: folderB, sessionId: sidB, text: "SIPAI-BASH again")
     let boundAnswer = fake.toolMessages(after: requestsBefore).last ?? ""
-    check("B. control: NOT handed back, the next headless turn runs no command",
-          boundAnswer.contains(#"Tool "Bash" not found"#), boundAnswer)
+    if keepsRuntime {
+        check("B. a session an older kimi left on ACP's runtime runs its commands, though nobody handed it back: kimi binds it back itself",
+              bindings(sessionId: sidB).contains { $0.hasPrefix("acp:") } && boundAnswer.contains("hi-from-bash"),
+              "\(bindings(sessionId: sidB)) \(boundAnswer)")
+    } else {
+        check("B. control: NOT handed back, the next headless turn runs no command",
+              boundAnswer.contains(#"Tool "Bash" not found"#), boundAnswer)
+    }
 
-    // B2. A subagent an ACP turn started keeps ACP's runtime in a wire of its
-    //     own, so a headless turn that resumes it finds no Bash inside it, even
-    //     with the session's main record handed back.
+    // B2. A subagent an ACP turn started has a wire of its own. An older kimi
+    //     bound it to ACP's runtime there, so a headless turn that resumes it
+    //     found no Bash inside it, even with the session's main record handed
+    //     back. A newer one is given that binding here, as in B.
     let folderB2 = makeFolder()
     let hostB2 = HarnessHost(cwd: folderB2)
     hostB2.onCard = { answer($0, with: .chose("approve_once")) }
@@ -1641,16 +1909,27 @@ func live() async {
     let dirB2 = KimiSessionScanner.sessionDirectory(forId: sidB2)
     let subRecord = dirB2.flatMap { try? String(contentsOf: $0.appendingPathComponent("agents/agent-0/wire.jsonl"), encoding: .utf8) } ?? ""
     let subBound = KimiRuntimeBinding.bindings(subRecord).last.flatMap { ($0["environmentId"] ?? $0["runtimeId"]) as? String }
-    check("B2. a subagent an ACP turn started is bound to ACP's runtime in its own record (the hazard)",
-          subBound?.hasPrefix("acp:") == true, String(describing: subBound))
+    if keepsRuntime {
+        check("B2. a subagent an ACP turn started is on the session's own runtime in its own record",
+              subBound == "local", String(describing: subBound))
+        bindToACP(sessionId: sidB2, agent: "agent-0", cwd: folderB2)
+    } else {
+        check("B2. a subagent an ACP turn started is bound to ACP's runtime in its own record (the hazard)",
+              subBound?.hasPrefix("acp:") == true, String(describing: subBound))
+    }
     _ = dirB2.map { KimiRuntimeBinding.restore(wire: KimiSessionScanner.wireFile(inSessionDir: $0)) }
     requestsBefore = fake.requests().count
     _ = printTurn(binary: binary, cwd: folderB2, sessionId: sidB2, text: "SIPAI-RESUME please")
     let resumedBound = fake.toolMessages(after: requestsBefore)
-    check("B2. control: only the main record handed back, the resumed subagent runs no command",
-          resumedBound.contains { $0.contains(#"Tool "Bash" not found"#) }
-            && !resumedBound.contains { $0.contains("hi-again-from-subagent") },
-          "\(resumedBound.suffix(2))")
+    if keepsRuntime {
+        check("B2. …and one an older kimi left on ACP's runtime runs its command when it is resumed, though nobody handed it back",
+              resumedBound.contains { $0.contains("hi-again-from-subagent") }, "\(resumedBound.suffix(2))")
+    } else {
+        check("B2. control: only the main record handed back, the resumed subagent runs no command",
+              resumedBound.contains { $0.contains(#"Tool "Bash" not found"#) }
+                && !resumedBound.contains { $0.contains("hi-again-from-subagent") },
+              "\(resumedBound.suffix(2))")
+    }
     let restoredB2 = dirB2.map { KimiRuntimeBinding.restore(sessionDir: $0) } ?? false
     requestsBefore = fake.requests().count
     _ = printTurn(binary: binary, cwd: folderB2, sessionId: sidB2, text: "SIPAI-RESUME again")
@@ -1819,15 +2098,16 @@ func live() async {
               "default \(typesDefault.filter { $0.hasPrefix("plan_mode.") }), plan turn \(hostPlanned.events.map(signature).suffix(2))")
     }
 
-    // D5. `/compact`: kimi answers it at once and begins the compaction
-    //     AFTER — let go of at the answer, it is cancelled. The child is
-    //     kept up until the record shows it done.
+    // D5. `/compact`: an older kimi answers it at once and begins the
+    //     compaction AFTER — let go of at the answer, it is cancelled; a
+    //     newer one answers once it is done. The child is kept up until the
+    //     record shows it done. What kimi says of it is kimi's to word.
     let hostD6 = HarnessHost(cwd: folderD5, sessionId: hostD5a.sessionId)
     _ = await runTurn(driver("/compact", nil), host: hostD6, binary: binary)
     let compactTypes = wireTypes(hostD5a.sessionId ?? "").filter { $0.contains("compact") }
     check("D5. /compact runs to its end: kimi's own words as a notice, the compaction drawn, and nothing cancelled",
           compactTypes.contains("full_compaction.complete") && !compactTypes.contains("full_compaction.cancel")
-            && hostD6.events.map(signature).contains { $0.hasPrefix("notice:Context compaction started") }
+            && hostD6.events.map(signature).contains { $0.hasPrefix("notice:") && $0.contains("ompact") }
             && hostD6.events.map(signature).contains("compaction"),
           "\(compactTypes) \(hostD6.events.map(signature))")
 
@@ -1849,6 +2129,30 @@ func live() async {
     let answeredE = fake.toolMessages(after: requestsBefore)
     check("E. the answers reach the model, the picks joined in kimi's order",
           answeredE.contains { $0.contains("SQLite") && $0.contains("Lint, Docs") }, "\(answeredE)")
+    // EW. The same questions answered in the user's own words, where the
+    // installed kimi's form has a field for them.
+    if ChatOnlyAvailability.versionAtLeast(version, "2.12.0") {
+        check("EW. each question offers the user's own answer",
+              formE?.questions.map(\.allowsOther) == [true, true], "\(String(describing: formE))")
+        let hostEW = HarnessHost(cwd: makeFolder())
+        hostEW.onCard = { card in
+            answer(card, with: .answered([
+                "Which database should we use?": AgentQuestionAnswer(otherText: "DuckDB, please", otherPicked: true),
+                "Which extras do you want?": AgentQuestionAnswer(labels: ["Docs"], otherText: "Benchmarks",
+                                                                 otherPicked: true),
+            ]))
+        }
+        requestsBefore = fake.requests().count
+        _ = await runTurn(driver("SIPAI-ASK2 please", nil), host: hostEW, binary: binary)
+        let answeredEW = fake.toolMessages(after: requestsBefore)
+        check("EW. the user's own words reach the model: instead of a choice, and beside the picks",
+              answeredEW.contains {
+                  $0.contains(#""Which database should we use?":"DuckDB, please""#)
+                      && $0.contains(#""Which extras do you want?":"Docs, Benchmarks""#)
+              }, "\(answeredEW)")
+    } else {
+        skip("EW. an answer in the user's own words", "the installed kimi is below 2.12.0, whose form has no field for one")
+    }
 
     // F. Non-stop: the question is dismissed, and kimi says so to the model.
     let hostF = HarnessHost(cwd: makeFolder())
@@ -1945,10 +2249,51 @@ func live() async {
           hostH.events.map(signature).filter { $0.hasPrefix("error:") }.count == 1,
           "\(hostH.events.map(signature))")
 
-    // U. No internet: kimi retries a request it gets no connection for,
-    // then ends the turn as failed — and says so only in its record (ACP)
-    // and on stderr (headless). A provider at a port nothing listens on,
-    // and three attempts rather than kimi's ten.
+    // HA. A refusal of the sign-in's kind — a model the plan lacks — which
+    // kimi answers over ACP behind words of its own. The live row is the
+    // record's, as a reopened one is.
+    let refusalScript = URL(fileURLWithPath: fakeServerPath).deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("KimiPlanRefusals/refusal.py").path
+    if let refusal = startRefusal(script: refusalScript) {
+        let refusingConfig = home.appendingPathComponent("config.toml")
+        let configBefore = (try? String(contentsOf: refusingConfig, encoding: .utf8)) ?? ""
+        try? (configBefore + """
+
+        [providers.refusing]
+        base_url = "http://127.0.0.1:\(refusal.port)/v1"
+        type = "openai"
+        api_key = "junk"
+
+        [models."refusing/k3"]
+        provider = "refusing"
+        model = "k3"
+        max_context_size = 262144
+        capabilities = [ "tool_use" ]
+
+        """).write(to: refusingConfig, atomically: true, encoding: .utf8)
+        let hostHA = HarnessHost(cwd: makeFolder())
+        if let turn = KimiAcpTurn(text: "hello", options: options(nil, model: "refusing/k3"), environment: [:],
+                                  agentName: "Kimi Code", clientVersion: "harness", defaultPermissionMode: nil) {
+            _ = await runTurn(turn, host: hostHA, binary: binary)
+        }
+        refusal.process.terminate()
+        try? configBefore.write(to: refusingConfig, atomically: true, encoding: .utf8)
+        let kept = wireRecords(sessionId: hostHA.sessionId ?? "").compactMap(KimiSessionScanner.failedTurnReason).last
+        let rowsHA = hostHA.events.map(signature).filter { $0.hasPrefix("error:") }
+        check("HA. a model the plan lacks: the live row says it in the words kimi's record keeps, once, with nothing of ACP's in front",
+              kept == "Your current subscription does not have access to k3." && rowsHA == ["error:" + (kept ?? "-")],
+              "row \(rowsHA), record \(kept ?? "none")")
+    } else {
+        check("HA. the refusing stand-in starts", false)
+    }
+
+    // U. No internet: a request kimi gets no connection for. Kimi does not
+    // retry a refused connection (measured); it ends the turn
+    // as failed and keeps why in its record — over ACP the prompt is refused
+    // in those words, and headless its stderr says only that the turn
+    // failed. A provider at a port nothing listens on. The words are kimi's
+    // and depend on the route to the port (a proxy answers for it in words
+    // of its own), so each check holds the row to what the record keeps.
     let offlineConfig = home.appendingPathComponent("config.toml")
     let configBeforeOffline = (try? String(contentsOf: offlineConfig, encoding: .utf8)) ?? ""
     try? (configBeforeOffline + """
@@ -1965,38 +2310,96 @@ func live() async {
     capabilities = [ "tool_use" ]
 
     """).write(to: offlineConfig, atomically: true, encoding: .utf8)
+    /// The words kimi's record keeps for the session's newest failed turn.
+    func recordedFailure(_ sessionId: String?) -> String? {
+        wireRecords(sessionId: sessionId ?? "").compactMap(KimiSessionScanner.failedTurnReason).last
+    }
     let hostOffline = HarnessHost(cwd: makeFolder())
     let driverOffline = KimiAcpTurn(text: "are you there?", options: options(nil, model: "dead/dead-model"),
                               environment: ["KIMI_LOOP_MAX_ATTEMPTS_PER_STEP": "3"],
                               agentName: "Kimi Code", clientVersion: "harness",
-                              defaultPermissionMode: KimiCatalog.readDefaultPermissionMode())!
+                              defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                              kimiVersion: version)!
     _ = await runTurn(driverOffline, host: hostOffline, binary: binary)
-    check("U. no internet, over ACP: the turn ends on ONE row, in kimi's words",
-          hostOffline.events.map(signature).filter { $0.hasPrefix("error:") } == ["error:Connection error."],
-          "\(hostOffline.events.map(signature))")
-    check("U. …with kimi's retry line while it retried",
-          hostOffline.notices.contains("Retrying (2/3) · APIConnectionError · Connection error.")
-            || hostOffline.notices.contains("Retrying (3/3) · APIConnectionError · Connection error."),
-          "\(hostOffline.notices)")
+    let offlineWords = recordedFailure(hostOffline.sessionId)
+    check("U. no internet, over ACP: the turn ends on ONE row, in the words kimi recorded for it",
+          offlineWords.map { !$0.isEmpty } == true
+            && hostOffline.events.map(signature).filter { $0.hasPrefix("error:") } == ["error:\(offlineWords ?? "")"],
+          "\(hostOffline.events.map(signature)) — recorded \(String(describing: offlineWords))")
     let sessionsBeforeOffline = sessionIds()
     let runOffline = headlessTurn(binary: binary, cwd: makeFolder(), text: "are you there?",
                             model: "dead/dead-model", attempts: 3)
-    let offlineNotices = runOffline.stdout.split(separator: "\n").compactMap { KimiEventParser.retryNotice(line: String($0)) }
-    check("U. no internet, headless: kimi's retry line comes off stdout, in the words the ACP turn shows",
-          offlineNotices == ["Retrying (2/3) · APIConnectionError · Connection error.",
-                       "Retrying (3/3) · APIConnectionError · Connection error."],
-          "\(offlineNotices) — stdout: \(runOffline.stdout)")
-    check("U. …and kimi exits 1, saying why on stderr (the turn's row while it runs)",
-          runOffline.exit == 1 && runOffline.stderr.contains("Connection error."), "exit \(runOffline.exit): \(runOffline.stderr)")
     let offlineSessions = sessionIds().subtracting(sessionsBeforeOffline)
+    let headlessWords = recordedFailure(offlineSessions.first)
+    check("U. no internet, headless: kimi exits 1 and keeps why in its record — the turn's row, since its stderr only says the turn failed",
+          runOffline.exit == 1 && headlessWords.map { !$0.isEmpty } == true,
+          "exit \(runOffline.exit), recorded \(String(describing: headlessWords)): \(runOffline.stderr)")
+    if let headlessWords, runOffline.stderr.contains(headlessWords) {
+        print("  note  kimi's stderr names the failure again (\(headlessWords)): the record is still read first")
+    }
     let offlineRows = offlineSessions.first.flatMap { KimiSessionScanner.sessionDirectory(forId: $0) }.map {
         KimiSessionScanner.readHistory(of: KimiSessionScanner.wireFile(inSessionDir: $0))
             .compactMap(AgentSessionTailer.liveEvent(for:)).map(signature)
     } ?? []
-    check("U. …and reopened, the question and then kimi's words",
-          offlineSessions.count == 1 && offlineRows == ["user:are you there?", "error:Connection error."],
+    check("U. …and reopened, the question and then the same words",
+          offlineSessions.count == 1 && offlineRows == ["user:are you there?", "error:\(headlessWords ?? "")"],
           "\(offlineSessions) \(offlineRows)")
     try? configBeforeOffline.write(to: offlineConfig, atomically: true, encoding: .utf8)
+
+    // U2. A provider that fails (HTTP 500): kimi retries, then ends the
+    // turn as failed. A newer kimi's record keeps no retry. Over ACP
+    // it tells a client that declared notices of each one
+    // (`KimiAcp.noticesFloor`), and sends the same words as reply text to
+    // one that did not — which SipAI does not draw. Headless, stdout has a
+    // line for each.
+    func e500Turn(_ kimiVersion: String?) async -> HarnessHost {
+        let host = HarnessHost(cwd: makeFolder())
+        let turn = KimiAcpTurn(text: "SIPAI-E500 are you there?", options: options(nil),
+                               environment: ["KIMI_LOOP_MAX_ATTEMPTS_PER_STEP": "3"],
+                               agentName: "Kimi Code", clientVersion: "harness",
+                               defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                               kimiVersion: kimiVersion)!
+        _ = await runTurn(turn, host: host, binary: binary)
+        return host
+    }
+    if ChatOnlyAvailability.versionAtLeast(version, KimiAcp.noticesFloor) {
+        let hostE500 = await e500Turn(version)
+        check("U2. a failing provider over ACP: kimi's retry line while it retried, from its notices",
+              hostE500.notices.contains { $0.hasPrefix("Retrying (attempt 2) · ") && $0.hasSuffix("500 · upstream exploded") }
+                && hostE500.notices.contains { $0.hasPrefix("Retrying (attempt 3) · ") },
+              "\(hostE500.notices)")
+        // The record is read on a poll, and kimi wrote the turn's opening
+        // records before it tried the model: read after the line was set,
+        // they would let it go until kimi's next retry.
+        let lineHeld: Bool = {
+            let changes = hostE500.noticeChanges
+            guard let first = changes.firstIndex(where: { $0?.hasPrefix("Retrying (attempt 2) · ") == true }),
+                  let next = changes.firstIndex(where: { $0?.hasPrefix("Retrying (attempt 3) · ") == true }),
+                  first < next
+            else { return false }
+            return changes[first...next].allSatisfy { $0 != nil }
+        }()
+        check("U2. …and the line kimi's first retry set stays up until its next one: the records the turn opened with, read after it, do not let it go",
+              lineHeld, "\(hostE500.noticeChanges)")
+        check("U2. …and the turn ends on ONE row, in kimi's words",
+              hostE500.events.map(signature).filter { $0.hasPrefix("error:") } == ["error:upstream exploded"],
+              "\(hostE500.events.map(signature))")
+        let hostE500Undeclared = await e500Turn(nil)
+        check("U2. …the control: a kimi not told it may send notices (its version not read yet) sends them as reply text, and no line shows",
+              hostE500Undeclared.notices.isEmpty
+                && hostE500Undeclared.events.map(signature).filter { $0.hasPrefix("error:") } == ["error:upstream exploded"],
+              "\(hostE500Undeclared.notices) \(hostE500Undeclared.events.map(signature))")
+    } else {
+        skip("U2. kimi's retry line over ACP", "the installed kimi \(version) is below \(KimiAcp.noticesFloor)")
+    }
+    let run500 = headlessTurn(binary: binary, cwd: makeFolder(), text: "SIPAI-E500 are you there?",
+                              model: "fake/fake-model", attempts: 3)
+    let e500Notices = run500.stdout.split(separator: "\n").compactMap { KimiEventParser.retryNotice(line: String($0)) }
+    check("U2. a failing provider, headless: kimi's retry line comes off stdout, one per retry",
+          e500Notices.count == 2 && e500Notices.first?.hasPrefix("Retrying (2/3) · ") == true
+            && e500Notices.last?.hasPrefix("Retrying (3/3) · ") == true
+            && e500Notices.allSatisfy { $0.hasSuffix("500 · upstream exploded") },
+          "\(e500Notices) — stdout: \(run500.stdout)")
 
     // I. A command kimi answers itself: no model call, the answer a notice.
     let hostI = HarnessHost(cwd: makeFolder())
@@ -2134,6 +2537,20 @@ func live() async {
             && hostR2.adopted == ["session_stub"] && stubR2.methods.last == "session/prompt",
           "\(stubR2.methods) \(hostR2.events.map(signature))")
 
+    // R2. A turn kimi answers before its record holds it: kimi writes the
+    // record a beat behind what it says. Read as a message kimi answered
+    // itself, the answer was drawn as a notice and again as the agent's, and
+    // the message's row lost the skill it had started.
+    for words in ["hello", "/sipai-marker hello"] {
+        let hostR3 = HarnessHost(cwd: makeFolder())
+        let stubR3 = await runStubTurn(driver(words, nil), host: hostR3, mode: "late-record")
+        let filed = KimiSessionScanner.sessionRoot.appendingPathComponent("wd_stub")
+        try? FileManager.default.removeItem(at: filed)
+        check("R2. a turn its record holds a beat later is a turn, not an answer of kimi's own (\(words))",
+              hostR3.events.map(signature) == ["assistant:DONE LATE"] && hostR3.retracted.isEmpty,
+              "\(hostR3.events.map(signature)) retracted \(hostR3.retracted), \(stubR3.methods)")
+    }
+
     // V. A turn that fails ENDS failed: the driver tells the runner, in the
     //    words its row already says, so a scheduled run is recorded as an
     //    error rather than "done" — and the runner draws no second row.
@@ -2176,7 +2593,8 @@ func live() async {
     requestsBefore = fake.requests().count
     if let turnT = KimiAcpTurn(text: "do the marked thing", options: withSkill, environment: [:],
                                agentName: "Kimi Code", clientVersion: "harness",
-                               defaultPermissionMode: KimiCatalog.readDefaultPermissionMode()) {
+                               defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                               kimiVersion: version) {
         _ = await runTurn(turnT, host: hostT, binary: binary)
         let sidT = hostT.sessionId ?? ""
         check("T. Never Ask loads a chosen skill through kimi's front end: one request holds the skill and the words",
@@ -2208,7 +2626,8 @@ func live() async {
     requestsBefore = fake.requests().count
     if let turnU = KimiAcpTurn(text: "words that must still go", options: unknownSkill, environment: [:],
                                agentName: "Kimi Code", clientVersion: "harness",
-                               defaultPermissionMode: KimiCatalog.readDefaultPermissionMode()) {
+                               defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                               kimiVersion: version) {
         _ = await runTurn(turnU, host: hostU, binary: binary)
         let sigU = hostU.events.map(signature)
         check("T. a skill kimi does not list: said so, and the words still reach the model",
@@ -2263,7 +2682,7 @@ func live() async {
     // nothing reaches ACP: the tool's own approval is the only card. A
     // tripwire — the day kimi takes forms, what it relays must be drawn.
     if FileManager.default.fileExists(atPath: formServerPath) {
-        let serverLog = URL(fileURLWithPath: NSTemporaryDirectory())
+        let serverLog = tmp
             .appendingPathComponent("kimiacp-forms-\(UUID().uuidString).log")
         let mcpFile = home.appendingPathComponent("mcp.json")
         let config: [String: Any] = ["mcpServers": ["forms": [
@@ -2310,6 +2729,14 @@ func live() async {
               "\(rowsL)")
         check("L. …while kimi waits on it, the transcript names the task by its description, and at the end nothing",
               hostL.awaited.contains(["bg sleep"]) && hostL.awaited.last == [], "\(hostL.awaited)")
+        var recordL = KimiAcpWireFollow(), noLimit = false
+        for record in wireRecords(sessionId: hostL.sessionId ?? "") {
+            _ = recordL.feed(line: String(decoding: (try? JSONSerialization.data(withJSONObject: record)) ?? Data(), as: UTF8.self))
+            if recordL.tasksPending, recordL.taskDeadline == .distantFuture { noLimit = true }
+        }
+        if ChatOnlyAvailability.versionAtLeast(kimiVersion(binary) ?? "0", "2.11.0") {
+            check("L. …a command kimi gives no limit is read as having none", noLimit)
+        }
         let reopenedL = KimiSessionScanner.sessionDirectory(forId: hostL.sessionId ?? "").map {
             KimiSessionScanner.readHistory(of: KimiSessionScanner.wireFile(inSessionDir: $0))
         } ?? []
@@ -2320,8 +2747,9 @@ func live() async {
 
         // S. Stop while a background task is running. Kimi stops its tasks
         // as it winds down after its stdin closes — about five seconds —
-        // and only then: the driver asks for that long, on Stop and at the
-        // turn's end.
+        // and, from `KimiAcp.stopsTasksOnSignalFloor`, when it is
+        // SIGTERMed too. So the driver asks for the wind-down only of an
+        // older kimi, or one whose version has not been read.
         func taskPid(_ sessionId: String?) -> Int32? {
             wireRecords(sessionId: sessionId ?? "").compactMap { record -> Int32? in
                 guard record["type"] as? String == "task.started" else { return nil }
@@ -2334,24 +2762,58 @@ func live() async {
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
         }
-        let hostS = HarnessHost(cwd: makeFolder())
-        let driverS = driver("SIPAI-BGLONG please", AgentAskingMode.kimiAskWhenNeeded)
-        var peerS: JSONRPCLinePeer?
-        var graceS: TimeInterval = 0
-        let stopS = Task { @MainActor in
-            await waitForTask(hostS)
-            hostS.live = false
-            if let peerS { graceS = driverS.interrupt(peer: peerS) }
+        /// Stop, in the runner's own order: kimi's cancel, its input closed
+        /// once the driver returns (`runTurn`), and — where kimi is still
+        /// there after the grace the driver asked for — the signal the
+        /// runner then stops it with.
+        func stopWithTask(_ turn: KimiAcpTurn) async -> (grace: TimeInterval, exit: Int32, seconds: Double,
+                                                         pid: Int32?, signalled: Bool) {
+            let host = HarnessHost(cwd: makeFolder())
+            var peer: JSONRPCLinePeer?
+            var child: Process?
+            var grace: TimeInterval = 0
+            var signalled = false
+            let stop = Task { @MainActor in
+                await waitForTask(host)
+                host.live = false
+                if let peer { grace = turn.interrupt(peer: peer) }
+                let graceEnds = Date().addingTimeInterval(grace)
+                while Date() < graceEnds, child?.isRunning == true {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+                if let child, child.isRunning {
+                    signalled = true
+                    child.terminate()
+                }
+            }
+            let run = await runTurn(turn, host: host, binary: binary, setUp: { peer = $0 }, onSpawn: { child = $0 })
+            await stop.value
+            return (grace, run.exit, run.seconds, taskPid(host.sessionId), signalled)
         }
-        let runS = await runTurn(driverS, host: hostS, binary: binary, setUp: { peerS = $0 })
-        await stopS.value
-        let pidS = taskPid(hostS.sessionId)
-        check("S. Stop with a background task running: kimi is given its own wind-down, and stops the task in it",
-              graceS >= 6 && driverS.exitGrace >= 6 && runS.exit == 0
-                && pidS != nil && kill(pidS ?? 0, 0) != 0,
-              "grace \(graceS), exit grace \(driverS.exitGrace), exit \(runS.exit) after \(runS.seconds) s, task pid \(String(describing: pidS)) alive \(pidS.map { kill($0, 0) == 0 } ?? false)")
-        // The control: the same turn, kimi stopped the way a child with
-        // nothing to clean up is. It exits at once and the task is left.
+        // Judged against the floor itself, not the rule under test.
+        let windsDown = !ChatOnlyAvailability.versionAtLeast(version, KimiAcp.stopsTasksOnSignalFloor)
+        let driverS = driver("SIPAI-BGLONG please", AgentAskingMode.kimiAskWhenNeeded)
+        let stopS = await stopWithTask(driverS)
+        check(windsDown
+                ? "S. Stop with a background task running: kimi \(version) is given its own wind-down, and stops the task in it"
+                : "S. Stop with a background task running: kimi \(version) is asked for no wind-down, and stopped the runner's way leaves no task behind",
+              (windsDown ? stopS.grace >= 6 && driverS.exitGrace >= 6 && !stopS.signalled && stopS.exit == 0
+                         : stopS.grace <= 2 && driverS.exitGrace == AgentRPCTurnDefaults.exitGrace
+                            && (stopS.exit == 0 || stopS.signalled))
+                && stopS.pid != nil && kill(stopS.pid ?? 0, 0) != 0,
+              "grace \(stopS.grace), exit grace \(driverS.exitGrace), exit \(stopS.exit) after \(stopS.seconds) s, signalled \(stopS.signalled), task pid \(String(describing: stopS.pid)) alive \(stopS.pid.map { kill($0, 0) == 0 } ?? false)")
+        // A kimi whose version has not been read: the wind-down all the same.
+        let driverUnread = KimiAcpTurn(text: "SIPAI-BGLONG please", options: options(AgentAskingMode.kimiAskWhenNeeded),
+                                       environment: [:], agentName: "Kimi Code", clientVersion: "harness",
+                                       defaultPermissionMode: KimiCatalog.readDefaultPermissionMode())!
+        let stopUnread = await stopWithTask(driverUnread)
+        check("S. …a kimi whose version is not read yet is given the wind-down, and stops the task in it",
+              stopUnread.grace >= 6 && driverUnread.exitGrace >= 6 && stopUnread.exit == 0 && !stopUnread.signalled
+                && stopUnread.pid != nil && kill(stopUnread.pid ?? 0, 0) != 0,
+              "grace \(stopUnread.grace), exit grace \(driverUnread.exitGrace), signalled \(stopUnread.signalled), task pid \(String(describing: stopUnread.pid))")
+        // What the floor rests on: the same turn, kimi SIGTERMed the way a
+        // child with nothing to clean up is. Below the floor it exits at once
+        // and leaves the task running; from it, it stops the task.
         let hostT = HarnessHost(cwd: makeFolder())
         let driverT = driver("SIPAI-BGLONG please", AgentAskingMode.kimiAskWhenNeeded)
         var childT: Process?
@@ -2365,8 +2827,10 @@ func live() async {
         let pidT = taskPid(hostT.sessionId)
         let orphaned = pidT.map { kill($0, 0) == 0 } ?? false
         if let pidT, orphaned { kill(pidT, SIGKILL) }
-        check("S. …the control: a kimi that is SIGTERMed instead exits at once and leaves that task running",
-              orphaned, "task pid \(String(describing: pidT))")
+        check(windsDown
+                ? "S. …the control: a kimi \(version) that is SIGTERMed instead exits at once and leaves that task running"
+                : "S. …what the floor rests on: kimi \(version) SIGTERMed stops that task itself",
+              pidT != nil && orphaned == windsDown, "task pid \(String(describing: pidT)), left running \(orphaned)")
     } else {
         skip("L. the background-task linger, and S. Stop with a task running", "set SIPAI_KIMIACP_SLOW=1 (~25 s)")
     }
@@ -2375,20 +2839,28 @@ func live() async {
 /// Another kimi has the session open (kimi's own session lock,
 /// `KimiSessionLock`): the rule kimi judges a holder by, SipAI's read of the
 /// real lock a real `kimi acp` takes, kimi's own two answers to a second
-/// writer — a headless one refused, one over ACP let through, which is why
-/// SipAI checks itself — and the runner asking before a turn starts.
+/// writer — a headless one refused, one over ACP let through by an older
+/// kimi, which is why SipAI checks itself — and the runner asking before a
+/// turn starts.
 @MainActor
 func sessionLock() async {
     print("\n2K. Another kimi has the session open (kimi's session lock)")
     let boot = Date(timeIntervalSince1970: 1_000_000)
     let here = KimiSessionLock.Holder(pid: 42, hostname: "this-mac", startedAt: 2_000_000_000, clientName: "Kimi Code CLI")
-    check("Lock. a holder on another host is taken as alive; on this host only while its process runs and was started since boot",
-          KimiSessionLock.isAlive(KimiSessionLock.Holder(pid: 42, hostname: "other-mac", startedAt: 0, clientName: nil),
-                                  hostname: "this-mac", bootTime: boot, processAlive: { _ in false })
-          && KimiSessionLock.isAlive(here, hostname: "this-mac", bootTime: boot, processAlive: { _ in true })
-          && !KimiSessionLock.isAlive(here, hostname: "this-mac", bootTime: boot, processAlive: { _ in false })
-          && !KimiSessionLock.isAlive(KimiSessionLock.Holder(pid: 42, hostname: "this-mac", startedAt: 1, clientName: nil),
-                                      hostname: "this-mac", bootTime: boot, processAlive: { _ in true }))
+    let taken = Date(timeIntervalSince1970: 2_000_000)
+    func holds(_ holder: KimiSessionLock.Holder, _ start: Date?) -> Bool {
+        KimiSessionLock.isAlive(holder, hostname: "this-mac", bootTime: boot, processStart: { _ in start })
+    }
+    check("Lock. a holder on this host holds it only while its process runs, if the lock is younger than the Mac's start",
+          holds(here, taken.addingTimeInterval(-60)) && !holds(here, nil)
+          && !holds(KimiSessionLock.Holder(pid: 42, hostname: "this-mac", startedAt: 1, clientName: nil), .distantPast))
+    check("Lock. …and its process is not younger than the lock: the number is another program's by then",
+          !holds(here, taken.addingTimeInterval(60)) && holds(here, taken.addingTimeInterval(4)))
+    check("Lock. one under another host name holds nothing, whatever runs: a Mac's name changes with its network",
+          !holds(KimiSessionLock.Holder(pid: 42, hostname: "other-mac", startedAt: 2_000_000_000, clientName: nil),
+                 taken.addingTimeInterval(-60))
+          && holds(KimiSessionLock.Holder(pid: 42, hostname: "", startedAt: 2_000_000_000, clientName: nil),
+                   taken.addingTimeInterval(-60)))
     check("Lock. the words name the holder, else the agent",
           KimiSessionLock.occupiedMessage(here, agentName: "Kimi Code").contains("Kimi Code CLI")
           && KimiSessionLock.occupiedMessage(KimiSessionLock.Holder(pid: 1, hostname: "", startedAt: 0, clientName: nil),
@@ -2410,7 +2882,7 @@ func sessionLock() async {
     }
     guard let fake = startFake(script: []) else { check("Lock. the fake model endpoint starts", false); return }
     defer { fake.process.terminate() }
-    let lockHome = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kimiacp-lock-\(UUID().uuidString)")
+    let lockHome = tmp.appendingPathComponent("kimiacp-lock-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: lockHome, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: lockHome) }
     try? """
@@ -2490,8 +2962,9 @@ func sessionLock() async {
     check("Lock. kimi refuses a headless turn on it before running anything (session.occupied, exit 4, nothing recorded)",
           refused.exit == 4 && refused.out.contains("\"code\":\"session.occupied\"") && !recorded("while held"),
           "exit \(refused.exit): " + String(refused.out.suffix(200)))
-    // A turn over kimi's front end is let through and written beside the
-    // holder: the reason SipAI asks the lock itself.
+    // A turn over kimi's front end: an older kimi let it through and wrote
+    // it beside the holder, the reason SipAI asks the lock itself; a newer one
+    // refuses it too, in the words its headless run says.
     let second = HarnessHost(cwd: cwd, sessionId: sid)
     let previous = getenv("KIMI_CODE_HOME").map { String(cString: $0) }
     setenv("KIMI_CODE_HOME", lockHome.path, 1)
@@ -2500,8 +2973,16 @@ func sessionLock() async {
                                   defaultPermissionMode: nil)!,
                       host: second, binary: binary)
     if let previous { setenv("KIMI_CODE_HOME", previous, 1) } else { unsetenv("KIMI_CODE_HOME") }
-    check("Lock. kimi lets a second client's turn over its front end through, and records it beside the holder",
-          recorded("beside the holder"))
+    let secondRows = second.events.map(signature)
+    if ChatOnlyAvailability.versionAtLeast(version, "2.7.0") {
+        check("Lock. kimi refuses a second client's turn over its front end too, naming the holder, and records nothing",
+              !recorded("beside the holder") && secondRows.count == 1
+              && secondRows.first?.hasPrefix("error:") == true
+              && secondRows.first?.contains("in use by another Kimi Code CLI") == true, "\(secondRows)")
+    } else {
+        check("Lock. kimi lets a second client's turn over its front end through, and records it beside the holder",
+              recorded("beside the holder"), "\(secondRows)")
+    }
     try? holderIn.fileHandleForWriting.close()
     for _ in 0..<100 where holder.isRunning { try? await Task.sleep(nanoseconds: 50_000_000) }
     check("Lock. the holder gone, the lock goes with it and nothing holds the session",
@@ -2515,6 +2996,19 @@ func sessionLock() async {
     let stale = #"{"version":1,"token":"1:x","pid":\#(holder.processIdentifier),"hostname":"\#(String(cString: name))","startedAt":\#(Int(Date().timeIntervalSince1970 * 1000)),"clientIdentity":"kimi_code_cli","clientDisplayName":"Kimi Code CLI"}"#
     try? Data(stale.utf8).write(to: lockFile)
     check("Lock. a lock a killed kimi left behind holds nothing", KimiSessionLock.heldElsewhere(sessionId: sid, home: lockHome) == nil)
+    // One under another name of the Mac's, its process number a live one:
+    // SipAI and kimi agree that it holds nothing.
+    let renamed = stale.replacingOccurrences(of: "\"pid\":\(holder.processIdentifier)", with: "\"pid\":\(getppid())")
+        .replacingOccurrences(of: "\"hostname\":\"\(String(cString: name))\"", with: "\"hostname\":\"another-name.local\"")
+    try? Data(renamed.utf8).write(to: lockFile)
+    let held = KimiSessionLock.heldElsewhere(sessionId: sid, home: lockHome)
+    if ChatOnlyAvailability.versionAtLeast(version, "2.8.0") {
+        let over = headless(["--prompt", "under another name", "--output-format", "stream-json", "--session", sid])
+        check("Lock. a lock under another host name holds nothing, and kimi takes the session over",
+              held == nil && over.exit == 0 && recorded("under another name"), "\(String(describing: held)), exit \(over.exit)")
+    } else {
+        check("Lock. a lock under another host name holds nothing", held == nil)
+    }
     try? FileManager.default.removeItem(at: lockFile)
 }
 

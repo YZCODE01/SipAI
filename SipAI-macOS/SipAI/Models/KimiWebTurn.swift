@@ -37,22 +37,26 @@
 //   * A newer kimi binds the profile and the model when the session
 //     is CREATED (`agent_config: {profile, model}`): a prompt
 //     naming a profile is refused ("choose the agent profile with
-//     agent_config.profile when creating the session"). And the tools a
-//     prompt's `disabled_tools` names are stored in the policy file and
-//     NOT applied to that prompt's turn — every tool is still sent;
-//     kimi applies the file when it OPENS the session. So on such a kimi
-//     the session is closed once made, its file written by the caller,
-//     and a fresh server opens it for the prompt, which carries no list
-//     (`Binding`; measured: one tool sent, the web lookup Chat only keeps).
+//     agent_config.profile when creating the session"). And it takes the
+//     tools a session offers its model when it OPENS the session — from
+//     2.9 for the session's whole life. So the session it just made is
+//     closed and a fresh server opens it, with every tool in its list;
+//     the prompt then names the ones to switch off, and a call to one is
+//     refused from that prompt's turn on (`Binding`). Switched off
+//     before that — in the session's file, or on a prompt to the server
+//     that made it — the list kimi keeps holds the web lookups alone, and
+//     the session is without its tools in every later mode.
 //   * The server writes the session's `tool-policy/state.json` itself
-//     for that prompt (a kimi that binds on the first prompt), and the
-//     file outlives the server — so the caller restores it (`.absent`)
-//     when the turn ends.
-//   * `GET /sessions/{id}` answers `busy` and `main_turn_active`;
-//     `/status` answers `busy` alone. Idle is both false.
+//     for that prompt, and the file outlives the server — so the caller
+//     restores it (`.absent`) when the turn ends.
+//   * `GET /sessions/{id}` says what the session is doing: `activity`
+//     ("turn", "background", "idle") and, for a turn that ended,
+//     `last_turn_outcome`; an older kimi says `busy`, `main_turn_active`
+//     and `last_turn_reason`. Both are read: an answer read by the
+//     other's keys never says idle, and the turn never ends.
 //   * A turn kimi ends as FAILED — the model unreachable after kimi's
-//     own retries — answers idle all the same, `last_turn_reason:
-//     "failed"` beside `busy`. Why is in the record's `turn.ended`,
+//     own retries — answers idle all the same, the outcome "failed"
+//     beside it. Why is in the record's `turn.ended`,
 //     written before the session first answers idle, and so is each
 //     retry while it waits (`turn.step.retrying`). Read as "idle" alone,
 //     the turn ends on no row at all — the question with nothing under
@@ -95,8 +99,8 @@ enum KimiWebTurn {
         /// `atCreationFloor`.
         case onFirstPrompt
         /// In `agent_config` when the session is created: the kimi that
-        /// refuses a prompt naming a profile, and applies the tools a
-        /// session's policy file names only when it opens the session.
+        /// refuses a prompt naming a profile, and takes a session's tools
+        /// when it opens the session.
         case atCreation
 
         static let atCreationFloor = "2.6.1"
@@ -144,21 +148,19 @@ enum KimiWebTurn {
     }
 
     /// The first prompt's body: the content (image blocks, then the
-    /// text) and, for a kimi that binds on the first prompt, the profile
-    /// and model the route needs to bind before it can honour
-    /// `disabled_tools`, and the names. A kimi that binds at creation
-    /// gets the content alone: its session's policy file names the tools
-    /// (see the header). `thinking` is deliberately absent — the string
+    /// text), the tools to switch off and, for a kimi that binds on the
+    /// first prompt, the profile and model the route needs to bind before
+    /// it can honour them. `thinking` is deliberately absent — the string
     /// the route takes for it is unmeasured. Images ride this first turn
     /// only, the shape kimi's route takes (`source.kind == "base64"`,
     /// `ChatOnlyImages`).
     static func promptBody(text: String, model: String, disabledTools: [String],
                            binding: Binding, images: [AgentImage] = []) -> [String: Any] {
-        var body: [String: Any] = ["content": ChatOnlyImages.kimiContentBlocks(text: text, images: images)]
+        var body: [String: Any] = ["content": ChatOnlyImages.kimiContentBlocks(text: text, images: images),
+                                   "disabled_tools": disabledTools]
         if binding == .onFirstPrompt {
             body["profile"] = profileName
             body["model"] = model
-            body["disabled_tools"] = disabledTools
         }
         return body
     }
@@ -177,20 +179,24 @@ enum KimiWebTurn {
         return id
     }
 
-    /// Whether a session answer says the turn is over: `busy` false and
-    /// `main_turn_active` not true (absent counts as false — `/status`
-    /// omits it). nil when the answer is not a session object at all.
+    /// Whether a session answer says the turn is over: `activity` "idle",
+    /// or — an older kimi — `busy` false and `main_turn_active` not true.
+    /// nil when the answer says neither: a shape nobody here knows, which
+    /// `waitIdle` must not wait on for good.
     static func isIdle(sessionAnswer data: Data) -> Bool? {
-        guard let obj = envelopeData(data), let busy = obj["busy"] as? Bool else { return nil }
+        guard let obj = envelopeData(data) else { return nil }
+        if let activity = obj["activity"] as? String { return activity == "idle" }
+        guard let busy = obj["busy"] as? Bool else { return nil }
         let mainTurn = (obj["main_turn_active"] as? Bool) ?? false
         return !busy && !mainTurn
     }
 
-    /// How a session answer says its last turn ended
-    /// (`last_turn_reason`: "failed" for a turn whose model never
-    /// answered), or nil where it does not say.
+    /// How a session answer says its last turn ended (`last_turn_outcome`,
+    /// an older kimi's `last_turn_reason`: "failed" for a turn whose model
+    /// never answered), or nil where it does not say.
     static func lastTurnReason(sessionAnswer data: Data) -> String? {
-        guard let obj = envelopeData(data), let reason = obj["last_turn_reason"] as? String,
+        guard let obj = envelopeData(data),
+              let reason = (obj["last_turn_outcome"] ?? obj["last_turn_reason"]) as? String,
               !reason.isEmpty
         else { return nil }
         return reason
@@ -210,6 +216,22 @@ enum KimiWebTurn {
             if case .error(let message) = item.kind { return message }
         }
         return lastTurnReason == "failed" ? wordless : nil
+    }
+
+    /// A tool Chat only switches off that ran in this turn, off its rows
+    /// (`KimiToolPolicy.RanWatch`, for a turn over before the record was
+    /// next read).
+    static func toolThatRan(in items: [AgentSessionHistoryItem]) -> String? {
+        var called: [String: String] = [:]
+        for item in items {
+            if case .toolUse(let id, let name, _) = item.kind {
+                called[id] = name
+            } else if case .toolResult(let id, _, let isError) = item.kind, !isError,
+                      let name = called[id], !KimiToolPolicy.chatOnlyKeeps.contains(name) {
+                return name
+            }
+        }
+        return nil
     }
 
     /// Kimi's own sentence out of an error envelope (`msg` beside a
@@ -289,7 +311,8 @@ enum KimiWebTurn {
 
     /// Poll until the session is idle, or `isCancelled` says stop.
     /// Answers what the idle session said, nil when the wait was
-    /// abandoned (cancelled, or the server stopped answering).
+    /// abandoned: cancelled, or the server stopped answering — or stopped
+    /// saying whether the turn is over.
     static func waitIdle(_ session: KimiWebServerCall.Session, sessionId: String,
                          isCancelled: @Sendable () -> Bool) async -> Idle? {
         var misses = 0
@@ -297,18 +320,16 @@ enum KimiWebTurn {
             try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000))
             if isCancelled() { return nil }
             let answer = await session.request(method: "GET", path: sessionPath(sessionId))
-            switch answer {
-            case .success(let data):
+            if case .success(let data) = answer, let idle = isIdle(sessionAnswer: data) {
                 misses = 0
-                if isIdle(sessionAnswer: data) == true {
-                    return Idle(lastTurnReason: lastTurnReason(sessionAnswer: data))
-                }
-            case .failure:
-                // A server that stops answering for a while is a server
-                // that is gone; the turn cannot end, so stop waiting.
-                misses += 1
-                if misses >= 6 { return nil }
+                if idle { return Idle(lastTurnReason: lastTurnReason(sessionAnswer: data)) }
+                continue
             }
+            // A server that stops answering for a while is a server that is
+            // gone, and one whose answers do not say is no better: neither
+            // will ever end the turn, so stop waiting.
+            misses += 1
+            if misses >= 6 { return nil }
         }
         return nil
     }

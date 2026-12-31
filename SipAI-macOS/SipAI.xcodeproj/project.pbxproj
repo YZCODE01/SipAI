@@ -25,6 +25,8 @@
 		94D9EDE85AE67A1D65CE107B /* ChatManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46BBDE49749EC75C3408BB41 /* ChatManager.swift */; };
 		A1C4E7B29F3D5081A6B0C213 /* ChatAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D5F8C3A04E6192B7C1D324 /* ChatAttachment.swift */; };
 		615C9120EF66A00927C00623 /* ConfigManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90D9E610F1B687FEEEA5F3F0 /* ConfigManager.swift */; };
+		DED7DE313A52DB315E3D99B1 /* ConfigManager+ClaudeModelSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88DC723E6CD08746312D0295 /* ConfigManager+ClaudeModelSwitch.swift */; };
+		BAC19A7564C28A5C1E51C4AE /* ClaudeModelSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8EFF96871D3064A859C6D63 /* ClaudeModelSwitch.swift */; };
 		9F2150E9EBA27CEE0F7661AA /* ProjectManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 627BE7F4862F0C70EBECB106 /* ProjectManager.swift */; };
 		A6C13D4DC3D31B4C9102AD59 /* SipaiPaths.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D4019D3266F0F4ECA1A5154 /* SipaiPaths.swift */; };
 		FA0CE001B2C3D4E5F6071901 /* FactoryReset.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0CE002B2C3D4E5F6071902 /* FactoryReset.swift */; };
@@ -40,6 +42,7 @@
 		9A6796F7709FDE7FED929717 /* TranscriptViewWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A14C418FFFF3E9495F5349 /* TranscriptViewWindow.swift */; };
 		682B1F000DA7139C195503CC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BF20E28AF0EC1E64FB599D /* SettingsView.swift */; };
 		682B1F011DA7139C195503CD /* AgentGuidePane.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9BF20E38AF0EC1E64FB59A0 /* AgentGuidePane.swift */; };
+		0F7E3ED7BE94247F8B449691 /* AgentGuideAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6D4EA5240AC78C97591D8FE /* AgentGuideAccounts.swift */; };
 		A5AB16F64DAA3BB9CB1911E2 /* SkillSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05F0371DA5757F341BDA2CB8 /* SkillSheets.swift */; };
 		2526B60077094F2D97EA131C /* SkillsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC44D6563FFED45FC92669DD /* SkillsPane.swift */; };
 		F8E7F5256314E87C7049FCF4 /* SettingsNavigation.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1FE1455B92C87E371A1D7A3 /* SettingsNavigation.swift */; };
@@ -47,15 +50,19 @@
 		B4A83D0B43B0720FF9416955 /* ChatListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DBB9180C1C9AA2AFEA2C50E /* ChatListView.swift */; };
 		8A1B096F8CCDD3182D12A04D /* LeftSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 966736DE0FC18C71C73D8820 /* LeftSidebar.swift */; };
 		E995DEA472D3D7B421C67333 /* SidebarBrandLockup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30C861E50CC957E763D5FE32 /* SidebarBrandLockup.swift */; };
+		24E49D61935BE303ADE29281 /* SidebarSignals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D8511E8E9C0CC3636BAA266 /* SidebarSignals.swift */; };
 		6757D5C2B07B03B2FD4CC32C /* LocalFilesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F59D8EFADFE8F36FB08608AE /* LocalFilesView.swift */; };
 		E5F6A7B8C9D0E1F203142506 /* AgentSessionsSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6A7B8C9D0E1F20314250617 /* AgentSessionsSection.swift */; };
+		355F359EA1B02F57E08E231A /* AgentSessionsSection+LiveState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1371F492431CBBB227BA7C30 /* AgentSessionsSection+LiveState.swift */; };
 		E6F7A8B9C0D1E2F304152607 /* AgentSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7A8B9C0D1E2F30415260718 /* AgentSession.swift */; };
+		9E7289C9AC0475BE29D45E87 /* AgentSessionScanner+Turns.swift in Sources */ = {isa = PBXBuildFile; fileRef = D858C89B88E9F4253493A136 /* AgentSessionScanner+Turns.swift */; };
 		AA01B2C3D4E5F60718293A4B /* AgentSessionGrouping.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB01B2C3D4E5F60718293A4C /* AgentSessionGrouping.swift */; };
 		AA02C3D4E5F60718293A4B5C /* AgentSessionFork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB02C3D4E5F60718293A4B5D /* AgentSessionFork.swift */; };
 		C7FAAA27E6B0C1CAE6B41289 /* AgentQuestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18F6C0BB553EFA9D809F5B09 /* AgentQuestions.swift */; };
 		A2EADAD846E9389EC1D37BC6 /* SkillCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E46DE686AABE27D37BEE20E /* SkillCatalog.swift */; };
 		D56ED01B7DC0BD3D626CE3D8 /* SkillOps.swift in Sources */ = {isa = PBXBuildFile; fileRef = 183DA8E196CE43DDFA3D9EF0 /* SkillOps.swift */; };
 		F5BA09641CFE0FD8B509CEE0 /* SkillModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A943DB797FE5C5084016626B /* SkillModel.swift */; };
+		8EAC75920901EEA7ED653103 /* SkillModel+Antigravity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B6759DB40688AF578C3B16E /* SkillModel+Antigravity.swift */; };
 		9E734CB4C40A5110EA50615C /* AgentRPCTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9E1D327EC9A70550373D47 /* AgentRPCTurn.swift */; };
 		25B399BEF37E3DD19BB88CA1 /* JSONRPCLinePeer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7FC004169696FE5225C8E74 /* JSONRPCLinePeer.swift */; };
 		43BD186B6D2C0058E46F8CFF /* ApprovalCardRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E3E4294ED14425A44C74C9F /* ApprovalCardRules.swift */; };
@@ -69,17 +76,45 @@
 		AA0C7E1F2B3D4A5960718293 /* AgentGuide.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0C7E1F2B3D4A5960718294 /* AgentGuide.swift */; };
 		EFA0DD1AC37814D1F477217F /* KimiMembership.swift in Sources */ = {isa = PBXBuildFile; fileRef = C88F3CD60FAA1345FDBEABEF /* KimiMembership.swift */; };
 		789E1F7625CDDF829E944A10 /* AgentGuideActions+KimiKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = B62FE11DA9A64F0695E4FFCF /* AgentGuideActions+KimiKey.swift */; };
+		D0CD6FAC2BBB67939874DD90 /* AgentHomeProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA7441B9435A6EA22A10FB7E /* AgentHomeProbe.swift */; };
+		7CC93749EEAF023F96AE387B /* CodexWorkspaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E63F2F0A2FB8F9C98E66C10 /* CodexWorkspaces.swift */; };
+		8206BA5F2FCD2F30BA20C7D1 /* UsageMonitor+Homes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16B408D61084F779281417F /* UsageMonitor+Homes.swift */; };
+		44482C47D625C51FC02B900E /* AgentHomeAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16E9997739688AB0EBD8B48C /* AgentHomeAccounts.swift */; };
+		086186B8A21AB5D097A45013 /* CodexSessions+Homes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406B67FCFD0296A7F609A287 /* CodexSessions+Homes.swift */; };
+		DA4E1F6C0A7CD66A0BE67EC1 /* AgentManager+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2599960664017F0B577EC5F /* AgentManager+Accounts.swift */; };
+		54A6B970A24902DDC3F90560 /* AgentHomes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0302046893CE25F067953801 /* AgentHomes.swift */; };
+		B722271BF23749D8A09A4858 /* KimiConfigProviders+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = D89F470A9359EF93854314B2 /* KimiConfigProviders+Accounts.swift */; };
+		C7A889D4D0A989751B6C2945 /* KimiCatalog+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69092AAE679A8A35678AB0DF /* KimiCatalog+Accounts.swift */; };
+		5B742EEBBB3BBF921D20735D /* ConfigManager+AgentAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 525BA45DE1DFE093E5C1E78D /* ConfigManager+AgentAccounts.swift */; };
+		B0C5B241B189D678CCF1BB48 /* AgentGuideActions+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8B4C6F490D9E7747CCD194E /* AgentGuideActions+Accounts.swift */; };
+		251D3B894895A4FF062667C8 /* AgentAccountDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0ED4F2D212D676972398829 /* AgentAccountDetails.swift */; };
+		545F40FA1E616E1604B50F9A /* AgentAccounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6389201C56BE6621831EEDD /* AgentAccounts.swift */; };
 		AA02C3D4E5F60718293A4B72 /* KimiSessionFork.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB02C3D4E5F60718293A4B73 /* KimiSessionFork.swift */; };
 		C783209221DC8C3AE818650B /* AttachmentInline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689710FAB6F4BA0110A39844 /* AttachmentInline.swift */; };
 		4BD3E8FD42ADAD5589D3F8DE /* KimiToolPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD239EB6037B1C176C67FD8A /* KimiToolPolicy.swift */; };
+		C10E6414EF786ABB2D1D91E4 /* KimiSettledTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A94485BEB698B43F8070A51 /* KimiSettledTools.swift */; };
 		837EA2B723EAAA43180B70FA /* KimiPlanRefusals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87538C27C90F975BBB0FF780 /* KimiPlanRefusals.swift */; };
 		EC3B4940100DD6B13C3C9CB6 /* AgentRunner+KimiPlanRefusals.swift in Sources */ = {isa = PBXBuildFile; fileRef = A91382F91F11033833A7C7F7 /* AgentRunner+KimiPlanRefusals.swift */; };
+		31F6B1113F84FEF5CEE80DA0 /* AgentRunner+KimiEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3284B1CDFF6DFF153220515 /* AgentRunner+KimiEnvironment.swift */; };
+		DE6FF9AE409C45FA8357EEB9 /* AgentRunner+TextEncoding.swift in Sources */ = {isa = PBXBuildFile; fileRef = BADB5481C7CC7BF2BCF7B93A /* AgentRunner+TextEncoding.swift */; };
+		B994AD188E5AE2D75A09AE4C /* ClaudeContextWindowCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A210392EB4C52778DB63D6C /* ClaudeContextWindowCard.swift */; };
+		CBC25E3627EFB35D0FF83522 /* ContextUsageFormat+Grouped.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A93B1016D7E418217BFD4E6 /* ContextUsageFormat+Grouped.swift */; };
+		69BB7EF3DCC34BF8448F7740 /* ConfigManager+ClaudeAutoCompact.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED07E41575264A2208165F35 /* ConfigManager+ClaudeAutoCompact.swift */; };
+		F7CF9852F34CDACB30F918A9 /* ConfigManager+ClaudeFastMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5F7491E061F430D72C78809 /* ConfigManager+ClaudeFastMode.swift */; };
+		0B72BA8D35CD7442B4EB4411 /* ClaudeAutoCompact.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE15B8C6DFCF10E4E6C18EDA /* ClaudeAutoCompact.swift */; };
+		6C5A27D0D1FF832CFD9A3E8D /* ClaudeAccountSwitch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A4AA3262D5007A7C58CC3A4 /* ClaudeAccountSwitch.swift */; };
+		FDDCED1FD39ABDD198EDE3C4 /* ClaudeAccountSwitch+Runner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B867F814A713ACAE13326849 /* ClaudeAccountSwitch+Runner.swift */; };
+		C4231108005D971403D7E847 /* ClaudeStatedModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F62CDF3B77E0CA54EF15C648 /* ClaudeStatedModels.swift */; };
+		FD64EEE9C7B0BEC1FCA9A758 /* ClaudeAutoCompactReads.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE2F899EA452FC6C347401A2 /* ClaudeAutoCompactReads.swift */; };
 		3F998E41D609CD9899EBB764 /* KimiWebTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13B7C4E2EDD4AB81339F259D /* KimiWebTurn.swift */; };
+		7FCDEAE9CE409F51CA4DBFE2 /* Acp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2468DDAAFFCFB5F0E1618851 /* Acp.swift */; };
 		4FE7B53C29B9CFD7B6F26DBE /* KimiAcp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82730AA6ABDD298B0EE26597 /* KimiAcp.swift */; };
 		8F185875B09E32A59DB20DCD /* KimiAcpTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 184111DB230E8DE186AA2674 /* KimiAcpTurn.swift */; };
 		8A930CCF2788D13E09FC63EB /* AgentSessionRewind.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF9D8DEBB5F5225E3B8E43BC /* AgentSessionRewind.swift */; };
 		055E049607C138071E274A4B /* CodexAppServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F1C697D4BB19E3F539F8A57 /* CodexAppServer.swift */; };
+		1D8BB192F3D8FD192FCC1AE2 /* CodexPersistent.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA9DC67B2F79B932FCF1CA44 /* CodexPersistent.swift */; };
 		2E20C64BCB6F24837785F454 /* CodexAppServerTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5F7ED20E96A3286E3F62E30 /* CodexAppServerTurn.swift */; };
+		0E9AEE1F53209A31B08962DF /* CodexCatalog+Stated.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09FCFEEB0303CEC05B95793E /* CodexCatalog+Stated.swift */; };
 		30B0D111F430A88D3BF0C25B /* CodexReviewGit.swift in Sources */ = {isa = PBXBuildFile; fileRef = C48C3B532764846DD8F8C417 /* CodexReviewGit.swift */; };
 		89E27B4575518D54BFDF2EE5 /* ShellCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = 228C882A3DF4E08589137656 /* ShellCommands.swift */; };
 		862807B5DD29FAEB5CF76E84 /* UnsentAnswers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1395A063A6140E8532BD06EB /* UnsentAnswers.swift */; };
@@ -94,9 +129,14 @@
 		AA1122334455667788990022 /* NoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1122334455667788990022 /* NoteView.swift */; };
 		AA5566778899AABBCC000002 /* NoteWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB5566778899AABBCC000002 /* NoteWebView.swift */; };
 		AC0DE000B2C3D4E5F6071828 /* AgentComposer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0DE001B2C3D4E5F6071829 /* AgentComposer.swift */; };
+		BAA39C71B23AD9BF1452C549 /* AgentComposer+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACFB0AEC6BADB964344C520A /* AgentComposer+Accounts.swift */; };
+		7FF92445CA2769DB771E70A0 /* AgentSessionView+Accounts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D1702DC48CEE046E6E10220 /* AgentSessionView+Accounts.swift */; };
+		B3DFF804873FE437097429F7 /* AgentSessionView+AntigravityBranch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B8F3733618C57F173F2524C /* AgentSessionView+AntigravityBranch.swift */; };
+		14BF8B92E1D785BCF0AC5888 /* AntigravityChatOnlyLine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03DCAD0FDB30E509624B5303 /* AntigravityChatOnlyLine.swift */; };
 		860BF96DFC10B48BD755120C /* SkillPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24BD94F94D85913962966779 /* SkillPicker.swift */; };
 		067F14558F2F07E1B1F7868C /* AgentQuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = E45D63C1E5462D436E157691 /* AgentQuestionCard.swift */; };
 		171BABE48A485E31C09DDD37 /* AskingCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAE1A8218C549178777CD108 /* AskingCards.swift */; };
+		9B6C21BF3F4D1960D13350BD /* ClaudeAccountSwitchRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41F5CE87DD3E5DD50BAB74E9 /* ClaudeAccountSwitchRow.swift */; };
 		C44620ADBA4961D38897E483 /* ApprovalCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 841BEC50EE0EE987A93D789E /* ApprovalCards.swift */; };
 		AC0DE002B2C3D4E5F607182A /* AgentLaunchOptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0DE003B2C3D4E5F607182B /* AgentLaunchOptions.swift */; };
 		AC0DE004B2C3D4E5F607182C /* ScheduledTaskCreator.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0DE005B2C3D4E5F607182D /* ScheduledTaskCreator.swift */; };
@@ -127,6 +167,19 @@
 		E41122334455667788990000 /* AgentEventParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51122334455667788990000 /* AgentEventParsing.swift */; };
 		E41122334455667788990001 /* CodexEventParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51122334455667788990001 /* CodexEventParsing.swift */; };
 		E41122334455667788990002 /* KimiSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51122334455667788990002 /* KimiSessions.swift */; };
+		53B83CC70606107CAC1256D9 /* AntigravitySessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D74B8603DFD57D2445BA566 /* AntigravitySessions.swift */; };
+		CB62951FABE96AF3F56647D2 /* AntigravityAcp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9A6C4B79BC2BC86923C88DF /* AntigravityAcp.swift */; };
+		F16370016D74A7CE986D1961 /* AntigravityAcpTurn.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3E4D31585F6F73ED19D78C0 /* AntigravityAcpTurn.swift */; };
+		7A425D1415761D8AEAB46E25 /* ChildProcessGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0093EA1C61095C5D1DBA0F26 /* ChildProcessGroups.swift */; };
+		3DEF5D90A3E3EC5889C15FC7 /* AntigravityAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3ABCEEB006B85C43EA64DA /* AntigravityAccount.swift */; };
+		2318AE535453CBF0354F5ED9 /* AntigravitySessionFork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3562E0F08028FF45E0459796 /* AntigravitySessionFork.swift */; };
+		4E56514999F451FC4EA4133E /* AntigravityUsage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA6C38E45DE08FD0D6D20A8E /* AntigravityUsage.swift */; };
+		804B3D2C8DEA9E35FBDEFA0E /* PlanUsageRowNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9745E844ADFD5B6C3823A8C8 /* PlanUsageRowNote.swift */; };
+		3F742968CB6287ACD7C3E762 /* AgentUpdateLeftovers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA8F861B39ABB09D5ED16059 /* AgentUpdateLeftovers.swift */; };
+		16E78A937E970151B00AAE4D /* AntigravityCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08AD362F4D72873378C0B0F1 /* AntigravityCatalog.swift */; };
+		0AF90E27B95E4E337A046C19 /* AntigravityChatOnly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56E49513F03CA38D77B90A20 /* AntigravityChatOnly.swift */; };
+		27D6E03E1FFC71A735EB43B7 /* AntigravityChatOnlyPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99625AFDAF407B310148F748 /* AntigravityChatOnlyPlugin.swift */; };
+		B518F39B3EB17CFFE59129A8 /* AgentTurnFrontEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = E77804A6539347403F8A7252 /* AgentTurnFrontEnd.swift */; };
 		E41122334455667788990003 /* KimiEventParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = E51122334455667788990003 /* KimiEventParsing.swift */; };
 		E61122334455667788990000 /* AgentSessionTailer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E71122334455667788990000 /* AgentSessionTailer.swift */; };
 		5A7F3C11B9204D6E8F1A2B31 /* TranscriptFollow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A7F3C11B9204D6E8F1A2B30 /* TranscriptFollow.swift */; };
@@ -160,6 +213,8 @@
 		46BBDE49749EC75C3408BB41 /* ChatManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChatManager.swift"; sourceTree = "<group>"; };
 		B2D5F8C3A04E6192B7C1D324 /* ChatAttachment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChatAttachment.swift"; sourceTree = "<group>"; };
 		90D9E610F1B687FEEEA5F3F0 /* ConfigManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigManager.swift"; sourceTree = "<group>"; };
+		88DC723E6CD08746312D0295 /* ConfigManager+ClaudeModelSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigManager+ClaudeModelSwitch.swift"; sourceTree = "<group>"; };
+		E8EFF96871D3064A859C6D63 /* ClaudeModelSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeModelSwitch.swift"; sourceTree = "<group>"; };
 		627BE7F4862F0C70EBECB106 /* ProjectManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProjectManager.swift"; sourceTree = "<group>"; };
 		1D4019D3266F0F4ECA1A5154 /* SipaiPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SipaiPaths.swift"; sourceTree = "<group>"; };
 		FA0CE002B2C3D4E5F6071902 /* FactoryReset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FactoryReset.swift"; sourceTree = "<group>"; };
@@ -175,6 +230,7 @@
 		44A14C418FFFF3E9495F5349 /* TranscriptViewWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TranscriptViewWindow.swift"; sourceTree = "<group>"; };
 		A9BF20E28AF0EC1E64FB599D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView.swift"; sourceTree = "<group>"; };
 		A9BF20E38AF0EC1E64FB59A0 /* AgentGuidePane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentGuidePane.swift"; sourceTree = "<group>"; };
+		F6D4EA5240AC78C97591D8FE /* AgentGuideAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentGuideAccounts.swift; sourceTree = "<group>"; };
 		05F0371DA5757F341BDA2CB8 /* SkillSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillSheets.swift"; sourceTree = "<group>"; };
 		DC44D6563FFED45FC92669DD /* SkillsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillsPane.swift"; sourceTree = "<group>"; };
 		D1FE1455B92C87E371A1D7A3 /* SettingsNavigation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsNavigation.swift"; sourceTree = "<group>"; };
@@ -182,15 +238,19 @@
 		9DBB9180C1C9AA2AFEA2C50E /* ChatListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChatListView.swift"; sourceTree = "<group>"; };
 		966736DE0FC18C71C73D8820 /* LeftSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LeftSidebar.swift"; sourceTree = "<group>"; };
 		30C861E50CC957E763D5FE32 /* SidebarBrandLockup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarBrandLockup.swift"; sourceTree = "<group>"; };
+		5D8511E8E9C0CC3636BAA266 /* SidebarSignals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SidebarSignals.swift"; sourceTree = "<group>"; };
 		F59D8EFADFE8F36FB08608AE /* LocalFilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LocalFilesView.swift"; sourceTree = "<group>"; };
 		F6A7B8C9D0E1F20314250617 /* AgentSessionsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionsSection.swift"; sourceTree = "<group>"; };
+		1371F492431CBBB227BA7C30 /* AgentSessionsSection+LiveState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionsSection+LiveState.swift"; sourceTree = "<group>"; };
 		F7A8B9C0D1E2F30415260718 /* AgentSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSession.swift"; sourceTree = "<group>"; };
+		D858C89B88E9F4253493A136 /* AgentSessionScanner+Turns.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionScanner+Turns.swift"; sourceTree = "<group>"; };
 		BB01B2C3D4E5F60718293A4C /* AgentSessionGrouping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionGrouping.swift"; sourceTree = "<group>"; };
 		BB02C3D4E5F60718293A4B5D /* AgentSessionFork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionFork.swift"; sourceTree = "<group>"; };
 		18F6C0BB553EFA9D809F5B09 /* AgentQuestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentQuestions.swift"; sourceTree = "<group>"; };
 		0E46DE686AABE27D37BEE20E /* SkillCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillCatalog.swift"; sourceTree = "<group>"; };
 		183DA8E196CE43DDFA3D9EF0 /* SkillOps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillOps.swift"; sourceTree = "<group>"; };
 		A943DB797FE5C5084016626B /* SkillModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillModel.swift"; sourceTree = "<group>"; };
+		1B6759DB40688AF578C3B16E /* SkillModel+Antigravity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillModel+Antigravity.swift"; sourceTree = "<group>"; };
 		1E9E1D327EC9A70550373D47 /* AgentRPCTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRPCTurn.swift"; sourceTree = "<group>"; };
 		D7FC004169696FE5225C8E74 /* JSONRPCLinePeer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "JSONRPCLinePeer.swift"; sourceTree = "<group>"; };
 		6E3E4294ED14425A44C74C9F /* ApprovalCardRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ApprovalCardRules.swift"; sourceTree = "<group>"; };
@@ -204,17 +264,45 @@
 		BB0C7E1F2B3D4A5960718294 /* AgentGuide.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentGuide.swift"; sourceTree = "<group>"; };
 		C88F3CD60FAA1345FDBEABEF /* KimiMembership.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiMembership.swift"; sourceTree = "<group>"; };
 		B62FE11DA9A64F0695E4FFCF /* AgentGuideActions+KimiKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentGuideActions+KimiKey.swift"; sourceTree = "<group>"; };
+		DA7441B9435A6EA22A10FB7E /* AgentHomeProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHomeProbe.swift; sourceTree = "<group>"; };
+		3E63F2F0A2FB8F9C98E66C10 /* CodexWorkspaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexWorkspaces.swift; sourceTree = "<group>"; };
+		C16B408D61084F779281417F /* UsageMonitor+Homes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UsageMonitor+Homes.swift"; sourceTree = "<group>"; };
+		16E9997739688AB0EBD8B48C /* AgentHomeAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHomeAccounts.swift; sourceTree = "<group>"; };
+		406B67FCFD0296A7F609A287 /* CodexSessions+Homes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexSessions+Homes.swift"; sourceTree = "<group>"; };
+		A2599960664017F0B577EC5F /* AgentManager+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentManager+Accounts.swift"; sourceTree = "<group>"; };
+		0302046893CE25F067953801 /* AgentHomes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHomes.swift; sourceTree = "<group>"; };
+		D89F470A9359EF93854314B2 /* KimiConfigProviders+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiConfigProviders+Accounts.swift"; sourceTree = "<group>"; };
+		69092AAE679A8A35678AB0DF /* KimiCatalog+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiCatalog+Accounts.swift"; sourceTree = "<group>"; };
+		525BA45DE1DFE093E5C1E78D /* ConfigManager+AgentAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigManager+AgentAccounts.swift"; sourceTree = "<group>"; };
+		F8B4C6F490D9E7747CCD194E /* AgentGuideActions+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentGuideActions+Accounts.swift"; sourceTree = "<group>"; };
+		F0ED4F2D212D676972398829 /* AgentAccountDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAccountDetails.swift; sourceTree = "<group>"; };
+		A6389201C56BE6621831EEDD /* AgentAccounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAccounts.swift; sourceTree = "<group>"; };
 		BB02C3D4E5F60718293A4B73 /* KimiSessionFork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiSessionFork.swift"; sourceTree = "<group>"; };
 		689710FAB6F4BA0110A39844 /* AttachmentInline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AttachmentInline.swift"; sourceTree = "<group>"; };
 		BD239EB6037B1C176C67FD8A /* KimiToolPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiToolPolicy.swift"; sourceTree = "<group>"; };
+		4A94485BEB698B43F8070A51 /* KimiSettledTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiSettledTools.swift"; sourceTree = "<group>"; };
 		87538C27C90F975BBB0FF780 /* KimiPlanRefusals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiPlanRefusals.swift"; sourceTree = "<group>"; };
 		A91382F91F11033833A7C7F7 /* AgentRunner+KimiPlanRefusals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRunner+KimiPlanRefusals.swift"; sourceTree = "<group>"; };
+		B3284B1CDFF6DFF153220515 /* AgentRunner+KimiEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRunner+KimiEnvironment.swift"; sourceTree = "<group>"; };
+		BADB5481C7CC7BF2BCF7B93A /* AgentRunner+TextEncoding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentRunner+TextEncoding.swift"; sourceTree = "<group>"; };
+		4A210392EB4C52778DB63D6C /* ClaudeContextWindowCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeContextWindowCard.swift"; sourceTree = "<group>"; };
+		7A93B1016D7E418217BFD4E6 /* ContextUsageFormat+Grouped.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ContextUsageFormat+Grouped.swift"; sourceTree = "<group>"; };
+		ED07E41575264A2208165F35 /* ConfigManager+ClaudeAutoCompact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigManager+ClaudeAutoCompact.swift"; sourceTree = "<group>"; };
+		D5F7491E061F430D72C78809 /* ConfigManager+ClaudeFastMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ConfigManager+ClaudeFastMode.swift"; sourceTree = "<group>"; };
+		CE15B8C6DFCF10E4E6C18EDA /* ClaudeAutoCompact.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeAutoCompact.swift"; sourceTree = "<group>"; };
+		9A4AA3262D5007A7C58CC3A4 /* ClaudeAccountSwitch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeAccountSwitch.swift"; sourceTree = "<group>"; };
+		B867F814A713ACAE13326849 /* ClaudeAccountSwitch+Runner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeAccountSwitch+Runner.swift"; sourceTree = "<group>"; };
+		F62CDF3B77E0CA54EF15C648 /* ClaudeStatedModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeStatedModels.swift"; sourceTree = "<group>"; };
+		CE2F899EA452FC6C347401A2 /* ClaudeAutoCompactReads.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeAutoCompactReads.swift"; sourceTree = "<group>"; };
 		13B7C4E2EDD4AB81339F259D /* KimiWebTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiWebTurn.swift"; sourceTree = "<group>"; };
+		2468DDAAFFCFB5F0E1618851 /* Acp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Acp.swift"; sourceTree = "<group>"; };
 		82730AA6ABDD298B0EE26597 /* KimiAcp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiAcp.swift"; sourceTree = "<group>"; };
 		184111DB230E8DE186AA2674 /* KimiAcpTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiAcpTurn.swift"; sourceTree = "<group>"; };
 		BF9D8DEBB5F5225E3B8E43BC /* AgentSessionRewind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionRewind.swift"; sourceTree = "<group>"; };
 		8F1C697D4BB19E3F539F8A57 /* CodexAppServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexAppServer.swift"; sourceTree = "<group>"; };
+		CA9DC67B2F79B932FCF1CA44 /* CodexPersistent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexPersistent.swift"; sourceTree = "<group>"; };
 		B5F7ED20E96A3286E3F62E30 /* CodexAppServerTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexAppServerTurn.swift"; sourceTree = "<group>"; };
+		09FCFEEB0303CEC05B95793E /* CodexCatalog+Stated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexCatalog+Stated.swift"; sourceTree = "<group>"; };
 		C48C3B532764846DD8F8C417 /* CodexReviewGit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexReviewGit.swift"; sourceTree = "<group>"; };
 		228C882A3DF4E08589137656 /* ShellCommands.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShellCommands.swift"; sourceTree = "<group>"; };
 		1395A063A6140E8532BD06EB /* UnsentAnswers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "UnsentAnswers.swift"; sourceTree = "<group>"; };
@@ -229,9 +317,14 @@
 		BB1122334455667788990022 /* NoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NoteView.swift"; sourceTree = "<group>"; };
 		BB5566778899AABBCC000002 /* NoteWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "NoteWebView.swift"; sourceTree = "<group>"; };
 		AC0DE001B2C3D4E5F6071829 /* AgentComposer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentComposer.swift"; sourceTree = "<group>"; };
+		ACFB0AEC6BADB964344C520A /* AgentComposer+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentComposer+Accounts.swift"; sourceTree = "<group>"; };
+		7D1702DC48CEE046E6E10220 /* AgentSessionView+Accounts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionView+Accounts.swift"; sourceTree = "<group>"; };
+		2B8F3733618C57F173F2524C /* AgentSessionView+AntigravityBranch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionView+AntigravityBranch.swift"; sourceTree = "<group>"; };
+		03DCAD0FDB30E509624B5303 /* AntigravityChatOnlyLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityChatOnlyLine.swift"; sourceTree = "<group>"; };
 		24BD94F94D85913962966779 /* SkillPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SkillPicker.swift"; sourceTree = "<group>"; };
 		E45D63C1E5462D436E157691 /* AgentQuestionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentQuestionCard.swift"; sourceTree = "<group>"; };
 		AAE1A8218C549178777CD108 /* AskingCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AskingCards.swift"; sourceTree = "<group>"; };
+		41F5CE87DD3E5DD50BAB74E9 /* ClaudeAccountSwitchRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ClaudeAccountSwitchRow.swift"; sourceTree = "<group>"; };
 		841BEC50EE0EE987A93D789E /* ApprovalCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ApprovalCards.swift"; sourceTree = "<group>"; };
 		AC0DE003B2C3D4E5F607182B /* AgentLaunchOptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentLaunchOptions.swift"; sourceTree = "<group>"; };
 		AC0DE005B2C3D4E5F607182D /* ScheduledTaskCreator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ScheduledTaskCreator.swift"; sourceTree = "<group>"; };
@@ -272,6 +365,19 @@
 		E51122334455667788990000 /* AgentEventParsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentEventParsing.swift"; sourceTree = "<group>"; };
 		E51122334455667788990001 /* CodexEventParsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CodexEventParsing.swift"; sourceTree = "<group>"; };
 		E51122334455667788990002 /* KimiSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiSessions.swift"; sourceTree = "<group>"; };
+		9D74B8603DFD57D2445BA566 /* AntigravitySessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravitySessions.swift"; sourceTree = "<group>"; };
+		B9A6C4B79BC2BC86923C88DF /* AntigravityAcp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityAcp.swift"; sourceTree = "<group>"; };
+		E3E4D31585F6F73ED19D78C0 /* AntigravityAcpTurn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityAcpTurn.swift"; sourceTree = "<group>"; };
+		0093EA1C61095C5D1DBA0F26 /* ChildProcessGroups.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ChildProcessGroups.swift"; sourceTree = "<group>"; };
+		4D3ABCEEB006B85C43EA64DA /* AntigravityAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityAccount.swift"; sourceTree = "<group>"; };
+		3562E0F08028FF45E0459796 /* AntigravitySessionFork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravitySessionFork.swift"; sourceTree = "<group>"; };
+		AA6C38E45DE08FD0D6D20A8E /* AntigravityUsage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityUsage.swift"; sourceTree = "<group>"; };
+		9745E844ADFD5B6C3823A8C8 /* PlanUsageRowNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlanUsageRowNote.swift"; sourceTree = "<group>"; };
+		CA8F861B39ABB09D5ED16059 /* AgentUpdateLeftovers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentUpdateLeftovers.swift"; sourceTree = "<group>"; };
+		08AD362F4D72873378C0B0F1 /* AntigravityCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityCatalog.swift"; sourceTree = "<group>"; };
+		56E49513F03CA38D77B90A20 /* AntigravityChatOnly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityChatOnly.swift"; sourceTree = "<group>"; };
+		99625AFDAF407B310148F748 /* AntigravityChatOnlyPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AntigravityChatOnlyPlugin.swift"; sourceTree = "<group>"; };
+		E77804A6539347403F8A7252 /* AgentTurnFrontEnd.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentTurnFrontEnd.swift"; sourceTree = "<group>"; };
 		E51122334455667788990003 /* KimiEventParsing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "KimiEventParsing.swift"; sourceTree = "<group>"; };
 		E71122334455667788990000 /* AgentSessionTailer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AgentSessionTailer.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -344,16 +450,31 @@
 				E51122334455667788990000 /* AgentEventParsing.swift */,
 				E51122334455667788990001 /* CodexEventParsing.swift */,
 				E51122334455667788990002 /* KimiSessions.swift */,
+				9D74B8603DFD57D2445BA566 /* AntigravitySessions.swift */,
+				B9A6C4B79BC2BC86923C88DF /* AntigravityAcp.swift */,
+				E3E4D31585F6F73ED19D78C0 /* AntigravityAcpTurn.swift */,
+				0093EA1C61095C5D1DBA0F26 /* ChildProcessGroups.swift */,
+				4D3ABCEEB006B85C43EA64DA /* AntigravityAccount.swift */,
+				3562E0F08028FF45E0459796 /* AntigravitySessionFork.swift */,
+				AA6C38E45DE08FD0D6D20A8E /* AntigravityUsage.swift */,
+				9745E844ADFD5B6C3823A8C8 /* PlanUsageRowNote.swift */,
+				CA8F861B39ABB09D5ED16059 /* AgentUpdateLeftovers.swift */,
+				08AD362F4D72873378C0B0F1 /* AntigravityCatalog.swift */,
+				56E49513F03CA38D77B90A20 /* AntigravityChatOnly.swift */,
+				99625AFDAF407B310148F748 /* AntigravityChatOnlyPlugin.swift */,
+				E77804A6539347403F8A7252 /* AgentTurnFrontEnd.swift */,
 				E51122334455667788990003 /* KimiEventParsing.swift */,
 				AC0DE003B2C3D4E5F607182B /* AgentLaunchOptions.swift */,
 				FF1122334455667788990001 /* AgentRunner.swift */,
 				F7A8B9C0D1E2F30415260718 /* AgentSession.swift */,
+				D858C89B88E9F4253493A136 /* AgentSessionScanner+Turns.swift */,
 				BB01B2C3D4E5F60718293A4C /* AgentSessionGrouping.swift */,
 				BB02C3D4E5F60718293A4B5D /* AgentSessionFork.swift */,
 				18F6C0BB553EFA9D809F5B09 /* AgentQuestions.swift */,
 				0E46DE686AABE27D37BEE20E /* SkillCatalog.swift */,
 				183DA8E196CE43DDFA3D9EF0 /* SkillOps.swift */,
 				A943DB797FE5C5084016626B /* SkillModel.swift */,
+				1B6759DB40688AF578C3B16E /* SkillModel+Antigravity.swift */,
 				1E9E1D327EC9A70550373D47 /* AgentRPCTurn.swift */,
 				D7FC004169696FE5225C8E74 /* JSONRPCLinePeer.swift */,
 				6E3E4294ED14425A44C74C9F /* ApprovalCardRules.swift */,
@@ -367,17 +488,44 @@
 				BB0C7E1F2B3D4A5960718294 /* AgentGuide.swift */,
 				C88F3CD60FAA1345FDBEABEF /* KimiMembership.swift */,
 				B62FE11DA9A64F0695E4FFCF /* AgentGuideActions+KimiKey.swift */,
+				DA7441B9435A6EA22A10FB7E /* AgentHomeProbe.swift */,
+				3E63F2F0A2FB8F9C98E66C10 /* CodexWorkspaces.swift */,
+				C16B408D61084F779281417F /* UsageMonitor+Homes.swift */,
+				16E9997739688AB0EBD8B48C /* AgentHomeAccounts.swift */,
+				406B67FCFD0296A7F609A287 /* CodexSessions+Homes.swift */,
+				A2599960664017F0B577EC5F /* AgentManager+Accounts.swift */,
+				0302046893CE25F067953801 /* AgentHomes.swift */,
+				D89F470A9359EF93854314B2 /* KimiConfigProviders+Accounts.swift */,
+				69092AAE679A8A35678AB0DF /* KimiCatalog+Accounts.swift */,
+				525BA45DE1DFE093E5C1E78D /* ConfigManager+AgentAccounts.swift */,
+				F8B4C6F490D9E7747CCD194E /* AgentGuideActions+Accounts.swift */,
+				F0ED4F2D212D676972398829 /* AgentAccountDetails.swift */,
+				A6389201C56BE6621831EEDD /* AgentAccounts.swift */,
 				BB02C3D4E5F60718293A4B73 /* KimiSessionFork.swift */,
 				689710FAB6F4BA0110A39844 /* AttachmentInline.swift */,
 				BD239EB6037B1C176C67FD8A /* KimiToolPolicy.swift */,
+				4A94485BEB698B43F8070A51 /* KimiSettledTools.swift */,
 				87538C27C90F975BBB0FF780 /* KimiPlanRefusals.swift */,
 				A91382F91F11033833A7C7F7 /* AgentRunner+KimiPlanRefusals.swift */,
+				B3284B1CDFF6DFF153220515 /* AgentRunner+KimiEnvironment.swift */,
+				BADB5481C7CC7BF2BCF7B93A /* AgentRunner+TextEncoding.swift */,
+				7A93B1016D7E418217BFD4E6 /* ContextUsageFormat+Grouped.swift */,
+				ED07E41575264A2208165F35 /* ConfigManager+ClaudeAutoCompact.swift */,
+				D5F7491E061F430D72C78809 /* ConfigManager+ClaudeFastMode.swift */,
+				CE15B8C6DFCF10E4E6C18EDA /* ClaudeAutoCompact.swift */,
+				9A4AA3262D5007A7C58CC3A4 /* ClaudeAccountSwitch.swift */,
+				B867F814A713ACAE13326849 /* ClaudeAccountSwitch+Runner.swift */,
+				F62CDF3B77E0CA54EF15C648 /* ClaudeStatedModels.swift */,
+				CE2F899EA452FC6C347401A2 /* ClaudeAutoCompactReads.swift */,
 				13B7C4E2EDD4AB81339F259D /* KimiWebTurn.swift */,
+				2468DDAAFFCFB5F0E1618851 /* Acp.swift */,
 				82730AA6ABDD298B0EE26597 /* KimiAcp.swift */,
 				184111DB230E8DE186AA2674 /* KimiAcpTurn.swift */,
 				BF9D8DEBB5F5225E3B8E43BC /* AgentSessionRewind.swift */,
 				8F1C697D4BB19E3F539F8A57 /* CodexAppServer.swift */,
+				CA9DC67B2F79B932FCF1CA44 /* CodexPersistent.swift */,
 				B5F7ED20E96A3286E3F62E30 /* CodexAppServerTurn.swift */,
+				09FCFEEB0303CEC05B95793E /* CodexCatalog+Stated.swift */,
 				C48C3B532764846DD8F8C417 /* CodexReviewGit.swift */,
 				228C882A3DF4E08589137656 /* ShellCommands.swift */,
 				1395A063A6140E8532BD06EB /* UnsentAnswers.swift */,
@@ -388,6 +536,8 @@
 				46BBDE49749EC75C3408BB41 /* ChatManager.swift */,
 				B2D5F8C3A04E6192B7C1D324 /* ChatAttachment.swift */,
 				90D9E610F1B687FEEEA5F3F0 /* ConfigManager.swift */,
+				88DC723E6CD08746312D0295 /* ConfigManager+ClaudeModelSwitch.swift */,
+				E8EFF96871D3064A859C6D63 /* ClaudeModelSwitch.swift */,
 				BC1122334455667788990000 /* MCPBridge.swift */,
 				DF1122334455667788990000 /* NotificationCoordinator.swift */,
 				BB1122334455667788990000 /* NotesManager.swift */,
@@ -469,9 +619,14 @@
 			children = (
 				5E1A2B3C4D5E6F7081920A04 /* TranscriptFind.swift */,
 				AC0DE001B2C3D4E5F6071829 /* AgentComposer.swift */,
+				ACFB0AEC6BADB964344C520A /* AgentComposer+Accounts.swift */,
+				7D1702DC48CEE046E6E10220 /* AgentSessionView+Accounts.swift */,
+				2B8F3733618C57F173F2524C /* AgentSessionView+AntigravityBranch.swift */,
+				03DCAD0FDB30E509624B5303 /* AntigravityChatOnlyLine.swift */,
 				24BD94F94D85913962966779 /* SkillPicker.swift */,
 				E45D63C1E5462D436E157691 /* AgentQuestionCard.swift */,
 				AAE1A8218C549178777CD108 /* AskingCards.swift */,
+				41F5CE87DD3E5DD50BAB74E9 /* ClaudeAccountSwitchRow.swift */,
 				841BEC50EE0EE987A93D789E /* ApprovalCards.swift */,
 				AC0DE015B2C3D4E5F6071845 /* ScheduledTaskPanel.swift */,
 				AC0DE017B2C3D4E5F6071847 /* ScheduleTimingEditor.swift */,
@@ -489,10 +644,12 @@
 			children = (
 				A9BF20E28AF0EC1E64FB599D /* SettingsView.swift */,
 				A9BF20E38AF0EC1E64FB59A0 /* AgentGuidePane.swift */,
+				F6D4EA5240AC78C97591D8FE /* AgentGuideAccounts.swift */,
 				05F0371DA5757F341BDA2CB8 /* SkillSheets.swift */,
 				DC44D6563FFED45FC92669DD /* SkillsPane.swift */,
 				D1FE1455B92C87E371A1D7A3 /* SettingsNavigation.swift */,
 				A97F7D0568AB97DF01BED48A /* UsagePane.swift */,
+				4A210392EB4C52778DB63D6C /* ClaudeContextWindowCard.swift */,
 			);
 			path = "Settings";
 			sourceTree = "<group>";
@@ -501,9 +658,11 @@
 			isa = PBXGroup;
 			children = (
 				F6A7B8C9D0E1F20314250617 /* AgentSessionsSection.swift */,
+				1371F492431CBBB227BA7C30 /* AgentSessionsSection+LiveState.swift */,
 				9DBB9180C1C9AA2AFEA2C50E /* ChatListView.swift */,
 				966736DE0FC18C71C73D8820 /* LeftSidebar.swift */,
 				30C861E50CC957E763D5FE32 /* SidebarBrandLockup.swift */,
+				5D8511E8E9C0CC3636BAA266 /* SidebarSignals.swift */,
 				F59D8EFADFE8F36FB08608AE /* LocalFilesView.swift */,
 				BB1122334455667788990011 /* NotesSection.swift */,
 			);
@@ -620,6 +779,8 @@
 				94D9EDE85AE67A1D65CE107B /* ChatManager.swift in Sources */,
 				A1C4E7B29F3D5081A6B0C213 /* ChatAttachment.swift in Sources */,
 				615C9120EF66A00927C00623 /* ConfigManager.swift in Sources */,
+				DED7DE313A52DB315E3D99B1 /* ConfigManager+ClaudeModelSwitch.swift in Sources */,
+				BAC19A7564C28A5C1E51C4AE /* ClaudeModelSwitch.swift in Sources */,
 				9F2150E9EBA27CEE0F7661AA /* ProjectManager.swift in Sources */,
 				A6C13D4DC3D31B4C9102AD59 /* SipaiPaths.swift in Sources */,
 				FA0CE001B2C3D4E5F6071901 /* FactoryReset.swift in Sources */,
@@ -636,22 +797,28 @@
 				9A6796F7709FDE7FED929717 /* TranscriptViewWindow.swift in Sources */,
 				682B1F000DA7139C195503CC /* SettingsView.swift in Sources */,
 				682B1F011DA7139C195503CD /* AgentGuidePane.swift in Sources */,
+				0F7E3ED7BE94247F8B449691 /* AgentGuideAccounts.swift in Sources */,
 				A5AB16F64DAA3BB9CB1911E2 /* SkillSheets.swift in Sources */,
 				2526B60077094F2D97EA131C /* SkillsPane.swift in Sources */,
 				F8E7F5256314E87C7049FCF4 /* SettingsNavigation.swift in Sources */,
 				D7E779AF0A78AD4077D9F131 /* UsagePane.swift in Sources */,
+				B994AD188E5AE2D75A09AE4C /* ClaudeContextWindowCard.swift in Sources */,
 				B4A83D0B43B0720FF9416955 /* ChatListView.swift in Sources */,
 				8A1B096F8CCDD3182D12A04D /* LeftSidebar.swift in Sources */,
 				E995DEA472D3D7B421C67333 /* SidebarBrandLockup.swift in Sources */,
+				24E49D61935BE303ADE29281 /* SidebarSignals.swift in Sources */,
 				6757D5C2B07B03B2FD4CC32C /* LocalFilesView.swift in Sources */,
 				E5F6A7B8C9D0E1F203142506 /* AgentSessionsSection.swift in Sources */,
+				355F359EA1B02F57E08E231A /* AgentSessionsSection+LiveState.swift in Sources */,
 				E6F7A8B9C0D1E2F304152607 /* AgentSession.swift in Sources */,
+				9E7289C9AC0475BE29D45E87 /* AgentSessionScanner+Turns.swift in Sources */,
 				AA01B2C3D4E5F60718293A4B /* AgentSessionGrouping.swift in Sources */,
 				AA02C3D4E5F60718293A4B5C /* AgentSessionFork.swift in Sources */,
 				C7FAAA27E6B0C1CAE6B41289 /* AgentQuestions.swift in Sources */,
 				A2EADAD846E9389EC1D37BC6 /* SkillCatalog.swift in Sources */,
 				D56ED01B7DC0BD3D626CE3D8 /* SkillOps.swift in Sources */,
 				F5BA09641CFE0FD8B509CEE0 /* SkillModel.swift in Sources */,
+				8EAC75920901EEA7ED653103 /* SkillModel+Antigravity.swift in Sources */,
 				9E734CB4C40A5110EA50615C /* AgentRPCTurn.swift in Sources */,
 				25B399BEF37E3DD19BB88CA1 /* JSONRPCLinePeer.swift in Sources */,
 				43BD186B6D2C0058E46F8CFF /* ApprovalCardRules.swift in Sources */,
@@ -665,17 +832,44 @@
 				AA0C7E1F2B3D4A5960718293 /* AgentGuide.swift in Sources */,
 				EFA0DD1AC37814D1F477217F /* KimiMembership.swift in Sources */,
 				789E1F7625CDDF829E944A10 /* AgentGuideActions+KimiKey.swift in Sources */,
+				D0CD6FAC2BBB67939874DD90 /* AgentHomeProbe.swift in Sources */,
+				7CC93749EEAF023F96AE387B /* CodexWorkspaces.swift in Sources */,
+				8206BA5F2FCD2F30BA20C7D1 /* UsageMonitor+Homes.swift in Sources */,
+				44482C47D625C51FC02B900E /* AgentHomeAccounts.swift in Sources */,
+				086186B8A21AB5D097A45013 /* CodexSessions+Homes.swift in Sources */,
+				DA4E1F6C0A7CD66A0BE67EC1 /* AgentManager+Accounts.swift in Sources */,
+				54A6B970A24902DDC3F90560 /* AgentHomes.swift in Sources */,
+				B722271BF23749D8A09A4858 /* KimiConfigProviders+Accounts.swift in Sources */,
+				C7A889D4D0A989751B6C2945 /* KimiCatalog+Accounts.swift in Sources */,
+				5B742EEBBB3BBF921D20735D /* ConfigManager+AgentAccounts.swift in Sources */,
+				B0C5B241B189D678CCF1BB48 /* AgentGuideActions+Accounts.swift in Sources */,
+				251D3B894895A4FF062667C8 /* AgentAccountDetails.swift in Sources */,
+				545F40FA1E616E1604B50F9A /* AgentAccounts.swift in Sources */,
 				AA02C3D4E5F60718293A4B72 /* KimiSessionFork.swift in Sources */,
 				C783209221DC8C3AE818650B /* AttachmentInline.swift in Sources */,
 				4BD3E8FD42ADAD5589D3F8DE /* KimiToolPolicy.swift in Sources */,
+				C10E6414EF786ABB2D1D91E4 /* KimiSettledTools.swift in Sources */,
 				837EA2B723EAAA43180B70FA /* KimiPlanRefusals.swift in Sources */,
 				EC3B4940100DD6B13C3C9CB6 /* AgentRunner+KimiPlanRefusals.swift in Sources */,
+				31F6B1113F84FEF5CEE80DA0 /* AgentRunner+KimiEnvironment.swift in Sources */,
+				DE6FF9AE409C45FA8357EEB9 /* AgentRunner+TextEncoding.swift in Sources */,
+				CBC25E3627EFB35D0FF83522 /* ContextUsageFormat+Grouped.swift in Sources */,
+				69BB7EF3DCC34BF8448F7740 /* ConfigManager+ClaudeAutoCompact.swift in Sources */,
+				F7CF9852F34CDACB30F918A9 /* ConfigManager+ClaudeFastMode.swift in Sources */,
+				0B72BA8D35CD7442B4EB4411 /* ClaudeAutoCompact.swift in Sources */,
+				6C5A27D0D1FF832CFD9A3E8D /* ClaudeAccountSwitch.swift in Sources */,
+				FDDCED1FD39ABDD198EDE3C4 /* ClaudeAccountSwitch+Runner.swift in Sources */,
+				C4231108005D971403D7E847 /* ClaudeStatedModels.swift in Sources */,
+				FD64EEE9C7B0BEC1FCA9A758 /* ClaudeAutoCompactReads.swift in Sources */,
 				3F998E41D609CD9899EBB764 /* KimiWebTurn.swift in Sources */,
+				7FCDEAE9CE409F51CA4DBFE2 /* Acp.swift in Sources */,
 				4FE7B53C29B9CFD7B6F26DBE /* KimiAcp.swift in Sources */,
 				8F185875B09E32A59DB20DCD /* KimiAcpTurn.swift in Sources */,
 				8A930CCF2788D13E09FC63EB /* AgentSessionRewind.swift in Sources */,
 				055E049607C138071E274A4B /* CodexAppServer.swift in Sources */,
+				1D8BB192F3D8FD192FCC1AE2 /* CodexPersistent.swift in Sources */,
 				2E20C64BCB6F24837785F454 /* CodexAppServerTurn.swift in Sources */,
+				0E9AEE1F53209A31B08962DF /* CodexCatalog+Stated.swift in Sources */,
 				30B0D111F430A88D3BF0C25B /* CodexReviewGit.swift in Sources */,
 				89E27B4575518D54BFDF2EE5 /* ShellCommands.swift in Sources */,
 				862807B5DD29FAEB5CF76E84 /* UnsentAnswers.swift in Sources */,
@@ -688,9 +882,14 @@
 				AA1122334455667788990022 /* NoteView.swift in Sources */,
 				AA5566778899AABBCC000002 /* NoteWebView.swift in Sources */,
 				AC0DE000B2C3D4E5F6071828 /* AgentComposer.swift in Sources */,
+				BAA39C71B23AD9BF1452C549 /* AgentComposer+Accounts.swift in Sources */,
+				7FF92445CA2769DB771E70A0 /* AgentSessionView+Accounts.swift in Sources */,
+				B3DFF804873FE437097429F7 /* AgentSessionView+AntigravityBranch.swift in Sources */,
+				14BF8B92E1D785BCF0AC5888 /* AntigravityChatOnlyLine.swift in Sources */,
 				860BF96DFC10B48BD755120C /* SkillPicker.swift in Sources */,
 				067F14558F2F07E1B1F7868C /* AgentQuestionCard.swift in Sources */,
 				171BABE48A485E31C09DDD37 /* AskingCards.swift in Sources */,
+				9B6C21BF3F4D1960D13350BD /* ClaudeAccountSwitchRow.swift in Sources */,
 				C44620ADBA4961D38897E483 /* ApprovalCards.swift in Sources */,
 				AC0DE002B2C3D4E5F607182A /* AgentLaunchOptions.swift in Sources */,
 				AC0DE004B2C3D4E5F607182C /* ScheduledTaskCreator.swift in Sources */,
@@ -717,6 +916,19 @@
 				E41122334455667788990000 /* AgentEventParsing.swift in Sources */,
 				E41122334455667788990001 /* CodexEventParsing.swift in Sources */,
 				E41122334455667788990002 /* KimiSessions.swift in Sources */,
+				53B83CC70606107CAC1256D9 /* AntigravitySessions.swift in Sources */,
+				CB62951FABE96AF3F56647D2 /* AntigravityAcp.swift in Sources */,
+				F16370016D74A7CE986D1961 /* AntigravityAcpTurn.swift in Sources */,
+				7A425D1415761D8AEAB46E25 /* ChildProcessGroups.swift in Sources */,
+				3DEF5D90A3E3EC5889C15FC7 /* AntigravityAccount.swift in Sources */,
+				2318AE535453CBF0354F5ED9 /* AntigravitySessionFork.swift in Sources */,
+				4E56514999F451FC4EA4133E /* AntigravityUsage.swift in Sources */,
+				804B3D2C8DEA9E35FBDEFA0E /* PlanUsageRowNote.swift in Sources */,
+				3F742968CB6287ACD7C3E762 /* AgentUpdateLeftovers.swift in Sources */,
+				16E78A937E970151B00AAE4D /* AntigravityCatalog.swift in Sources */,
+				0AF90E27B95E4E337A046C19 /* AntigravityChatOnly.swift in Sources */,
+				27D6E03E1FFC71A735EB43B7 /* AntigravityChatOnlyPlugin.swift in Sources */,
+				B518F39B3EB17CFFE59129A8 /* AgentTurnFrontEnd.swift in Sources */,
 				E41122334455667788990003 /* KimiEventParsing.swift in Sources */,
 				E61122334455667788990000 /* AgentSessionTailer.swift in Sources */,
 				5A7F3C11B9204D6E8F1A2B31 /* TranscriptFollow.swift in Sources */,
@@ -863,7 +1075,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = NO;
 				ENABLE_PREVIEWS = YES;
@@ -878,7 +1090,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sipai.desktop;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -894,7 +1106,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				DEVELOPMENT_ASSET_PATHS = "";
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
@@ -909,7 +1121,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 15.0;
-				MARKETING_VERSION = 1.0.5;
+				MARKETING_VERSION = 1.0.6;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sipai.desktop;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;

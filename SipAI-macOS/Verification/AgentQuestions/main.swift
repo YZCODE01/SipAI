@@ -1349,8 +1349,8 @@ let runner = source("SipAI/Models/AgentRunner.swift")
 let manager = source("SipAI/Models/AgentManager.swift")
 let launchOptions = source("SipAI/Models/AgentLaunchOptions.swift")
 let config = source("SipAI/Models/ConfigManager.swift")
-let sidebar = source("SipAI/Views/Sidebar/AgentSessionsSection.swift")
-let reader = source("SipAI/Models/AgentSession.swift")
+let sidebar = source("SipAI/Views/Sidebar/AgentSessionsSection+LiveState.swift")
+let reader = source("SipAI/Models/AgentSessionScanner+Turns.swift")
 let project = source("SipAI.xcodeproj/project.pbxproj")
 check("anchor: the sources were read", !bridgeSource.isEmpty && !view.isEmpty && !card.isEmpty
         && !composer.isEmpty && !runner.isEmpty && !manager.isEmpty)
@@ -1439,7 +1439,7 @@ check("config: non_stop in both prefs maps, read and written",
         && occurrences("if options.nonStop { prefs[\"non_stop\"] = \"1\" }", in: config) == 2)
 // A pick on the chips is saved where it is made — the composer's
 // binding — never inferred later from a change of `launchOptions`.
-let saveUserPickBody = slice(view, from: "private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions) {", to: "\n    }\n")
+let saveUserPickBody = slice(view, from: "private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions,", to: "\n    }\n")
 check("view: a flip of the switch reaches the turn in flight",
       view.contains("options: userPicks,")
         && saveUserPickBody.contains("currentRunner?.setNonStop(new.nonStop)"))
@@ -1462,7 +1462,7 @@ check("view: when the turn ends the switch goes back to the user's own pick, and
 let ownPickBody = slice(view, from: "private func ownPick(_ options: AgentLaunchOptions,", to: "\n    }\n")
 check("view: an edit made while a turn runs saves the user's OWN Non-stop pick, unless the edit flipped the switch",
       saveUserPickBody.contains("let picked = ownPick(new, nonStopFlipped: old.nonStop != new.nonStop)")
-        && saveUserPickBody.contains("config.setAgentLaunchOptions(picked, for: sessionAgentKey)")
+        && saveUserPickBody.contains("config.setAgentLaunchOptions(picked.forNewSession, for: sessionAgentKey)")
         && saveUserPickBody.contains("config.setAgentSessionLaunchOptions(picked, for: id)")
         && !saveUserPickBody.contains("setAgentLaunchOptions(new,")
         && ownPickBody.contains("guard !nonStopFlipped, currentRunner?.status.isRunning == true else { return options }")
@@ -1470,7 +1470,7 @@ check("view: an edit made while a turn runs saves the user's OWN Non-stop pick, 
 check("view: a card's mode switch, always mid-turn, saves the same way",
       slice(view, from: "private func adoptSessionMode(_ target: String) {", to: "\n    }\n")
         .contains("config.setAgentSessionLaunchOptions(ownPick(next), for: id)"))
-check("sidebar: a first turn's question gets its badge (the ownership rule, not the session id alone)",
+check("sidebar: a first turn's question raises its hand (the ownership rule, not the session id alone)",
       sidebar.contains("mcpBridge.owningSessionId(of: $0) == sessionId"))
 check("reader: a reopened session's last-turn time leaves out the waits the transcript shows",
       reader.contains("for id in userWaitToolUseIds(in: obj)")

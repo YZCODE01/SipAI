@@ -13,7 +13,7 @@
 // The cost was silent and total — a codex or kimi task pointed at a
 // temp folder ran fine, and then reported ZERO runs, because
 // `ScheduledAgentTaskScanner` groups over the very list the session had
-// been dropped from. Measured 2026-08-15, fixed the same day.
+// been dropped from.
 //
 // Kimi's half also pins an ordering rule: the marker lives in the first
 // user record, so the scratch verdict cannot be reached before the head
@@ -28,6 +28,7 @@
 //   ./run.sh
 
 import Foundation
+import SQLite3
 
 let fm = FileManager.default
 var failures = 0
@@ -62,13 +63,16 @@ func writeKimi(bucket: String, id: String, cwd: URL, firstUserText: String) {
         .appendingPathComponent(bucket).appendingPathComponent(id)
     let agents = dir.appendingPathComponent("agents/main")
     try! fm.createDirectory(at: agents, withIntermediateDirectories: true)
-    let state = #"{"cwd":"\#(cwd.path)","createdAt":"2026-08-14T09:00:00.000Z"}"#
-    try! state.write(to: dir.appendingPathComponent("state.json"),
-                     atomically: true, encoding: .utf8)
     let escaped = firstUserText
         .replacingOccurrences(of: "\\", with: "\\\\")
         .replacingOccurrences(of: "\"", with: "\\\"")
         .replacingOccurrences(of: "\n", with: "\\n")
+    // Kimi keeps the first message as the session's title, SipAI's marker
+    // and all, whitespace run together.
+    let title = escaped.replacingOccurrences(of: "\\n", with: " ")
+    let state = #"{"cwd":"\#(cwd.path)","createdAt":"2026-08-14T09:00:00.000Z","title":"\#(title)","titleKind":"replaceable","isCustomTitle":false}"#
+    try! state.write(to: dir.appendingPathComponent("state.json"),
+                     atomically: true, encoding: .utf8)
     let wire = [
         #"{"type":"context.append_message","message":{"role":"user","content":[{"type":"text","text":"\#(escaped)"}],"toolCalls":[]},"time":1786766760914}"#,
         #"{"type":"context.append_loop_event","event":{"type":"content.part","part":{"type":"text","text":"Done."}},"time":1786766761914}"#,
@@ -101,7 +105,7 @@ if let task = kimiSessions.first(where: { $0.id == "sess-task" }) {
           "— got \(String(describing: task.scheduledTaskName))")
     check("…and is tagged as a scheduled run", task.origin == .scheduled)
     check("…and its title is the prompt, not the marker",
-          !task.title.contains("scheduled-task"), "— got \(task.title)")
+          task.title == "Summarise today.", "— got \(task.title)")
 }
 
 // ─────────────────────────────────────────── codex
@@ -153,14 +157,69 @@ if CodexSessionScanner.sessionRoot.path.hasPrefix(codexHome.path) {
     print("  SKIP  could not redirect the codex root (CFFIXED_USER_HOME ignored)")
 }
 
+// ─────────────────────────────────────────── the Antigravity CLI
+// agy keeps its files under HOME: its conversation index (SQLite, read from
+// a copy) names each conversation's folder, and the transcript holds the
+// first message with the marker.
+let agyHome = sandbox.appendingPathComponent("agy-home")
+setenv("HOME", agyHome.path, 1)
+try! fm.createDirectory(at: AntigravityStore.dataFolder, withIntermediateDirectories: true)
+
+var agyDB: OpaquePointer?
+if sqlite3_open(AntigravityStore.summariesDatabase.path, &agyDB) == SQLITE_OK, let agyDB {
+    sqlite3_exec(agyDB, """
+    CREATE TABLE conversation_summaries (conversation_id text, title text NOT NULL DEFAULT "",
+      last_modified_time datetime NOT NULL, workspace_uris text NOT NULL,
+      last_user_input_time datetime NOT NULL, app_data_dir text NOT NULL DEFAULT "");
+    """, nil, nil, nil)
+    for (id, cwd) in [("a9e00000-0000-4000-8000-000000000001", projectDir),
+                      ("a9e00000-0000-4000-8000-000000000002", scratchDir),
+                      ("a9e00000-0000-4000-8000-000000000003", scratchDir)] {
+        sqlite3_exec(agyDB, """
+        INSERT INTO conversation_summaries VALUES ('\(id)', '', '2026-08-14 09:00:00.000000+00:00',
+          '["\(cwd.absoluteString)"]', '2026-08-14 09:00:00.000000+00:00', 'antigravity-cli');
+        """, nil, nil, nil)
+    }
+    sqlite3_close(agyDB)
+}
+func writeAgy(id: String, firstUserText: String) {
+    let file = AntigravityStore.transcriptFile(forId: id)!
+    try! fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let record: [String: Any] = ["step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+                                 "created_at": "2026-08-14T09:00:00Z",
+                                 "content": "<USER_REQUEST>\n\(firstUserText)\n</USER_REQUEST>"]
+    let data = try! JSONSerialization.data(withJSONObject: record)
+    try! (String(decoding: data, as: UTF8.self) + "\n").write(to: file, atomically: true, encoding: .utf8)
+}
+writeAgy(id: "a9e00000-0000-4000-8000-000000000001", firstUserText: "Ordinary Antigravity work")
+writeAgy(id: "a9e00000-0000-4000-8000-000000000002", firstUserText: "Throwaway probe run")
+writeAgy(id: "a9e00000-0000-4000-8000-000000000003", firstUserText: marker)
+
+print("\nAntigravity CLI scanner")
+let agySessions = AntigravitySessionScanner.scan()
+let agyIds = Set(agySessions.map(\.id))
+check("an ordinary conversation in a real folder is listed",
+      agyIds.contains("a9e00000-0000-4000-8000-000000000001"))
+check("an ordinary conversation in a temp folder is dropped",
+      !agyIds.contains("a9e00000-0000-4000-8000-000000000002"))
+check("a SCHEDULED run in a temp folder is KEPT",
+      agyIds.contains("a9e00000-0000-4000-8000-000000000003"), "— got \(agyIds.sorted())")
+if let task = agySessions.first(where: { $0.id == "a9e00000-0000-4000-8000-000000000003" }) {
+    check("…and carries its task name", task.scheduledTaskName == "nightly-report",
+          "— got \(String(describing: task.scheduledTaskName))")
+    check("…and is tagged as a scheduled run", task.origin == .scheduled)
+    check("…and its title is the prompt, not the marker",
+          !task.title.contains("scheduled-task"), "— got \(task.title)")
+}
+
 // ─────────────────────────────────────────── grouping
 print("\ngrouping (what the task panel counts as a run)")
-let all = KimiSessionScanner.scan() + (
+let all = KimiSessionScanner.scan() + AntigravitySessionScanner.scan() + (
     CodexSessionScanner.sessionRoot.path.hasPrefix(codexHome.path)
         ? CodexSessionScanner.scan() : [])
 let runs = all.filter { $0.scheduledTaskName == "nightly-report" }
-check("both agents' scheduled runs group under the task",
-      runs.count == (CodexSessionScanner.sessionRoot.path.hasPrefix(codexHome.path) ? 2 : 1),
+check("every agent's scheduled run groups under the task",
+      runs.count == (CodexSessionScanner.sessionRoot.path.hasPrefix(codexHome.path) ? 3 : 2),
       "— got \(runs.count): \(runs.map(\.agentKey))")
 
 try? fm.removeItem(at: sandbox)

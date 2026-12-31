@@ -76,6 +76,14 @@ of tool outputs after it picks the step. A step is any of: {"text": …};
 before answering; {"error": {"status": n, "body": {…}}}. {CWD} is the
 working folder codex's environment context names.
 
+`--refuse-model <text>` answers a Messages request whose model contains
+<text> the way the API answers a message its safeguards flag: a streamed
+reply ending `stop_reason: "refusal"` with `stop_details` naming the
+category `cyber` (`--refuse-partial` puts a few words of text before it, which
+claude takes back). Every Messages reply then names the model it was asked
+for, as the API does, so claude records which model answered. The harness
+uses it to watch claude move a session to another model, token-free.
+
 `--think` opens every reply with a THOUGHT, in each dialect's own shape:
 a `thinking` block (Messages), a `reasoning` item with a summary
 (Responses), `reasoning_content` (chat completions) — the text is
@@ -102,6 +110,8 @@ rate_limit_fast = None
 chat_script = None
 responses_script = None
 chat_gap = 0.0
+refuse_model = None
+refuse_partial = False
 THOUGHT = "HARNESS-THOUGHT: weighing the question before answering."
 args = sys.argv[2:]
 while args:
@@ -136,6 +146,10 @@ while args:
         refuse_fast = args.pop(0)
     elif a == "--rate-limit-fast":
         rate_limit_fast = args.pop(0)
+    elif a == "--refuse-model":
+        refuse_model = args.pop(0)
+    elif a == "--refuse-partial":
+        refuse_partial = True
 
 os.makedirs(record_dir, exist_ok=True)
 counter_lock = threading.Lock()
@@ -255,6 +269,11 @@ class Handler(BaseHTTPRequestHandler):
         def ev(name, obj):
             return "event: %s\ndata: %s\n\n" % (name, json.dumps(obj))
 
+        asked = body.get("model", "") if isinstance(body, dict) else ""
+        if refuse_model is not None and refuse_model in asked:
+            self._anthropic_refusal(asked, ev)
+            return
+
         def thought(index):
             if not think:
                 return []
@@ -307,7 +326,8 @@ class Handler(BaseHTTPRequestHandler):
         self._sse([
             ev("message_start", {"type": "message_start", "message": {
                 "id": "msg_fake", "type": "message", "role": "assistant",
-                "model": "fake-model", "content": [], "stop_reason": None,
+                "model": asked if refuse_model is not None and asked else "fake-model",
+                "content": [], "stop_reason": None,
                 "stop_sequence": None,
                 "usage": {"input_tokens": 10, "output_tokens": 1, "speed": speed}}}),
         ] + thought(0) + [
@@ -318,6 +338,28 @@ class Handler(BaseHTTPRequestHandler):
             ev("content_block_stop", {"type": "content_block_stop", "index": first_index}),
             ev("message_delta", {"type": "message_delta",
                                  "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                 "usage": {"output_tokens": 1}}),
+            ev("message_stop", {"type": "message_stop"}),
+        ])
+
+    def _anthropic_refusal(self, model, ev):
+        partial = [
+            ev("content_block_start", {"type": "content_block_start", "index": 0,
+                                       "content_block": {"type": "text", "text": ""}}),
+            ev("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                       "delta": {"type": "text_delta", "text": "REFUSED-PARTIAL words"}}),
+            ev("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        ] if refuse_partial else []
+        self._sse([
+            ev("message_start", {"type": "message_start", "message": {
+                "id": "msg_fake_refused", "type": "message", "role": "assistant",
+                "model": model, "content": [], "stop_reason": None, "stop_sequence": None,
+                "usage": {"input_tokens": 10, "output_tokens": 1}}}),
+        ] + partial + [
+            ev("message_delta", {"type": "message_delta",
+                                 "delta": {"stop_reason": "refusal", "stop_sequence": None,
+                                           "stop_details": {"type": "refusal", "category": "cyber",
+                                                            "explanation": "Flagged by the stand-in."}},
                                  "usage": {"output_tokens": 1}}),
             ev("message_stop", {"type": "message_stop"}),
         ])
@@ -569,6 +611,16 @@ def _responses_step_impl(handler, step, body, n):
                                              "total_tokens": 11}}}))
     handler._sse(events)
 
+
+def end_with_parent(parent=os.getppid()):
+    """End with the harness that started this stand-in: one stopped by a signal
+    stops nothing it started, and this would go on listening."""
+    while parent != 1 and os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
+threading.Thread(target=end_with_parent, daemon=True).start()
 server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
 server.daemon_threads = True
 print("PORT=%d" % server.server_address[1], flush=True)

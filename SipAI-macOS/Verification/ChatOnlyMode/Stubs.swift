@@ -34,6 +34,9 @@ enum ClaudeSessionStatusStore {
 }
 
 struct StreamEvent {
+    /// The claude record the event was drawn from (the real one's
+    /// `recordUuid`), which the parser stamps on a record's events.
+    var recordUuid: String? = nil
     /// The real one marks a `!` command's row; the readers pass it.
     var shellCommand: Bool = false
     let kind: StreamEventKind
@@ -132,6 +135,7 @@ enum AgentRunner {
     static let interruptedByUserMessage = "Interrupted"
     nonisolated(unsafe) static var extraEnvironment: [String: String] = [:]
 
+    static func kimiEnvironment() -> [String: String] { buildEnvironment() }
     static func buildEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         let dirs = ["/usr/bin", "/bin", "/usr/sbin", "/sbin",
@@ -178,3 +182,19 @@ enum AppLanguage: String {
 }
 enum FontTier: String { case compact, standard, large }
 enum AgentGroupMode: String { case none, folder, task }
+
+/// agy's presence question, which `UsageMonitor` asks before it reads agy's
+/// usage. The real one is an `agy acp` conversation (AntigravityAccount
+/// .swift, not compiled here; `Verification/AntigravityCode` drives it).
+enum AntigravityAccount {
+    @MainActor
+    static func probe(binary: String, scratchDirectory: URL) async -> PlanAccountKind { .unknown }
+}
+
+extension StreamEvent {
+    /// The real one's copy of an event onto the claude record it came from.
+    init(copying event: StreamEvent, recordUuid: String?) {
+        self = event
+        self.recordUuid = recordUuid
+    }
+}

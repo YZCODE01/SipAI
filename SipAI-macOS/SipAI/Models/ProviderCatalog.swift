@@ -221,13 +221,16 @@ enum BuiltinProviderCatalog {
         .init(key: "mistral",    name: "Mistral",               baseURL: "https://api.mistral.ai/v1",                            apiStyle: "openai", envVar: "MISTRAL_API_KEY",    authHeader: "Authorization", authPrefix: "Bearer "),
         .init(key: "xai",        name: "xAI (Grok)",            baseURL: "https://api.x.ai/v1",                                  apiStyle: "openai", envVar: "XAI_API_KEY",        authHeader: "Authorization", authPrefix: "Bearer "),
         // Same two-platform shape as Moonshot: minimax.io serves the
-        // international account, minimax.chat the mainland one. Both
-        // hosts answer, so the default stays where it was — the picker
-        // is the escape hatch for a key the other side issued.
+        // international account, minimax.chat the mainland one, and a key
+        // works only on the platform that issued it. The default stays
+        // where it was — the picker is the escape hatch for a key the
+        // other side issued. `api.minimaxi.com` is a mainland host, for
+        // all its name: a saved entry that points there is left as it is,
+        // since only a mainland key can be working on it.
         .init(key: "minimax",    name: "MiniMax",               baseURL: "https://api.minimax.chat/v1",                          apiStyle: "openai", envVar: "MINIMAX_API_KEY",    authHeader: "Authorization", authPrefix: "Bearer ",
               regions: [
                   ProviderRegion(name: "China (minimax.chat)",       baseURL: "https://api.minimax.chat/v1"),
-                  ProviderRegion(name: "International (minimax.io)", baseURL: "https://api.minimaxi.com/v1"),
+                  ProviderRegion(name: "International (minimax.io)", baseURL: "https://api.minimax.io/v1"),
               ]),
         // Two independent platforms, and a key is bound to the one that
         // issued it — the .cn endpoint answers a platform.moonshot.ai key

@@ -557,10 +557,10 @@ enum McpElicitation {
 
     // MARK: - Words
 
-    /// The card's words. Codex's terminal's for its approvals; the form's
-    /// title and the link card's answers are Claude Code's own ("MCP server
-    /// “…” requests your input", "Open in browser", "I’m done, continue"),
-    /// and the link's title follows the form's shape.
+    /// The card's words. Codex's terminal's for its approvals; the link
+    /// card's answers are Claude Code's own ("Open in browser", "I’m done,
+    /// continue"); the form's title is SipAI's, and the link's follows its
+    /// shape.
     enum Words {
         static var allow: String {
             String(localized: "Allow", comment: "Approval card allow button — one-shot")
@@ -586,7 +586,7 @@ enum McpElicitation {
             String(localized: "No", comment: "Option of a yes-or-no field on an MCP server's form")
         }
         static func requestsInput(_ server: String) -> String {
-            String(localized: "MCP server “\(server)” requests your input",
+            String(localized: "MCP server “\(server)” asks for your input",
                    comment: "Title of the card for an MCP server's form, and of its notification; placeholder is the server's name")
         }
         static func wantsLink(_ server: String) -> String {

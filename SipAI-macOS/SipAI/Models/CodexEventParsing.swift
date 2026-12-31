@@ -173,6 +173,11 @@ enum CodexEventParser {
         // tool row reads, so pairing it as one draws an empty chip;
         // `completedItemEvents` renders it as the compaction row.
         "context_compaction",
+        // Items that only name something, and hold nothing a row could
+        // say: a call with no item of its own (a code-mode script, a plan
+        // — what ran inside a script is an item beside it), a result
+        // handed to the thread, a hook's prompt, a subagent's news.
+        "tool_call", "function_call_output", "hook_prompt", "sub_agent_activity",
     ]
 
     private static func toolUseEvents(from obj: [String: Any]) -> [StreamEvent] {
@@ -229,6 +234,10 @@ enum CodexEventParser {
         }
         if type == "command_execution", let command = item["command"] as? String, !command.isEmpty {
             return ["command": unwrappedShell(command)]
+        }
+        // A sleep in Persistent mode: how long the model asked for.
+        if type == "sleep" {
+            return ["duration_ms": (item["duration_ms"] as? NSNumber)?.intValue ?? 0]
         }
         var input: [String: Any] = [:]
         for key in ["command", "path", "file_path", "query", "url", "name"] {

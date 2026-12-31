@@ -650,7 +650,7 @@ check(!runner.isEmpty && !view.isEmpty, "the sources are readable at \(sourceRoo
 check(runner.contains("ClaudePrintMode.environmentOverlay(agentKey: agentKey,"),
       "runOnce applies the gate with the installed version")
 if let overlayAt = runner.range(of: "ClaudePrintMode.environmentOverlay(agentKey: agentKey,"),
-   let buildAt = runner.range(of: "var env = Self.buildEnvironment()") {
+   let buildAt = runner.range(of: "Self.kimiEnvironment() : Self.buildEnvironment()") {
     check(buildAt.lowerBound < overlayAt.lowerBound, "applied AFTER buildEnvironment",
           "applying it before lets an inherited value win")
 } else { check(false, "applied AFTER buildEnvironment", "anchors not found") }
@@ -1066,6 +1066,13 @@ if FileManager.default.isExecutableFile(atPath: kimiBinary), !fakeServer.isEmpty
         let reopened = wire.map { systemNotices(KimiSessionScanner.readHistory(of: $0)) } ?? []
         check(!liveNotices.isEmpty && reopened == liveNotices, "kimi: reopened, the same notice",
               "live \(liveNotices), reopened \(reopened)")
+        // What the composer's clock rests on when this session is opened
+        // again. Each of kimi's two turns took well under a second; the
+        // task ran three between them.
+        let recorded = wire.flatMap { KimiSessionScanner.latestTurn(of: $0) }
+        check(recorded?.open == false && (recorded?.seconds ?? 0) >= 3,
+              "kimi's record of the report is timed from the user's message, the task's three seconds included",
+              String(describing: recorded))
     } else {
         skip("the installed kimi against the stand-in", "the stand-in endpoint did not start")
     }

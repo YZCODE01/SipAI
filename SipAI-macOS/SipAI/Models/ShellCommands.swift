@@ -522,8 +522,8 @@ enum ClaudeShellCommand {
 
 /// How Claude Code's own terminal runs a `!` command, which SipAI hands to
 /// claude's headless message for it — that message by itself runs a plain
-/// `/bin/sh -c`, with no startup file, no folder carried over and its input
-/// left open:
+/// `/bin/sh -c`, with no startup file, no folder carried over and, on an
+/// older claude, its input left open:
 ///
 /// * the shell is `CLAUDE_CODE_SHELL`, then `SHELL`, when it names bash or
 ///   zsh and can run; else zsh, then bash (bash first when `SHELL` names

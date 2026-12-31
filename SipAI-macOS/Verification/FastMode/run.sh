@@ -23,13 +23,21 @@ swiftc -O -o "$out/fastmodeharness" \
   "$here/../KimiCode/Stubs.swift" \
   "$here/../../SipAI/Models/AttachmentInline.swift" \
   "$here/../../SipAI/Models/SkillModel.swift" \
+  "$here/../../SipAI/Models/SkillModel+Antigravity.swift" \
   "$here/../../SipAI/Models/ShellCommands.swift" \
   "$here/../../SipAI/Models/AgentSession.swift" \
+  "$here/../../SipAI/Models/AgentSessionScanner+Turns.swift" \
   "$here/../../SipAI/Models/AgentSessionTailer.swift" \
+  "$here/../../SipAI/Models/AgentHomes.swift" \
+  "$here/../../SipAI/Models/AntigravitySessions.swift" \
   "$here/../../SipAI/Models/AgentEventParsing.swift" \
   "$here/../../SipAI/Models/CodexSessions.swift" \
+  "$here/../../SipAI/Models/CodexSessions+Homes.swift" \
   "$here/../../SipAI/Models/CodexRecordedTools.swift" \
   "$here/../../SipAI/Models/AgentLaunchOptions.swift" \
+  "$here/../../SipAI/Models/ClaudeStatedModels.swift" \
+  "$here/../../SipAI/Models/ClaudeAutoCompact.swift" \
+  "$here/../../SipAI/Models/AgentAccounts.swift" \
   "$here/../../SipAI/Models/KimiSessions.swift" \
   "$here/../../SipAI/Models/KimiEventParsing.swift" \
   "$here/main.swift"

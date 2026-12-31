@@ -45,7 +45,8 @@ func json(_ text: String) -> [String: Any]? {
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("usage-window-\(UUID().uuidString)", isDirectory: true)
 try! FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 // MARK: - 1. Claude's `/usage` text
 
@@ -58,11 +59,11 @@ Current session: 27% used · resets Sep 13 at 12:10am (Europe/London)
 Current week (all models): 14% used · resets Sep 18 at 9pm (Europe/London)
 Current week (Fable): 25% used · resets Sep 18 at 9pm (Europe/Berlin)
 
-What's contributing to your limits usage?
-Approximate, based on local sessions on this machine — does not include other devices or claude.ai. Behaviors are independent characteristics, not a breakdown.
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
 
 Last 24h · 438 requests · 4 sessions
-  94% of your usage was at >150k context
+  94%  Start fresh when you switch tasks · run /clear
 """
 let plan = ClaudeUsageText.parse(claudePlanText, currentZone: "Europe/London")
 check("subscription text reads as a plan", plan.kind == .plan)
@@ -77,16 +78,51 @@ check("another zone is kept",
 check("the analytics paragraph yields no row",
       !plan.rows.contains { ($0.label ?? "").contains("usage was") })
 
+// A weekly row may say how far into its week it is, between the
+// percentage and the reset. A row with words there that the pattern does
+// not know must not drop out of the card: it is the limit most people
+// look for.
+let claudePlanTextWithDays = """
+You are currently using your subscription to power your Claude Code usage
+
+Current session: 27% used · resets Sep 13 at 12:10am (Europe/London)
+Current week (all models): 14% used · day 5 of 7 · resets Sep 18 at 9pm (Europe/London)
+Current week (Fable): 25% used · resets Sep 18 at 9pm (Europe/London)
+"""
+let withDays = ClaudeUsageText.parse(claudePlanTextWithDays, currentZone: "Europe/London")
+check("a row that says how far into its week it is stays a row",
+      withDays.rows.map { $0.label } == ["Current session", "Current week (all models)", "Current week (Fable)"]
+      && withDays.rows.map { $0.percent } == [27, 14, 25], "\(withDays.rows.map { $0.label ?? "" })")
+check("…with its reset read as every other row's",
+      withDays.rows.map { $0.resetText } == ["Sep 13 at 12:10am", "Sep 18 at 9pm", "Sep 18 at 9pm"])
+check("…and claude's words kept beside it, on that row alone",
+      withDays.rows.map { $0.note } == [nil, "day 5 of 7", nil])
+let otherWords = ClaudeUsageText.parse("Current week (all models): 3% used · shared with 2 devices · day 1 of 7\nCurrent session: 4% used",
+                                       currentZone: "UTC")
+check("words claude has not used yet are kept as they come, a reset or none",
+      otherWords.rows.map { $0.note } == ["shared with 2 devices · day 1 of 7", nil]
+      && otherWords.rows.allSatisfy { $0.resetText == nil })
+check("the day is drawn in the app's language, other words as claude wrote them",
+      PlanUsageRowNote.text("day 5 of 7") == "Day 5 of 7"
+      && PlanUsageRowNote.text("shared with 2 devices") == "shared with 2 devices"
+      && PlanUsageRowNote.dayOfSpan("day five of 7") == nil && PlanUsageRowNote.dayOfSpan("day 0 of 7") == nil)
+
+// The table an API key gets, in both headings claude has printed over it.
 let claudeAPIText = """
-Total cost:            $0.0000
+Estimated cost:        $0.0000
 Total duration (API):  0s
 Total duration (wall): 2s
 Total code changes:    0 lines added, 0 lines removed
 Usage:                 0 input, 0 output, 0 cache read, 0 cache write
 """
 let api = ClaudeUsageText.parse(claudeAPIText, currentZone: "UTC")
-check("the /cost table reads as an API key", api.kind == .apiKey)
+check("the cost table reads as an API key", api.kind == .apiKey)
 check("…with no rows", api.rows.isEmpty)
+check("…under the heading an older claude gives it too",
+      ClaudeUsageText.parse(claudeAPIText.replacingOccurrences(of: "Estimated cost:  ", with: "Total cost:      "),
+                            currentZone: "UTC").kind == .apiKey)
+check("a cost named inside a sentence is no table",
+      ClaudeUsageText.parse("Your last session's Estimated cost: unknown", currentZone: "UTC").kind == .unknown)
 
 let odd = ClaudeUsageText.parse("Something else entirely\nno windows here", currentZone: "UTC")
 check("an unrecognised answer is unknown, not a verdict", odd.kind == .unknown && odd.rows.isEmpty)
@@ -160,6 +196,10 @@ var shorter = report
 shorter?.limits.removeLast()
 check("…nor does one with another number of rows", ClaudeUsageText.merging(plan.rows, report: shorter) == plan.rows)
 check("…nor no report at all", ClaudeUsageText.merging(plan.rows, report: nil) == plan.rows)
+let mergedDays = ClaudeUsageText.merging(withDays.rows, report: report)
+check("the report's dates and grades reach every row of an answer that says how far into the week it is",
+      mergedDays.count == 3 && mergedDays.allSatisfy { $0.resetDate != nil && $0.severity != nil }
+      && mergedDays.map { $0.note } == [nil, "day 5 of 7", nil])
 let fromReport = ClaudeUsageText.merging([], report: report)
 check("a text with no rows takes the report's, labelled as claude's text labels them",
       fromReport.map(\.label) == ["Current session", "Current week (all models)", "Current week (Fable)"]
@@ -167,11 +207,11 @@ check("a text with no rows takes the report's, labelled as claude's text labels 
 
 let contributing = ClaudeUsageText.contributing(in: claudePlanText)
 check("claude's “What's contributing” block is kept whole, from its heading to the end",
-      contributing?.hasPrefix("What's contributing to your limits usage?") == true
-      && contributing?.contains("94% of your usage was at >150k context") == true
+      contributing?.hasPrefix("What's contributing to your usage?") == true
+      && contributing?.contains("94%  Start fresh when you switch tasks · run /clear") == true
       && contributing?.contains("Current session:") == false,
       contributing ?? "nil")
-check("…found under a curly apostrophe too",
+check("…found under a curly apostrophe and an older claude's heading too",
       ClaudeUsageText.contributing(in: "Current session: 1% used\n\nWhat’s contributing to your limits usage?\nLast 24h · 2 requests")?
         .contains("Last 24h") == true)
 check("…and absent from an answer without it", ClaudeUsageText.contributing(in: claudeAPIText) == nil)
@@ -180,40 +220,40 @@ check("…and absent from an answer without it", ClaudeUsageText.contributing(in
 
 // Claude prints the block from one template (read in Claude Code's own
 // bundle: the heading, its note, then per period "Last 24h · N requests ·
-// M sessions" over two-space-indented lines, each a "N% of your usage …"
-// sentence or a "Top <kind>: name N%, …, +K more" list). Settings → Usage
+// M sessions" over two-space-indented lines, each a "N%  <what to do>"
+// line or a "Top <kind>: name N%, …, +K more" list). Settings → Usage
 // lays it out as a table, and every word in the table is claude's. A
 // fixture in that shape, with made-up figures.
 print("1c. Claude — the “What's contributing” block, read as a table")
 
 let contributingBlock = """
-What's contributing to your limits usage?
-Approximate, based on local sessions on this machine — does not include other devices or claude.ai. Behaviors are independent characteristics, not a breakdown.
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
 
 Last 24h · 438 requests · 4 sessions
-  94% of your usage was at >150k context
-  61% of your usage was at max effort
-  22% of your usage went to always-on context over 40k tokens
+  94%  Start fresh when you switch tasks · run /clear
+  61%  Save max effort for hard tasks
+  22%  Compact before you step away · run /compact
 
 Last 7d · 2210 requests · 19 sessions
-  88% of your usage was at >150k context
-  57% of your usage came from subagent-heavy sessions
-  12% of your usage went to tool results over 10k tokens
+  88%  Start fresh when you switch tasks · run /clear
+  57%  Check which models your subagents use · share covers whole sessions, not only subagents
+  12%  Save max effort for hard tasks
   Top skills: /review 18%, /deploy 6%
   Top subagents: general-purpose 29%, Explore 7%, Plan 3%, +2 more
 """
 let table = ClaudeContributing.parse(contributingBlock)
 check("the heading and claude's note, as claude wrote them",
-      table?.heading == "What's contributing to your limits usage?"
-      && table?.notes == ["Approximate, based on local sessions on this machine — does not include other devices or claude.ai. Behaviors are independent characteristics, not a breakdown."],
+      table?.heading == "What's contributing to your usage?"
+      && table?.notes == ["Approximate · sessions on this machine only · shares overlap"],
       "\(String(describing: table))")
 check("both periods, each with its counts beside its name",
       table?.periods.map(\.title) == ["Last 24h", "Last 7d"]
       && table?.periods.map(\.detail) == ["438 requests · 4 sessions", "2210 requests · 19 sessions"])
-check("each sentence split at its percent, the rest of claude's words kept",
-      table?.periods.first?.rows == [.share(percent: 94, text: "of your usage was at >150k context"),
-                                     .share(percent: 61, text: "of your usage was at max effort"),
-                                     .share(percent: 22, text: "of your usage went to always-on context over 40k tokens")])
+check("each line split at its percent, the rest of claude's words kept",
+      table?.periods.first?.rows == [.share(percent: 94, text: "Start fresh when you switch tasks · run /clear"),
+                                     .share(percent: 61, text: "Save max effort for hard tasks"),
+                                     .share(percent: 22, text: "Compact before you step away · run /compact")])
 check("a top list becomes its rows, the count past claude's eight kept as claude wrote it",
       table?.periods.last?.rows.suffix(2) == [
         .top(title: "Top skills", items: [.init(name: "/review", percent: 18), .init(name: "/deploy", percent: 6)], more: nil),
@@ -221,14 +261,14 @@ check("a top list becomes its rows, the count past claude's eight kept as claude
                                              .init(name: "Plan", percent: 3)], more: "+2 more")])
 // Put back together, the table is claude's text: nothing is reworded,
 // nothing dropped.
-func rebuilt(_ block: ClaudeContributing) -> String {
+func rebuilt(_ block: ClaudeContributing, gap: String = "  ") -> String {
     var lines = [block.heading] + block.notes
     for period in block.periods {
         lines.append("")
         lines.append(period.detail.map { "\(period.title) · \($0)" } ?? period.title)
         for row in period.rows {
             switch row {
-            case .share(let percent, let text): lines.append("  \(percent)% \(text)")
+            case .share(let percent, let text): lines.append("  \(percent)%\(gap)\(text)")
             case .top(let title, let items, let more):
                 lines.append("  \(title): " + (items.map { "\($0.name) \($0.percent)%" } + (more.map { [$0] } ?? [])).joined(separator: ", "))
             }
@@ -237,15 +277,26 @@ func rebuilt(_ block: ClaudeContributing) -> String {
     return lines.joined(separator: "\n")
 }
 check("every word in the table is claude's: put back together it is claude's text",
-      table.map(rebuilt) == contributingBlock)
-let notAllowed = ClaudeContributing.parse("What's contributing to your limits usage?\nRun /usage in the terminal to see it.")
+      table.map { rebuilt($0) } == contributingBlock)
+// The sentences an older claude prints in the same places.
+let olderBlock = """
+What's contributing to your limits usage?
+Approximate, based on local sessions on this machine — does not include other devices or claude.ai. Behaviors are independent characteristics, not a breakdown.
+
+Last 24h · 438 requests · 4 sessions
+  94% of your usage was at >150k context
+  Top subagents: Explore 7%, Plan 3%
+"""
+check("…an older claude's sentences the same way",
+      ClaudeContributing.parse(olderBlock).map { rebuilt($0, gap: " ") } == olderBlock)
+let notAllowed = ClaudeContributing.parse("What's contributing to your usage?\nRun /usage in the terminal to see it.")
 check("a block that is the heading and claude's reason alone is the heading and the reason",
       notAllowed?.notes == ["Run /usage in the terminal to see it."] && notAllowed?.periods.isEmpty == true)
 // A shape claude has not printed is shown as claude's text, whole: a
 // reworded line must not drop out of the page.
-let heading = "What's contributing to your limits usage?\nApproximate.\n\n"
+let heading = "What's contributing to your usage?\nApproximate.\n\n"
 for (label, odd) in [
-    ("a line that is neither a sentence nor a list", heading + "Last 24h · 2 requests · 1 session\n  Something claude added"),
+    ("a line that has neither a percent nor a list", heading + "Last 24h · 2 requests · 1 session\n  Something claude added"),
     ("a list item with no percent", heading + "Last 7d · 9 requests · 2 sessions\n  Top subagents: Explore"),
     ("a percent past 100", heading + "Last 7d · 9 requests · 2 sessions\n  140% of your usage was at max effort"),
     ("a period with no lines under it", heading + "Last 24h · 2 requests · 1 session"),
@@ -899,11 +950,13 @@ if let kimi = AgentManager.binaryPath(for: "kimi") {
         }
         group.wait()
         switch answer.outcome {
-        case .answered(let body, let region, let planName):
+        case .answered(let body, let region, let planName, let email):
             check("…and kimi's own server names the site, in the same visit", region == "mainland-cn" || region == "global",
                   region ?? "nil")
             check("…and the membership, from the account kimi's own server reads — the name its web UI shows",
                   planName == "Allegretto", planName ?? "nil")
+            check("…and the account's e-mail, which labels the membership beside other accounts",
+                  email == "harness@example.com", email ?? "nil")
             let envelope = json(String(decoding: body, as: UTF8.self))
             let data = envelope?["data"] as? [String: Any]
             print("       kimi web answered: \(String(decoding: body.prefix(400), as: UTF8.self))")
@@ -964,7 +1017,7 @@ check("…and nothing for a refusal or garbage",
 
 // Where each tool sends its user to look at usage: the page the tool
 // itself names (claude: claude.ai/settings/usage for a plan,
-// platform.claude.com/settings/billing for a key; codex:
+// platform.claude.com/spending/billing for a key; codex:
 // chatgpt.com/settings/usage; kimi: platform.kimi.com / .ai for a
 // Moonshot key, its `OPEN_PLATFORMS.consoleUrl`), or — where the tool
 // names none — the page its vendor's help names (Kimi's help: the Kimi
@@ -976,7 +1029,7 @@ let pages: [(String, URL?, String)] = [
     ("claude plan", PlanUsagePages.page(agentKey: "claude_code", onPlan: true, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil),
      "https://claude.ai/settings/usage"),
     ("claude key", PlanUsagePages.page(agentKey: "claude_code", onPlan: false, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil),
-     "https://platform.claude.com/settings/billing"),
+     "https://platform.claude.com/spending/billing"),
     ("codex plan", PlanUsagePages.page(agentKey: "codex", onPlan: true, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil),
      "https://chatgpt.com/settings/usage"),
     ("codex key", PlanUsagePages.page(agentKey: "codex", onPlan: false, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil),
@@ -1014,7 +1067,7 @@ check("…while Anthropic's own API, however spelled, keeps Anthropic's console"
       ["https://api.anthropic.com", "https://API.anthropic.com/", "https://api.anthropic.com/v1"].allSatisfy {
           PlanUsagePages.page(agentKey: "claude_code", onPlan: false, claudeCloudProvider: nil,
                               claudeBaseURL: $0, kimiRegion: nil, kimiKeyProviderId: nil)?.absoluteString
-              == "https://platform.claude.com/settings/billing"
+              == "https://platform.claude.com/spending/billing"
       })
 check("…and a plan's page is claude.ai's whatever the base URL",
       PlanUsagePages.page(agentKey: "claude_code", onPlan: true, claudeCloudProvider: nil,
@@ -1044,6 +1097,281 @@ check("the host check refuses http, a look-alike host, credentials, a port and a
       && !PlanUsagePages.opensSafely(URL(string: "https://user:pw@claude.ai/settings/usage")!, agentKey: "claude_code")
       && !PlanUsagePages.opensSafely(URL(string: "https://claude.ai:8443/settings/usage")!, agentKey: "claude_code")
       && !PlanUsagePages.opensSafely(URL(string: "sipai://settings/usage")!, agentKey: "claude_code"))
+
+// MARK: - 4e. Antigravity CLI — agy's own print-mode answers
+
+// agy answers `/usage` and `/credits` itself in print mode (`agy -p /usage
+// --output-format json`): no agent turn, no quota, no conversation — the
+// same words sent over ACP are an ordinary prompt, a model turn. The shapes
+// below are agy's, the figures synthetic: per group of models a weekly and a
+// 5-hour limit, each with the share LEFT and its reset; a reset at the Unix
+// epoch is no reset (a window nothing has been used from). On a Gemini API
+// key agy refuses the command in its own words, with exit code 2.
+print("4e. Antigravity CLI — agy's own /usage and /credits answers")
+let agyZero = #""usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}"#
+let agyUsageOK = #"{"conversation_id":"","status":"SUCCESS","response":"Gemini Models\tWeekly Limit Remaining\t62%\t2026-12-05T08:00:00Z\n","duration_seconds":0,"num_turns":0,"#
+    + agyZero + #","command":{"name":"usage","data":{"description":"Within each group, models share a weekly limit and a 5-hour limit.","groups":[{"name":"Gemini Models","description":"Models within this group: Gemini Example","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.62,"reset_time":"2026-12-05T08:00:00Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.153,"reset_time":"2026-11-30T13:30:00Z"}]},{"name":"Other models","description":"Models within this group: Example One, Example Two","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-month","name":"Monthly Limit Remaining","window":"monthly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#
+let agyKeyWords = "/usage failed: not available with a Gemini API key; see https://aistudio.google.com/usage for the key's usage"
+let agyUsageKey = #"{"conversation_id":"","status":"ERROR","response":"","error":""# + agyKeyWords + #"","duration_seconds":0,"num_turns":0,"#
+    + agyZero + #","finished_reason":"error"}"# + "\nerror: " + agyKeyWords + "\n"
+let agyFailWords = "/usage failed: retrieving quota summary: example failure"
+let agyUsageFailed = #"{"conversation_id":"","status":"ERROR","response":"","error":""# + agyFailWords + #"","duration_seconds":0,"num_turns":0,"#
+    + agyZero + #","finished_reason":"error"}"# + "\nerror: " + agyFailWords + "\n"
+let agyCredits = #"{"conversation_id":"","status":"SUCCESS","response":"Remaining credits\t3\nUpgrade\thttps://antigravity.google/g1-upgrade\n","duration_seconds":0,"num_turns":0,"#
+    + agyZero + #","command":{"name":"credits","data":{"remaining_credits":3,"upgrade_uri":"https://antigravity.google/g1-upgrade"}}}"#
+
+check("agy is asked in print mode, as JSON: -p /usage --output-format json",
+      AntigravityUsage.arguments(command: "usage") == ["-p", "/usage", "--output-format", "json"]
+      && AntigravityUsage.arguments(command: "credits") == ["-p", "/credits", "--output-format", "json"])
+// A print run starts agy's own self-updater; the variable stops it only
+// spelled exactly `true` (`1`, `TRUE` and `yes` leave it on).
+check("agy's self-updater is kept off for the read, spelled exactly as agy reads it",
+      AntigravityUsage.environment == ["AGY_CLI_DISABLE_AUTO_UPDATE": "true"])
+let agyRead = AntigravityUsage.parseUsage(output: agyUsageOK, exitCode: 0)
+check("a /usage answer is a plan, its figures read", agyRead.kind == .plan(name: nil) && agyRead.failure == nil)
+check("one row per limit, each group's two and none dropped", agyRead.rows.count == 4, "\(agyRead.rows.count)")
+let agyIso = ISO8601DateFormatter()
+if agyRead.rows.count == 4 {
+    let (weekly, fiveHour, unused, monthly) = (agyRead.rows[0], agyRead.rows[1], agyRead.rows[2], agyRead.rows[3])
+    check("a row is named by its group and its window, both agy's",
+          weekly.label == "Gemini Models" && weekly.window == PlanWindow(duration: 1, unit: .week)
+          && fiveHour.label == "Gemini Models" && fiveHour.window == PlanWindow(duration: 5, unit: .hour))
+    check("the share LEFT is agy's figure, as a percentage",
+          weekly.remainingPercent == 62 && fiveHour.remainingPercent == 15 && unused.remainingPercent == 100,
+          "\(String(describing: weekly.remainingPercent)) \(String(describing: fiveHour.remainingPercent))")
+    check("…and the bar fills with what is used, as every other card's does",
+          abs((weekly.fraction ?? -1) - 0.38) < 0.0001 && unused.fraction == 0 && weekly.percent == nil)
+    check("each reset is agy's own date",
+          weekly.resetDate == agyIso.date(from: "2026-12-05T08:00:00Z")
+          && fiveHour.resetDate == agyIso.date(from: "2026-11-30T13:30:00Z"))
+    check("a reset at the Unix epoch is no reset", unused.resetDate == nil && monthly.resetDate == nil)
+    check("a window SipAI does not read keeps agy's own name for the limit",
+          monthly.window == nil && monthly.label == "Other models · Monthly Limit Remaining", monthly.label ?? "nil")
+}
+check("agy's own explanation and each group's models are kept for Settings → Usage",
+      agyRead.detail?.explanation == "Within each group, models share a weekly limit and a 5-hour limit."
+      && agyRead.detail?.groups == [
+          AntigravityUsageDetail.Group(name: "Gemini Models", models: "Models within this group: Gemini Example"),
+          AntigravityUsageDetail.Group(name: "Other models", models: "Models within this group: Example One, Example Two"),
+      ])
+let agyKeyRead = AntigravityUsage.parseUsage(output: agyUsageKey, exitCode: 2)
+check("agy's refusal on a Gemini API key is an API key, with nothing to draw and nothing failed",
+      agyKeyRead.kind == .apiKey && agyKeyRead.rows.isEmpty && agyKeyRead.failure == nil)
+check("…read off agy's exit code AND its words: exit 2 alone is any refused flag",
+      AntigravityUsage.parseUsage(output: agyUsageKey, exitCode: 1).kind == .unknown
+      && AntigravityUsage.parseUsage(output: agyUsageFailed, exitCode: 2).kind == .unknown)
+let agyFailRead = AntigravityUsage.parseUsage(output: agyUsageFailed, exitCode: 1)
+check("any other failure is said in agy's own words",
+      agyFailRead.failure == agyFailWords && agyFailRead.kind == .unknown && agyFailRead.rows.isEmpty)
+check("an answer with no figures in it is a shape SipAI does not read, never an empty card",
+      AntigravityUsage.parseUsage(output: #"{"status":"SUCCESS","response":""}"#, exitCode: 0).failure
+        == "The answer was in a shape SipAI does not read.")
+check("no answer at all is the tool not answering",
+      AntigravityUsage.parseUsage(output: "", exitCode: nil).failure == "The command-line tool did not answer.")
+let agyCreditsRead = AntigravityUsage.parseCredits(output: agyCredits)
+check("/credits: what is left, and agy's own page for more",
+      agyCreditsRead?.remaining == 3 && agyCreditsRead?.upgradePage?.absoluteString == "https://antigravity.google/g1-upgrade")
+check("…and nothing from a refusal", AntigravityUsage.parseCredits(output: agyUsageKey) == nil)
+// agy's presence question (`session/list`) answers "signed in", never on
+// which account; only its usage read tells a plan from a key.
+check("an API key agy's usage read found stands against a bare \"signed in\"",
+      AntigravityUsage.presence(.plan(name: nil), over: .apiKey) == .apiKey)
+check("…and gives way to a sign-out, and to nothing kept",
+      AntigravityUsage.presence(.signedOut, over: .apiKey) == .signedOut
+      && AntigravityUsage.presence(.plan(name: nil), over: nil) == .plan(name: nil)
+      && AntigravityUsage.presence(.plan(name: nil), over: .signedOut) == .plan(name: nil))
+check("the read needs the agy it was measured on",
+      !AntigravityUsage.offered(installed: nil) && !AntigravityUsage.offered(installed: CLIVersion.parse("1.5.13"))
+      && AntigravityUsage.offered(installed: CLIVersion.parse("1.5.14"))
+      && AntigravityUsage.offered(installed: CLIVersion.parse("1.6.0")))
+check("a Gemini API key's page is the one agy names; a plan has none SipAI has measured",
+      PlanUsagePages.page(agentKey: "agy", onPlan: false, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil)?
+        .absoluteString == "https://aistudio.google.com/usage"
+      && PlanUsagePages.page(agentKey: "agy", onPlan: true, claudeCloudProvider: nil, kimiRegion: nil, kimiKeyProviderId: nil) == nil)
+check("agy's pages open for agy and for no other agent",
+      PlanUsagePages.opensSafely(URL(string: "https://aistudio.google.com/usage")!, agentKey: "agy")
+      && PlanUsagePages.opensSafely(URL(string: "https://antigravity.google/g1-upgrade")!, agentKey: "agy")
+      && !PlanUsagePages.opensSafely(URL(string: "https://antigravity.google/g1-upgrade")!, agentKey: "claude_code")
+      && !PlanUsagePages.opensSafely(URL(string: "http://antigravity.google/g1-upgrade")!, agentKey: "agy"))
+
+// MARK: - 4f. Antigravity CLI — the read as the monitor makes it
+
+// `AntigravityUsage.read` against a stand-in agy that records how it was run
+// and answers as agy does. A print run with no sign-in starts agy's
+// interactive Google sign-in, which opens the browser — so nothing is run
+// unless agy has just said it is signed in.
+print("4f. Antigravity CLI — signed in first, then the figures; never a print run otherwise")
+let agyStandIn = tmp.appendingPathComponent("agy-standin")
+let agyRecord = tmp.appendingPathComponent("agy-standin.log")
+let agyScratch = tmp.appendingPathComponent("agy-scratch", isDirectory: true)
+try? FileManager.default.createDirectory(at: agyScratch, withIntermediateDirectories: true)
+let agyFixtures = tmp.appendingPathComponent("agy-fixtures", isDirectory: true)
+try? FileManager.default.createDirectory(at: agyFixtures, withIntermediateDirectories: true)
+let agyStandInScript = """
+#!/bin/sh
+echo "args=$* updater=${AGY_CLI_DISABLE_AUTO_UPDATE:-unset} cwd=$(pwd -P)" >> '\(agyRecord.path)'
+case "$2" in
+  /usage) cat '\(agyFixtures.path)/usage.out'; exit "$(cat '\(agyFixtures.path)/usage.code')";;
+  /credits) cat '\(agyFixtures.path)/credits.out'; exit 0;;
+esac
+exit 64
+"""
+FileManager.default.createFile(atPath: agyStandIn.path, contents: Data(agyStandInScript.utf8),
+                               attributes: [.posixPermissions: 0o755])
+func agyAnswers(usage: String, code: Int) {
+    try? usage.write(to: agyFixtures.appendingPathComponent("usage.out"), atomically: true, encoding: .utf8)
+    try? "\(code)".write(to: agyFixtures.appendingPathComponent("usage.code"), atomically: true, encoding: .utf8)
+    try? agyCredits.write(to: agyFixtures.appendingPathComponent("credits.out"), atomically: true, encoding: .utf8)
+    try? FileManager.default.removeItem(at: agyRecord)
+}
+func agyReadThroughStandIn(installed: String?, presence: PlanAccountKind, binary: String? = nil,
+                           startFailure: String? = nil) -> (reading: AntigravityUsage.Reading, asked: Bool, runs: [String]) {
+    final class Box: @unchecked Sendable {
+        var reading = AntigravityUsage.Reading()
+        var asked = false
+    }
+    let box = Box()
+    try? FileManager.default.removeItem(at: agyRecord)
+    let group = DispatchGroup()
+    group.enter()
+    Task {
+        box.reading = await AntigravityUsage.read(binary: binary ?? agyStandIn.path,
+                                                  scratchDirectory: agyScratch,
+                                                  installed: installed.flatMap(CLIVersion.parse),
+                                                  startFailure: startFailure,
+                                                  signedIn: {
+                                                      box.asked = true
+                                                      return presence
+                                                  })
+        group.leave()
+    }
+    group.wait()
+    let runs = ((try? String(contentsOf: agyRecord, encoding: .utf8)) ?? "")
+        .split(separator: "\n").map(String.init)
+    return (box.reading, box.asked, runs)
+}
+agyAnswers(usage: agyUsageOK, code: 0)
+let agySignedIn = agyReadThroughStandIn(installed: "1.5.14", presence: .plan(name: nil))
+check("signed in: agy is asked whether it is, then for its figures, then its credits",
+      agySignedIn.asked && agySignedIn.runs.count == 2
+      && agySignedIn.runs.first?.hasPrefix("args=-p /usage --output-format json ") == true
+      && agySignedIn.runs.last?.hasPrefix("args=-p /credits --output-format json ") == true,
+      agySignedIn.runs.joined(separator: " | "))
+check("…each with its self-updater off, in the scratch folder",
+      agySignedIn.runs.count == 2 && agySignedIn.runs.allSatisfy {
+          $0.contains("updater=true ") && $0.hasSuffix("/agy-scratch")
+      }, agySignedIn.runs.joined(separator: " | "))
+check("…and the reading holds the figures, the credits left and agy's page for more",
+      agySignedIn.reading.kind == .plan(name: nil) && agySignedIn.reading.rows.count == 4
+      && agySignedIn.reading.notes == [.remainingCredits(3)]
+      && agySignedIn.reading.detail?.remainingCredits == 3
+      && agySignedIn.reading.detail?.upgradePage?.absoluteString == "https://antigravity.google/g1-upgrade")
+let agySignedOut = agyReadThroughStandIn(installed: "1.5.14", presence: .signedOut)
+check("signed out: NO print run — agy's sign-in would open the browser — and the reading says so",
+      agySignedOut.asked && agySignedOut.runs.isEmpty && agySignedOut.reading.kind == .signedOut,
+      agySignedOut.runs.joined(separator: " | "))
+let agyUnanswered = agyReadThroughStandIn(installed: "1.5.14", presence: .unknown)
+check("no answer to the question: no print run either, and the card says the tool did not answer",
+      agyUnanswered.runs.isEmpty && agyUnanswered.reading.kind == .unknown
+      && agyUnanswered.reading.failure == "The command-line tool did not answer.")
+let agyTooOld = agyReadThroughStandIn(installed: "1.5.9", presence: .plan(name: nil))
+check("an agy older than the one measured is not asked at all, and the card says why",
+      !agyTooOld.asked && agyTooOld.runs.isEmpty
+      && agyTooOld.reading.failure == "Needs a newer version of this agent. Update it in Settings → Updates.")
+// A version that could not be read is not an old one: an agy that cannot
+// start is not told to update.
+let agyUnread = agyReadThroughStandIn(installed: nil, presence: .plan(name: nil))
+check("an agy whose version could not be read is not asked either, and the card says the tool did not answer",
+      !agyUnread.asked && agyUnread.runs.isEmpty
+      && agyUnread.reading.failure == "The command-line tool did not answer.", agyUnread.reading.failure ?? "nil")
+let agyCannotStart = agyReadThroughStandIn(
+    installed: nil, presence: .plan(name: nil),
+    startFailure: "example launcher output\nError: example start failure\n    at example (file:1)")
+check("…or, where it printed why it cannot start, its own line for that",
+      !agyCannotStart.asked && agyCannotStart.runs.isEmpty
+      && agyCannotStart.reading.failure == "Error: example start failure", agyCannotStart.reading.failure ?? "nil")
+agyAnswers(usage: agyUsageKey, code: 2)
+let agyOnKey = agyReadThroughStandIn(installed: "1.5.14", presence: .apiKey)
+check("an account kept as a key is read again — its usage read is what tells a plan from a key",
+      agyOnKey.asked && agyOnKey.runs.count == 1 && agyOnKey.reading.kind == .apiKey,
+      agyOnKey.runs.joined(separator: " | "))
+agyAnswers(usage: agyUsageFailed, code: 1)
+let agyFailedRead = agyReadThroughStandIn(installed: "1.5.14", presence: .plan(name: nil))
+check("a failed /usage asks for no credits and keeps agy's words",
+      agyFailedRead.runs.count == 1 && agyFailedRead.reading.failure == agyFailWords)
+
+// MARK: - 4g. Antigravity CLI — the real agy, offline and signed in with a key
+
+// The read through the REAL agy: a throwaway home signed in the one way a
+// harness can be (a Gemini API key, `modelProvider: "gemini"`), inside a
+// sandbox with the network shut, no write under the account's home, the
+// real `open` denied and a stand-in `open` first on PATH. agy refuses
+// `/usage` on a key before any request — so nothing reaches a model, and
+// nothing could. Skipped where agy is not installed.
+print("4g. Antigravity CLI — the real agy's answer on a key (offline, sandboxed, token-free)")
+let agyReal = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/agy").path
+if FileManager.default.isExecutableFile(atPath: agyReal) {
+    let box = tmp.appendingPathComponent("agy-real", isDirectory: true)
+    let home = box.appendingPathComponent("home", isDirectory: true)
+    let bin = box.appendingPathComponent("bin", isDirectory: true)
+    let appData = home.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+    for dir in [appData, bin, home.appendingPathComponent("tmp")] {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    try? #"{"modelProvider":"gemini"}"#.write(to: appData.appendingPathComponent("settings.json"),
+                                               atomically: true, encoding: .utf8)
+    let openLog = box.appendingPathComponent("open-asked.txt")
+    FileManager.default.createFile(atPath: bin.appendingPathComponent("open").path,
+                                   contents: Data("#!/bin/sh\necho \"$*\" >> '\(openLog.path)'\n".utf8),
+                                   attributes: [.posixPermissions: 0o755])
+    let accountHome = FileManager.default.homeDirectoryForCurrentUser.path
+    let profile = """
+    (version 1)
+    (allow default)
+    (deny network-outbound (remote ip "*:*"))
+    (deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+    (deny file-write* (subpath "\(accountHome)"))
+    (deny file-read* (subpath "\(accountHome)/.gemini"))
+    (deny process-exec* (literal "/usr/bin/open"))
+    (deny process-exec* (literal "/usr/bin/security"))
+    """
+    let profilePath = box.appendingPathComponent("agy.sb")
+    try? profile.write(to: profilePath, atomically: true, encoding: .utf8)
+    let wrapper = box.appendingPathComponent("agy")
+    let wrapperScript = """
+    #!/bin/sh
+    export HOME='\(home.path)' TMPDIR='\(home.path)/tmp/' PATH='\(bin.path):/usr/bin:/bin:/usr/sbin:/sbin'
+    export GEMINI_API_KEY='sipai-harness-key' GOOGLE_GEMINI_BASE_URL='http://127.0.0.1:9'
+    exec /usr/bin/sandbox-exec -f '\(profilePath.path)' '\(agyReal)' "$@"
+    """
+    FileManager.default.createFile(atPath: wrapper.path, contents: Data(wrapperScript.utf8),
+                                   attributes: [.posixPermissions: 0o755])
+    let versionRun = Process()
+    versionRun.executableURL = URL(fileURLWithPath: agyReal)
+    versionRun.arguments = ["--version"]
+    let versionPipe = Pipe()
+    versionRun.standardOutput = versionPipe
+    versionRun.standardError = FileHandle.nullDevice
+    versionRun.standardInput = FileHandle.nullDevice
+    try? versionRun.run()
+    versionRun.waitUntilExit()
+    let versionText = String(decoding: versionPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    let real = agyReadThroughStandIn(installed: versionText, presence: .plan(name: nil), binary: wrapper.path)
+    check("the real agy refuses /usage on a key, and SipAI reads that as a key",
+          real.reading.kind == .apiKey && real.reading.failure == nil,
+          "\(real.reading.kind) \(real.reading.failure ?? "")")
+    let logs = (try? FileManager.default.contentsOfDirectory(atPath: appData.appendingPathComponent("log").path)) ?? []
+    let logText = logs.filter { $0.hasPrefix("cli-") }.map {
+        (try? String(contentsOfFile: appData.appendingPathComponent("log/" + $0).path, encoding: .utf8)) ?? ""
+    }.joined()
+    check("…answered by print mode itself (agy's log)",
+          logText.contains("Print mode: running slash command /usage"), "\(logs)")
+    check("…with its self-updater off, by the variable SipAI hands it (agy's log)",
+          logText.contains("Auto-update disabled via environment variable AGY_CLI_DISABLE_AUTO_UPDATE"))
+    check("…and no browser asked for", !FileManager.default.fileExists(atPath: openLog.path))
+} else {
+    print("  SKIP the real agy is not installed at ~/.local/bin/agy")
+}
 
 // MARK: - 5. The file layer
 
@@ -1164,6 +1492,21 @@ check("kimi: a config holding only newlines is a sign-out, not an unknown — wi
       && PlanAccountDetector.kimiFingerprint(configText: "\n\n\n", tokenFileExists: { _ in true })
           != PlanAccountDetector.kimiFingerprint(configText: kimiMoonshotConfig, tokenFileExists: { _ in true }))
 
+// The ways kimi runs on a provider with no login of its own.
+func kimiKindOf(_ config: String) -> PlanAccountKind {
+    PlanAccountDetector.kimiKind(configText: config, tokenFileExists: { _ in false })
+}
+check("kimi: a key in an environment variable is a key, on a provider or on the registry it came from",
+      kimiKindOf("[providers.x]\ntype = \"openai\"\napi_key_env = \"MY_KEY\"\n") == .apiKey
+      && kimiKindOf("[provider_registries.corp]\nurl = \"https://example.invalid/api.json\"\napi_key_env = \"MY_KEY\"\n\n[providers.x]\nregistry = \"corp\"\n") == .apiKey
+      && kimiKindOf("[provider_registries.corp]\napi_key = \"k\"\n[providers.x]\nregistry = \"corp\"\n") == .apiKey)
+check("…and a cloud's provider needs none: Amazon Bedrock, Vertex AI",
+      kimiKindOf("[providers.x]\ntype = \"bedrock\"\n") == .apiKey && kimiKindOf("[providers.x]\ntype = \"vertexai\"\n") == .apiKey)
+check("…while a provider with none of these signs nobody in, an empty name included",
+      kimiKindOf("[providers.x]\ntype = \"openai\"\nbase_url = \"https://example.invalid\"\n") == .signedOut
+      && kimiKindOf("[providers.x]\napi_key_env = \"\"\n") == .signedOut
+      && kimiKindOf("[models.m]\napi_key_env = \"MY_KEY\"\n") == .signedOut)
+
 // The live wrappers over a throwaway KIMI_CODE_HOME: the token file is
 // found where kimi's storage would put it.
 let kimiHome = tmp.appendingPathComponent("kimi-home", isDirectory: true)
@@ -1275,7 +1618,7 @@ check("kimi's server is asked over its own route and told to stop",
 check("kimi's server stdout is a PTY", model.contains("openpty(&masterFD, &slaveFD"))
 check("the loopback request runs with proxies off", model.contains("connectionProxyDictionary = [:]"))
 check("the claude probe names its transcript and removes it",
-      model.contains("\"--session-id\", sessionId") && model.contains("removeTranscript(sessionId: sessionId)"))
+      model.contains("\"--session-id\", sessionId") && model.contains("removeTranscript(sessionId: sessionId,"))
 check("the claude probe skips MCP servers but not setting sources",
       model.contains("--strict-mcp-config") && !model.contains("--setting-sources"))
 check("the detection tick feeds the file layer", manager.contains("UsageMonitor.shared.refreshAccounts(installed: installed)") && manager.contains("UsageMonitor.shared.readAccountsNow(installed: installed)"))
@@ -1327,8 +1670,16 @@ check("the wallet line kimi never shows is gone from the catalog",
 check("kimi's row names reach the window through its one label rule, translated",
       popover.contains("String(localized: \"5h limit\"") && popover.contains("String(localized: \"Weekly limit\"")
       && popover.contains("String(localized: \"Monthly limit\"") && popover.contains("knownLabel(label)"))
-check("the monthly split is drawn under its own row, in the row's grid",
-      popover.contains("if let split = row.split {") && popover.contains(".gridCellColumns(3)"))
+check("kimi's monthly split and claude's day of the week are drawn under their own row, in the row's grid",
+      popover.contains("if let under = row.split.map(Self.splitText) ?? row.note.map(PlanUsageRowNote.text) {")
+      && popover.contains("Text(verbatim: under)"))
+// The grid sizes its columns from every cell in them: a cell that spans
+// columns, or one left free to stretch, takes the bars' surplus width and
+// every reset is cut short. The render pass measures it; this says why.
+check("…in the bar's column, beside a cell of no size: no cell of the rows' grid spans columns or stretches",
+      popover.contains("Color.clear.frame(width: 0, height: 0)")
+      && !popover.contains(".gridCellColumns(") && !popover.contains(".gridCellUnsizedAxes("))
+check("…the day of the week in both languages", hasChinese("Day %lld of %lld"))
 check("an empty kimi answer is drawn as kimi's sentence", popover.contains("case .noUsageData:"))
 check("the old 'Not yet' FAQ answer is gone from the catalog",
       !strings.keys.contains { $0.hasPrefix("Not yet. For example, Claude's plan percentages") })
@@ -1346,6 +1697,22 @@ check("FAQ 4's answer is a catalog key in both languages, naming the T icon and 
       && chineseValue(faq4Key)?.contains("旁边的 T 图标") == true
       && !strings.keys.contains { $0.hasPrefix("Yes — click the coin icon") })
 
+
+// The Antigravity CLI's usage: drawn, read by agy's own print mode once its
+// presence question has said it is signed in, and an API key that read found
+// kept against that question's bare "signed in".
+let usagePaneCode = codeOnly(source("SipAI/Views/Settings/UsagePane.swift"))
+check("the Antigravity CLI's plan usage is drawn", UsageMonitor.drawsUsage(agentKey: "agy"))
+check("its read asks agy whether it is signed in first, then for the figures",
+      model.contains("case \"agy\":") && model.contains("await AntigravityUsage.read(")
+      && model.contains("await AntigravityAccount.probe(binary: binary, scratchDirectory: scratch)"))
+check("…and is made for an agy kept as a key too: only that read tells a plan from a key",
+      model.contains("PlanAccountDetector.answersOnlyThroughProbe(agentKey: agent.key) && kind == .apiKey"))
+check("an API key agy's read found is kept against its presence answer",
+      model.contains("AntigravityUsage.presence(kind, over: probeVerdicts[agentKey]?.kind)"))
+check("a row agy states as the share left says so", popover.contains("% left"))
+check("Settings → Usage draws agy's own explanation, its groups and its page for more",
+      usagePaneCode.contains("if card.agentKey == \"agy\"") && usagePaneCode.contains("antigravityDetail(card)"))
 
 // MARK: - 6b. Settings → Usage, and the window's ways into it
 
@@ -1565,6 +1932,12 @@ if ProcessInfo.processInfo.environment["SIPAI_USAGE_LIVE"] == "1" {
                 check("claude's answer has a shape", report.kind != .unknown, text.prefix(80).description)
                 if report.kind == .plan {
                     check("claude's plan rows parsed", !report.rows.isEmpty)
+                    // A row whose words moved drops out of the text's rows
+                    // and nothing else says so: the report counts them.
+                    if let limits = outcome.report?.limits, !limits.isEmpty {
+                        check("…every one of them: as many as claude's structured report has",
+                              report.rows.count == limits.count, "\(report.rows.count) of \(limits.count)")
+                    }
                     // The structured report is undocumented: this is the
                     // tripwire for the day claude stops sending it.
                     check("claude still sends its structured usage report beside the text",
@@ -1647,7 +2020,7 @@ if ProcessInfo.processInfo.environment["SIPAI_USAGE_LIVE"] == "1" {
             let outcome = await KimiWebServerCall.fetchUsage(binary: kimi, scratchDirectory: scratch)
             let elapsed = Date().timeIntervalSince(start)
             switch outcome {
-            case .answered(let body, _, _):
+            case .answered(let body, _, _, _):
                 let report = KimiUsageAnswer.parse(body: body)
                 check("kimi web answered its usage route (\(String(format: "%.1f", elapsed)) s)", report.kind != .malformed,
                       String(decoding: body.prefix(120), as: UTF8.self))

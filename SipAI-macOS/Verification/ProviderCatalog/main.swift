@@ -197,6 +197,20 @@ for key in ["qwen", "moonshot", "minimax", "volcengine", "zai"] {
           p.regions.contains { $0.baseURL == p.baseURL })
 }
 
+for p in BuiltinProviderCatalog.all {
+    for region in p.regions {
+        // A region named for a site — "International (minimax.io)" — is sent
+        // to that site: a key works only on the platform that issued it.
+        guard let open = region.name.lastIndex(of: "("), region.name.hasSuffix(")") else { continue }
+        let site = region.name[region.name.index(after: open)...].dropLast().lowercased()
+        let labels = site.split(separator: ".")
+        guard labels.count > 1, !site.contains(" "), !site.contains("/"),
+              let host = URLComponents(string: region.baseURL)?.host?.lowercased() else { continue }
+        let domain = labels.suffix(2).joined(separator: ".")
+        check("\(p.key): \(region.name) sends to that site", host == domain || host.hasSuffix("." + domain), host)
+    }
+}
+
 section("7b. A keyless endpoint is one the key step must let through")
 
 // The "Local Model Providers" section used to be what waived the key
@@ -227,7 +241,8 @@ section("8. The glm → zai fold, over a throwaway config")
 let root = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("sipai-provider-harness-\(ProcessInfo.processInfo.processIdentifier)")
 SipaiPaths.dataDir = root
-defer { try? FileManager.default.removeItem(at: root) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: root) }
 
 func writeConfig(_ dict: [String: Any]) {
     SipaiPaths.ensureDataDir()

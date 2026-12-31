@@ -47,8 +47,10 @@ enum AgentGroupMode: String { case none, folder, task }
 
 struct AgentLaunchOptions: Equatable {
     var permissionMode: String? = nil
+    var planAsksUser: Bool = false
     var model: String? = nil
     var effort: String? = nil
+    var effortBeforePersistent: String? = nil
     var modelFullId: String? = nil
     var fastMode: Bool = false
     var serviceTier: String? = nil

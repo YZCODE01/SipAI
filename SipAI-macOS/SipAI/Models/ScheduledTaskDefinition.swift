@@ -530,6 +530,10 @@ struct ScheduledTaskDefinition: Equatable {
     /// the task's agent in the task's folder does not start.
     var skills: [String] = []
     var agent: String = "claude_code"
+    /// The account each run starts on (`AgentHome.index`): 1 is the tool's
+    /// own folder; another is a folder SipAI made beside it, written by
+    /// name — `account: ~/.codex-2` — and only for such a folder.
+    var homeIndex: Int = 1
     /// `enabled: false` pauses firing without losing the schedule.
     var enabled: Bool = true
     /// Whether a slot missed while SipAI was closed should fire on the
@@ -590,7 +594,7 @@ struct ScheduledTaskDefinition: Equatable {
     /// `passthroughFields`.
     private static let ownedKeys: Set<String> = [
         "name", "description", "schedule", "cwd", "mode", "chat_only", "non_stop", "model",
-        "effort", "fast_mode", "service_tier", "skills", "agent", "enabled", "catchup",
+        "effort", "fast_mode", "service_tier", "skills", "agent", "enabled", "catchup", "account",
     ]
 
     /// Parse a task directory's SKILL.md. Returns nil when the file is
@@ -617,6 +621,7 @@ struct ScheduledTaskDefinition: Equatable {
         // spell it that way, and unread the run would start WITHOUT its
         // skills, with nothing saying so.
         var listingSkills = false
+        var account: String?
         for line in lines[1..<close] {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if listingSkills {
@@ -653,6 +658,8 @@ struct ScheduledTaskDefinition: Equatable {
                 def.skills = skillList(value)
                 listingSkills = value.isEmpty
             case "agent":       if !value.isEmpty { def.agent = value }
+            // Read once the agent is known (the key may come first).
+            case "account":     account = value
             case "enabled":     def.enabled = !isFalse(value)
             case "catchup":     def.catchUpMissed = !isFalse(value)
             default:
@@ -664,7 +671,16 @@ struct ScheduledTaskDefinition: Equatable {
         lines.removeFirst(close + 1)
         def.prompt = lines.joined(separator: "\n")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let account { def.homeIndex = Self.homeIndex(account: account, agent: def.agent) }
         return def
+    }
+
+    /// `account:`'s value — the folder (`~/.codex-2`), or its index alone —
+    /// as an `AgentHome.index`. Anything else is the tool's own folder.
+    static func homeIndex(account value: String, agent: String) -> Int {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if let n = Int(trimmed) { return n >= 2 ? n : 1 }
+        return AgentHome.index(ofPath: (trimmed as NSString).expandingTildeInPath, agentKey: agent)
     }
 
     /// `skills:`'s value: names split on commas, blanks and duplicates
@@ -761,6 +777,9 @@ struct ScheduledTaskDefinition: Equatable {
         }
         if agent != "claude_code" {
             fields.append("agent: \(Self.frontmatterSafe(agent))")
+        }
+        if homeIndex >= 2, let folder = AgentHome(agentKey: agent, index: homeIndex).folder() {
+            fields.append("account: ~/" + folder.lastPathComponent)
         }
         // Only written when they differ from the default, so a file the
         // user never paused stays short.

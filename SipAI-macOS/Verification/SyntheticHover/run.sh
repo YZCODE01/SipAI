@@ -20,6 +20,9 @@
 #   3. The five harnesses compile the gate, judge their pointer checks
 #      through it, and run their programs with the cursor reported visible;
 #      the bounded run names the library inside perl.
+#   4. Every test program, read for what it would leave behind: no folder
+#      removed in a top-level `defer` (`exit` runs none), no stand-in server
+#      that would outlive the program that started it.
 # Then a note — not a check — saying what the probe answers under macOS's
 # real answer on this Mac now.
 #

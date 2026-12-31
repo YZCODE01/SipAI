@@ -1,14 +1,26 @@
-// Settings → Usage's two laid-out reports, DRAWN: the real views,
-// extracted from UsagePane.swift by run.sh, in an offscreen window no
-// screen shows. Checks what only a drawing can — every week's column of
-// codex's year is on screen at the narrowest and widest Settings column
-// at every font tier, and a square pointed at answers at once with its
-// bubble — and, with USAGE_RENDER=<dir>, writes PNGs of claude's table
-// and codex's overview in light and dark to look at.
+// Settings → Usage's two laid-out reports and the usage card's rows,
+// DRAWN: the real views, extracted from UsagePane.swift and
+// UsagePopover.swift by run.sh, in an offscreen window no screen shows.
+// Checks what only a drawing can — every week's column of codex's year
+// is on screen at the narrowest and widest Settings column at every font
+// tier, a square pointed at answers at once with its bubble, and a line
+// under a row's bar leaves the card's rows where they are without it —
+// and, with USAGE_RENDER=<dir>, writes PNGs of claude's table, codex's
+// overview and the card's rows to look at.
 //
 // Nothing here is part of the app target.
 import SwiftUI
 import AppKit
+
+// What the card reaches for outside the files compiled here: an agent's
+// label, and the words for why usage credits are off. Neither carries a
+// rule this pass checks.
+final class ConfigManager: ObservableObject {
+    func agentLabel(for agentKey: String, defaultName: String) -> String { defaultName }
+}
+enum ClaudeFastModeWords {
+    static func credits(_ reason: String) -> String { reason }
+}
 
 var failures = 0
 var checks = 0
@@ -26,19 +38,19 @@ let renderDir = ProcessInfo.processInfo.environment["USAGE_RENDER"]
 
 // Claude's block in the shape claude prints it, with made-up figures.
 let claudeBlock = """
-What's contributing to your limits usage?
-Approximate, based on local sessions on this machine — does not include other devices or claude.ai. Behaviors are independent characteristics, not a breakdown.
+What's contributing to your usage?
+Approximate · sessions on this machine only · shares overlap
 
 Last 24h · 438 requests · 4 sessions
-  94% of your usage was at >150k context
-  61% of your usage was at max effort
-  22% of your usage went to always-on context over 40k tokens
+  94%  Start fresh when you switch tasks · run /clear
+  61%  Save max effort for hard tasks
+  22%  Trim the CLAUDE.md files in ~/Notes · 61k tokens per request
 
 Last 7d · 2210 requests · 19 sessions
-  100% of your usage was at max effort
-  88% of your usage was at >150k context
-  57% of your usage came from subagent-heavy sessions
-  12% of your usage went to tool results over 10k tokens
+  100%  Save max effort for hard tasks
+  88%  Start fresh when you switch tasks · run /clear
+  57%  Check which models your subagents use · share covers whole sessions, not only subagents
+  12%  Compact before you step away · run /compact
   Top skills: /review 18%, /deploy 6%
   Top subagents: general-purpose 29%, Explore 7%, Plan 3%, +2 more
 """
@@ -106,6 +118,24 @@ func differs(_ a: NSColor?, _ b: NSColor?) -> Bool {
     guard let a, let b else { return false }
     return abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent)
         + abs(a.blueComponent - b.blueComponent) > 0.04
+}
+
+/// Where a snapshot's ink ends, in the view's own points: its right-most
+/// column and its lowest row holding a pixel unlike the background's (the
+/// corner's), looking no further right than `limit`.
+func inkEnds(_ rep: NSBitmapImageRep, _ view: NSView, upTo limit: CGFloat) -> (right: CGFloat, bottom: CGFloat)? {
+    let background = rep.colorAt(x: 1, y: 1)?.usingColorSpace(.deviceRGB)
+    let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+    let last = min(rep.pixelsWide - 1, Int(limit * scale))
+    func inked(_ x: Int, _ y: Int) -> Bool {
+        differs(rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB), background)
+    }
+    guard let right = stride(from: last, through: 0, by: -1).first(where: { x in
+        (0..<rep.pixelsHigh).contains { inked(x, $0) }
+    }), let bottom = stride(from: rep.pixelsHigh - 1, through: 0, by: -1).first(where: { y in
+        (0...last).contains { inked($0, y) }
+    }) else { return nil }
+    return (CGFloat(right + 1) / scale, CGFloat(bottom + 1) / scale)
 }
 
 /// A pointer delivered to a standing window: SwiftUI reads hover off its
@@ -244,7 +274,7 @@ MainActor.assumeIsolated {
     }
 
     // A block in a shape claude has not printed is claude's text, whole.
-    let odd = ClaudeContributingView(text: "What's contributing to your limits usage?\nApproximate.\n\nLast 24h · 2 requests\n  Something claude added")
+    let odd = ClaudeContributingView(text: "What's contributing to your usage?\nApproximate.\n\nLast 24h · 2 requests\n  Something claude added")
         .frame(width: 420, alignment: .leading).padding(20).background(page)
         .environment(\.sipFontScale, FontTier.standard.scale)
         .environment(\.sipLineSpacingFactor, FontTier.standard.lineSpacingFactor)
@@ -252,6 +282,84 @@ MainActor.assumeIsolated {
     let (oddWindow, oddHost) = host(odd, size: NSHostingView(rootView: odd).fittingSize, dark: false)
     png(shot(oddHost), "claude-unread-shape")
     oddWindow.close()
+
+    // The card's rows, with a line under one of them: claude's day of the
+    // week, kimi's monthly split. The line is a row of the rows' own grid,
+    // and the grid sizes its columns from every cell in them — a cell there
+    // that can stretch under the label, or words that span columns, take
+    // the surplus width from the bars, and every reset is then cut short
+    // or wrapped with room to spare beside it. So the real card is drawn
+    // with the line and without it, held as each of its two surfaces holds
+    // it — the toolbar window's stack, which offers it room, and Settings →
+    // Usage's scroll view, which offers it no height — and its rows must
+    // end at the same place. The drawing's size is set here, never asked of
+    // the view: drawn at its own fitting size, a card whose rows have moved
+    // can read as one whose rows have not.
+    let resetsAt = Date(timeIntervalSince1970: 1_789_761_600)
+    func usageRow(_ label: String, _ percent: Int) -> PlanUsageRow {
+        PlanUsageRow(label: label, window: nil, percent: percent, used: nil, limit: nil,
+                     resetText: nil, resetDate: resetsAt)
+    }
+    var claudeRows = PlanUsageCard(agentKey: "claude_code", defaultName: "Claude Code")
+    claudeRows.rows = [usageRow("Current session", 27), usageRow("Current week (all models)", 14),
+                       usageRow("Current week (Fable)", 25)]
+    var claudeLined = claudeRows
+    claudeLined.rows[1].note = "day 5 of 7"
+    var kimiRows = PlanUsageCard(agentKey: "kimi", defaultName: "Kimi Code")
+    kimiRows.rows = [usageRow("5h limit", 12), usageRow("Monthly limit", 45)]
+    var kimiLined = kimiRows
+    kimiLined.rows[1].split = PlanUsageSplit(kimiPercent: 30, codePercent: 15)
+    let margin: CGFloat = 20
+    for tier in [FontTier.standard, .xlarge] {
+        let ratio = SipFont.ratio(tier.scale)
+        for inWindow in [true, false] {
+            let place = inWindow ? "window" : "settings"
+            // The window's own width less its padding; Settings' narrow column.
+            let width = inWindow ? min(400 * ratio, 560) - 28 : (420 * ratio).rounded()
+            @MainActor func drawn(_ card: PlanUsageCard, _ name: String) -> (right: CGFloat, bottom: CGFloat)? {
+                let held: AnyView
+                if inWindow {
+                    held = AnyView(VStack(alignment: .leading, spacing: 12) {
+                        PlanUsageCardView(card: card, refreshing: false)
+                    }
+                    .frame(width: width, alignment: .leading)
+                    .padding(margin))
+                } else {
+                    held = AnyView(ScrollView {
+                        PlanUsageCardView(card: card, refreshing: false, style: .settings)
+                            .lineSpacing(SipFont.lineSpacing(12, fontScale: tier.scale,
+                                                             lineSpacingFactor: tier.lineSpacingFactor))
+                            .frame(width: width, alignment: .leading)
+                            .padding(margin)
+                    }
+                    .scrollIndicators(.hidden))
+                }
+                let view = held
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(page)
+                    .environmentObject(ConfigManager())
+                    .environment(\.sipFontScale, tier.scale)
+                    .environment(\.sipLineSpacingFactor, tier.lineSpacingFactor)
+                let (window, cardHost) = host(view, size: CGSize(width: width + 2 * margin, height: 420), dark: false)
+                defer { window.close() }
+                guard let snapshot = shot(cardHost) else { return nil }
+                png(snapshot, name)
+                return inkEnds(snapshot, cardHost, upTo: margin + width + margin / 2)
+            }
+            for (whose, key, plain, lined) in [("claude's day of the week", "claude", claudeRows, claudeLined),
+                                               ("kimi's monthly split", "kimi", kimiRows, kimiLined)] {
+                let look = "\(key)-\(place)-\(tier.rawValue)"
+                guard let without = drawn(plain, "rows-\(look)"), let with = drawn(lined, "rows-\(look)-lined") else {
+                    check("the card's rows draw at \(look)", false)
+                    continue
+                }
+                check("\(whose) under its bar leaves the rows where they are without it at \(look)",
+                      abs(with.right - without.right) <= 1 && with.bottom > without.bottom,
+                      "the rows end \(with.right) across with the line and \(without.right) without, "
+                        + "of \(margin + width); the ink ends \(with.bottom) and \(without.bottom) down")
+            }
+        }
+    }
 
     print("  \(checks - failures)/\(checks) render checks passed")
     if renderDir != nil { print("  PNGs in \(renderDir!)") }

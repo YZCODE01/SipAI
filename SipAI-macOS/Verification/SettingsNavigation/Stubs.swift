@@ -32,13 +32,19 @@ final class ConfigManager: ObservableObject {
     ]
     private var generalPrompt = ""
     func loadGeneralSystemPrompt() -> String { generalPrompt }
+    /// The label Settings → Labels gives an agent; the default name here.
+    func agentLabel(for agentKey: String, defaultName: String) -> String { defaultName }
     func saveGeneralSystemPrompt(_ text: String) { generalPrompt = text }
     func setRoles(_ list: [RoleConfig]) { roles = list }
 }
 final class ProjectManager: ObservableObject {}
 final class ChatManager: ObservableObject {}
 final class NotesManager: ObservableObject {}
-final class AgentManager: ObservableObject {}
+final class AgentManager: ObservableObject {
+    /// The registry's names: what an agent's label falls back to.
+    struct Entry { let key: String; let name: String }
+    static let registry = [Entry(key: "agy", name: "Antigravity CLI")]
+}
 final class ScheduledTaskScheduler: ObservableObject {}
 
 @MainActor

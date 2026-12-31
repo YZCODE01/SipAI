@@ -31,12 +31,19 @@ awk '/^enum ProviderHTTP \{/,/^\}/' "$here/../../SipAI/Models/ProviderCatalog.sw
   | { echo "import Foundation"; cat; } > "$out/ProviderHTTP.swift"
 grep -q "static let anthropicVersion" "$out/ProviderHTTP.swift" \
   || { echo "could not lift ProviderHTTP out of ProviderCatalog.swift" >&2; exit 1; }
+# And the one rule for an endpoint that takes no key, the same way.
+{ echo "import Foundation"; echo "enum BuiltinProviderCatalog {"
+  awk '/^    static func endpointNeedsNoKey\(/,/^    \}/' "$here/../../SipAI/Models/ProviderCatalog.swift"
+  echo "}"; } > "$out/KeylessRule.swift"
+grep -q "func endpointNeedsNoKey" "$out/KeylessRule.swift" \
+  || { echo "could not lift endpointNeedsNoKey out of ProviderCatalog.swift" >&2; exit 1; }
 swiftc -O -o "$out/claudechatharness" \
   "$here/Stubs.swift" \
   "$here/../../SipAI/Models/AttachmentInline.swift" \
   "$here/../../SipAI/Models/ChatAttachment.swift" \
   "$here/../../SipAI/Models/APIClient.swift" \
   "$out/ProviderHTTP.swift" \
+  "$out/KeylessRule.swift" \
   "$here/main.swift"
 ANTHROPIC_STANDIN="$here/anthropic_server.py" SIPAI_TEST_DATA_DIR="$out" \
   "$out/claudechatharness"

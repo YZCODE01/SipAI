@@ -4,8 +4,9 @@
 // and under macOS's answer about the cursor put either way by the library
 // run.sh preloads (cursor_visible.sh), which is the answer SwiftUI waits
 // for before it honours a pointer event. Then the five harnesses read for
-// their wiring. Ends with what the probe answers under macOS's REAL answer
-// on this Mac now, as a note: it is a fact about the Mac, not a check.
+// their wiring, and every test program for what it would leave behind. Ends
+// with what the probe answers under macOS's REAL answer on this Mac now, as
+// a note: it is a fact about the Mac, not a check.
 //
 //   run by run.sh: SyntheticHover <verification folder>
 
@@ -143,6 +144,20 @@ MainActor.assumeIsolated {
     check("the bounded run names the library inside perl: macOS strips DYLD_* from a system binary's "
           + "environment, so a preload set before perl never reaches the program",
           helper.contains("$ENV{DYLD_INSERT_LIBRARIES}") && helper.contains("exec @ARGV"))
+
+    // `exit` runs no `defer`, and the test programs end through it: a folder removed in a
+    // top-level one outlives the run. And a program stopped by a signal stops nothing it
+    // started, so a stand-in server ends by itself.
+    print("4. Every test program: nothing is left behind")
+    let files = (FileManager.default.enumerator(atPath: root)?.compactMap { $0 as? String } ?? []).sorted()
+    let programs = files.filter { $0.hasSuffix(".swift") }
+    let leaving = programs.filter { read($0).split(separator: "\n").contains { $0.hasPrefix("defer") } }
+    check("none removes its folder in a top-level `defer`: `atexit` runs on every way out",
+          programs.count > 50 && leaving.isEmpty, "\(programs.count) read, \(leaving)")
+    let servers = files.filter { $0.hasSuffix(".py") && read($0).contains("PORT=") && read($0).contains("serve_forever") }
+    let listening = servers.filter { !read($0).contains("end_with_parent") && !read($0).contains("sys.stdin.read") }
+    check("each stand-in server ends with the program that started it, or when its input closes",
+          servers.count > 5 && listening.isEmpty, "\(servers.count) read, \(listening)")
 
     print("\n  NOTE on this Mac now, under macOS's real answer about the cursor, a made-up pointer "
           + "\(reachesForReal ? "reaches" : "does NOT reach") SwiftUI; the pointer harnesses report the cursor "

@@ -118,17 +118,25 @@ struct StreamEvent: Identifiable, Hashable {
     /// names the same skills. Empty on every other event.
     let loadedSkills: [String]
 
-    /// On a `.compaction` event: the agent's own record of the summary
-    /// says every message the user sent before it is still in the
-    /// conversation whole (`AgentSessionHistoryItem
-    /// .compactionKeepsUserMessages`). Kimi's alone can; false elsewhere.
-    let compactionKeepsUserMessages: Bool
+    /// On a `.compaction` event: how many of the user's earlier messages
+    /// are still in the conversation whole (`AgentSessionHistoryItem
+    /// .keptUserMessages`).
+    let keptUserMessages: (first: Int, last: Int)
+
+    /// True on the `.userMessage` a session began with — set by `send`,
+    /// which knows it is starting one.
+    let opensSession: Bool
 
     /// True on the `.userMessage` of a `!` command — the user's own shell
     /// command, run the way the agent's terminal runs one (`ShellCommands`).
     /// Its text is the command as `ShellCommandInput.display` spells it,
     /// and its output is the `.shellOutput` row after it.
     let shellCommand: Bool
+
+    /// The uuid of the claude record the event was drawn from, on its
+    /// stdout: what claude names when it takes a message back after a
+    /// refusal (`ClaudeModelSwitch.Record.retracted`). nil elsewhere.
+    let recordUuid: String?
 
     init(kind: StreamEventKind, contextTokens: Int? = nil,
          isSystemNotice: Bool = false, sentIntoTurn: Bool = false,
@@ -141,8 +149,10 @@ struct StreamEvent: Identifiable, Hashable {
          attachedFiles: [String] = [],
          chatOnlyTurn: Bool = false,
          loadedSkills: [String] = [],
-         compactionKeepsUserMessages: Bool = false,
-         shellCommand: Bool = false) {
+         keptUserMessages: (first: Int, last: Int) = (0, 0),
+         opensSession: Bool = false,
+         shellCommand: Bool = false,
+         recordUuid: String? = nil) {
         self.id = UUID()
         self.timestamp = Date()
         self.kind = kind
@@ -159,8 +169,10 @@ struct StreamEvent: Identifiable, Hashable {
         self.attachedFiles = attachedFiles
         self.chatOnlyTurn = chatOnlyTurn
         self.loadedSkills = loadedSkills
-        self.compactionKeepsUserMessages = compactionKeepsUserMessages
+        self.keptUserMessages = keptUserMessages
+        self.opensSession = opensSession
         self.shellCommand = shellCommand
+        self.recordUuid = recordUuid
     }
 
     /// The same event — the same row, drawn at the same moment — naming
@@ -173,11 +185,13 @@ struct StreamEvent: Identifiable, Hashable {
     }
 
     /// The same event — the same row, drawn at the same moment — with
-    /// another `kind` or other skills under it. A row amended after it was
-    /// drawn keeps its identity, so nothing the user has open on it moves:
-    /// a kimi tool's result as its session record has it
-    /// (`KimiToolEnding`), the skills a load turned out not to make.
-    init(copying event: StreamEvent, kind: StreamEventKind? = nil, loadedSkills: [String]? = nil) {
+    /// another `kind`, other skills under it, or the claude record it came
+    /// from. A row amended after it was drawn keeps its identity, so
+    /// nothing the user has open on it moves: a kimi tool's result as its
+    /// session record has it (`KimiToolEnding`), the skills a load turned
+    /// out not to make.
+    init(copying event: StreamEvent, kind: StreamEventKind? = nil, loadedSkills: [String]? = nil,
+         recordUuid: String? = nil) {
         self.id = event.id
         self.timestamp = event.timestamp
         self.kind = kind ?? event.kind
@@ -194,8 +208,10 @@ struct StreamEvent: Identifiable, Hashable {
         self.attachedFiles = event.attachedFiles
         self.chatOnlyTurn = event.chatOnlyTurn
         self.loadedSkills = loadedSkills ?? event.loadedSkills
-        self.compactionKeepsUserMessages = event.compactionKeepsUserMessages
+        self.keptUserMessages = event.keptUserMessages
+        self.opensSession = event.opensSession
         self.shellCommand = event.shellCommand
+        self.recordUuid = recordUuid ?? event.recordUuid
     }
 
     // Identity-only equality keeps SwiftUI diffs cheap; the kind
@@ -369,6 +385,14 @@ final class AgentRunner: ObservableObject {
     /// Working directory the subprocess runs in.
     let cwd: URL
 
+    /// The account the session runs on: the folder its tool keeps that
+    /// sign-in in (`AgentHome` — the tool's own, or `~/.claude-2`, …).
+    /// Fixed for the runner's life, as the session's account is: an
+    /// existing session's is read off its transcript's path, a draft's is
+    /// the one its Account chip picked. Every child is started with the
+    /// tool's variable naming that folder.
+    let home: AgentHome
+
     /// Session id once known (from a system.init event). Nil for a draft
     /// that hasn't sent its first message yet.
     @Published private(set) var sessionId: String?
@@ -496,8 +520,14 @@ final class AgentRunner: ObservableObject {
 
     /// The alias the in-flight turn was launched with, captured at
     /// `send` — the only moment it is knowable, since the chips are
-    /// free to move while the turn runs.
-    private var launchedModelAlias: String = ""
+    /// free to move while the turn runs. nil for a turn that named no
+    /// model because it follows claude's own switch
+    /// (`claudeFollowsModelSwitch`): what claude runs then is no alias's.
+    private var launchedModelAlias: String? = ""
+    /// The model pick the in-flight turn was sent with ("" for Default),
+    /// whatever it named: a switch claude makes in the turn holds while the
+    /// session's pick is this one.
+    private var launchedModelPick: String = ""
 
     /// Seconds the most recently finished turn took — the very number
     /// the "Sipping…" row was counting up to, read off the same clock
@@ -550,7 +580,7 @@ final class AgentRunner: ObservableObject {
     /// of the last send that was not a Plan one; nil when this launch saw
     /// neither. "Implement this plan?" offers Full Access only to a
     /// session that was in it — the rule Claude Code's plan dialog keeps
-    /// for Bypass.
+    /// for Bypass — and starts on Ask for approval in one that was in that.
     private(set) var codexModeBeforePlan: String? = nil
 
     /// The user moved the chip to Plan from `previous` (nil: Default, or
@@ -586,6 +616,13 @@ final class AgentRunner: ObservableObject {
     /// what identifies its record when it is files alone and its text is
     /// "".
     private var inFlightUserFiles: [String] = []
+    /// This turn has said its approval helper did not start.
+    private var approverAbsenceSaid = false
+    /// The claude this turn started was handed SipAI's approval helper
+    /// (`claudeArguments`). Only then is a helper its `init` does not list
+    /// one that did not start: a turn sent under Chat only is handed none
+    /// — a `!` command typed there too, which is no Chat only turn.
+    private var approverHanded = false
     private var runningTurnOpening: UUID? = nil
 
     /// Last 500 chars of stderr for surfacing on error.
@@ -609,7 +646,8 @@ final class AgentRunner: ObservableObject {
 
     /// The child's newest word on a connection it is retrying by itself
     /// — codex's "Reconnecting… 3/5 (…)", kimi's "Retrying (3/10) · …",
-    /// claude's "API error · Retrying · attempt 3/10". Live state, not
+    /// claude's "API error · Retrying · attempt 3/10" — or on codex's own
+    /// reviewer (`CodexApprovalReview.line`). Live state, not
     /// history: it is replaced by the next notice, cleared by any real
     /// output, and never enters `events`. See `CodexEventParser.Parsed`,
     /// `KimiSessionScanner.retryNotice` and `AgentEventParser.retryNotice`.
@@ -625,6 +663,19 @@ final class AgentRunner: ObservableObject {
     func dismissPlanFollowUp() {
         if planFollowUp != nil { planFollowUp = nil }
     }
+
+    /// The message claude refused to send on the current sign-in, while its
+    /// two ways out are offered (`ClaudeAccountSwitch`). Cleared by any send.
+    @Published var accountSwitchOffer: ClaudeAccountSwitch.Offer? = nil
+    /// A claude turn's message, as `send` was handed it, while the turn can
+    /// still be refused: what a refused one is offered again with. Let go
+    /// when the turn ends — the offer keeps its own copy — since a Chat only
+    /// message's images ride here whole.
+    private(set) var turnRequest: (text: String, options: AgentLaunchOptions, images: [AgentImage])? = nil
+    /// The session began as claude's own copy of another (`claudeCopyOf`):
+    /// its transcript opens with a conversation this runner never streamed
+    /// (`owesCopiedTurnsRead`).
+    private(set) var beganAsCopy = false
 
     /// What the user had started on a question the turn did not wait on
     /// (codex's question asked without stopping) when its card went — at
@@ -690,6 +741,13 @@ final class AgentRunner: ObservableObject {
     /// The messages steered into the claude turn that claude has not taken
     /// yet, read off what it prints back (`ClaudeSteerTracker`).
     private var claudeSteers = ClaudeSteerTracker()
+
+    /// The turn's question about the window claude works within
+    /// (`ClaudeAutoCompact`), asked on the open input once a main-loop
+    /// request has been answered. nil for a turn that asks nothing — no
+    /// open input, a `!` command, a claude without the window — and once
+    /// claude has answered.
+    private var claudeContextWindowAsk: ClaudeAutoCompact.Ask?
 
     /// claude is working on a turn: from the spawn, and from each turn it
     /// starts in the process (`system/init`), to that turn's `result`.
@@ -843,6 +901,11 @@ final class AgentRunner: ObservableObject {
     /// keeps them afterwards.
     private var pendingCodexImageFiles: [URL] = []
 
+    /// Claude moved the session to another model after its safeguards
+    /// refused a message (`ClaudeModelSwitch`). Wired by `AgentManager`
+    /// into config, which the next send and the model chip read.
+    var onClaudeModelSwitch: ((_ sessionId: String, _ change: ClaudeModelSwitch) -> Void)?
+
     /// A finished Chat only turn's handle into the transcript — its user
     /// record's id in the reader's own vocabulary (claude record `uuid`,
     /// codex `turn_id`, kimi prompt id) — so the turn keeps its look when
@@ -850,6 +913,11 @@ final class AgentRunner: ObservableObject {
     /// only, so SipAI remembers it. Wired by `AgentManager` into config;
     /// the runner never touches config itself.
     var onChatOnlyTurnRecorded: ((_ sessionId: String, _ handle: String) -> Void)?
+
+    /// What claude stated about the window it works within, for the model
+    /// the turn ran (`ClaudeAutoCompact.Answer`). Wired by `AgentManager`
+    /// into config, which the context chip and the Help card read.
+    var onClaudeContextWindow: ((ClaudeAutoCompact.Answer) -> Void)?
 
     /// Whether the turn in flight (or the newest one) ran in Chat only.
     /// With compact view off it decides whether the parsers keep the
@@ -892,11 +960,21 @@ final class AgentRunner: ObservableObject {
     private var kimiTaskWatch: Task<Void, Never>?
     /// How often the record is read while such a turn runs.
     private static let kimiTaskPollInterval: UInt64 = 500_000_000
+    /// Why kimi ended the turn as failed, in the words its record keeps
+    /// (`KimiSessionScanner.failedTurnReason`) — the turn's row when the
+    /// child exits non-zero, as a reopen draws it: kimi's stderr says only
+    /// that the turn "ended with reason: failed".
+    private var kimiRecordedFailure: String?
     /// How the turn's tool calls ended, by call id, as the record has them
     /// and stdout does not (`KimiToolEnding`): a failure, an image read's
     /// text. One whose row stdout has not printed yet waits here for it
     /// (`apply`).
     private var kimiToolEndings: [String: KimiToolEnding] = [:]
+    /// A Chat only turn's record, watched for a tool that ran although it
+    /// is switched off (`KimiToolPolicy.RanWatch`), and what the turn was
+    /// then stopped on — a row already on the transcript.
+    private var kimiRanWatch = KimiToolPolicy.RanWatch()
+    private var kimiChatOnlyBreach: String? = nil
 
     /// How many empty `result`s the skill messages of this claude turn
     /// still owe (`SkillWire.claudeStdinLines`) — passed over by `apply`
@@ -921,6 +999,10 @@ final class AgentRunner: ObservableObject {
         // One per message, through kimi's own front end
         // (`KimiAcp.promptText`).
         case SkillAgent.kimi: return options.skillTriggers.prefix(1).map(\.name)
+        // Every one the message opens on, through agy's front end
+        // (`AntigravityAcp.promptText`) — never a subfolder's, which agy
+        // cannot be pointed at from here (`SkillSubfolderReach`).
+        case SkillAgent.antigravity: return options.skillTriggers.filter { $0.subfolder == nil }.map(\.name)
         default: return []
         }
     }
@@ -1194,9 +1276,13 @@ final class AgentRunner: ObservableObject {
          sessionId: String?, sessionFileURL: URL? = nil,
          initialName: String?,
          bridge: MCPBridge?,
-         agentKey: String) {
+         agentKey: String,
+         homeIndex: Int? = nil) {
         self.key = key
         self.cwd = cwd
+        self.home = AgentHome(
+            agentKey: agentKey,
+            index: homeIndex ?? sessionFileURL.map { AgentHome.index(ofPath: $0.path, agentKey: agentKey) } ?? 1)
         self.sessionId = sessionId
         self.sessionFileURL = sessionFileURL
         self.initialName = initialName
@@ -1332,6 +1418,24 @@ final class AgentRunner: ObservableObject {
                 loaded = [typed.name]
             }
         }
+        // An Antigravity CLI message the user opened on skills of their own
+        // (`/review /lint words`): agy loads every one of the session's
+        // skills the message opens on, and its record keeps the words with a
+        // note per skill — drawn as its reader draws it, the words with the
+        // skills named under them; one of skills alone stays as typed, still
+        // naming them. Read off the wire text, as agy reads it. In Chat only
+        // too: agy notes a typed skill there all the same (reading its file
+        // is then one of the calls SipAI's plugin refuses), and a row drawn
+        // as typed would not match its record — the turn would reopen as an
+        // agent turn.
+        if agentKey == SkillAgent.antigravity, loaded.isEmpty, shellCommand == nil,
+           let typed = AntigravityAcp.typedSkills(trimmed, isSkill: { [cwd] name in
+               SkillDirectory.lookup(name, SkillAgent.antigravity, cwd)?.entries[SkillAgent.antigravity]?.name
+           }) {
+            let words = CodexSessionScanner.strippedTaskMarker(typed.message, mentionLine: false)
+            if !words.isEmpty { display = words }
+            loaded = typed.names
+        }
         // A codex command opens on no message of the user's: codex records
         // none, and a reopen draws what codex does (`commandTurn`). A `!`
         // command is the user's own line, codex's included.
@@ -1341,6 +1445,8 @@ final class AgentRunner: ObservableObject {
                                           ? AttachmentInline.names(in: trimmed) : [],
                                       chatOnlyTurn: options.chatOnly && shellCommand == nil,
                                       loadedSkills: loaded,
+                                      opensSession: shellCommand == nil
+                                          && (sessionId?.isEmpty ?? true),
                                       shellCommand: shellCommand != nil)
             events.append(opening)
             runningTurnOpening = opening.id
@@ -1353,13 +1459,21 @@ final class AgentRunner: ObservableObject {
         }
         commandTurn = command != nil && shellCommand == nil
         turnChatOnly = options.chatOnly && command == nil && shellCommand == nil
+        approverAbsenceSaid = false
+        approverHanded = false
         turnIsKimiHeadless = false
         // Claude's `!`: run first, then handed over (`handOverShellOutput`).
         // Codex's is its driver's (`CodexCommandTurn.shell`).
         claudeShell = isClaude ? shellCommand.map { ClaudeShellTurn(command: $0) } : nil
         pendingShellResults = 0
-        // A plan offered to carry out is answered by sending anything.
+        // A plan offered to carry out is answered by sending anything, and
+        // so is a refused message's way out.
         dismissPlanFollowUp()
+        dismissAccountSwitchOffer()
+        turnRequest = isClaude && command == nil && shellCommand == nil ? (text, options, images) : nil
+        if isClaude, sessionId?.isEmpty ?? true, options.claudeCopyOf?.isEmpty == false {
+            beganAsCopy = true
+        }
         chatOnlyTurnRecorded = false
         kimiThoughtsPlaced = 0
         kimiThoughtSyncPending = false
@@ -1368,7 +1482,8 @@ final class AgentRunner: ObservableObject {
         // Whatever the chips say when this turn's system.init lands is
         // not what this turn ran as — the user is free to move them
         // mid-turn. Captured here, it can only ever describe this send.
-        launchedModelAlias = options.model ?? ""
+        launchedModelPick = options.model ?? ""
+        launchedModelAlias = options.claudeFollowsModelSwitch ? nil : launchedModelPick
         // A refusal describes the turn it happened in; the next one asks
         // for fast mode afresh (credits may have been added meanwhile).
         updateFastModeReport { $0.refusal = nil }
@@ -1412,9 +1527,13 @@ final class AgentRunner: ObservableObject {
             frontEndOffered: true)
         if userWait != TurnPause() { userWait = TurnPause() }
         modeBeforePlan = nil
-        if agentKey == "codex", !options.chatOnly,
-           options.permissionMode != AgentAskingMode.codexPlan {
-            codexModeBeforePlan = options.permissionMode ?? AgentAskingMode.adoptDefault
+        if agentKey == "codex", !options.chatOnly {
+            if options.permissionMode != AgentAskingMode.codexPlan {
+                codexModeBeforePlan = options.permissionMode ?? AgentAskingMode.adoptDefault
+            } else if options.planAsksUser {
+                // Kept with the picks, so known after a relaunch too.
+                codexModeBeforePlan = AgentAskingMode.codexAskForApproval
+            }
         }
         kimiDiscoveryTask?.cancel()
         stdoutReaderFinished = false
@@ -1487,7 +1606,15 @@ final class AgentRunner: ObservableObject {
             // kills straight away.
             if let rpc = rpcTurn, rpc.token == runToken,
                let p = process, p.isRunning {
+                // Work the agent runs in process groups of its own is found
+                // now, while the agent lives — once it exits nothing ties
+                // that work to it — and ended after it has gone: ended
+                // first, the agent would run a turn on its report.
+                let groups = rpc.driver.endsBackgroundGroupsOnStop
+                    ? ChildProcessGroups.foreign(ofParent: p.processIdentifier) : []
                 let grace = rpc.driver.interrupt(peer: rpc.peer)
+                let pid = p.processIdentifier
+                ChildProcessGroups.end(groups, wait: grace + Self.stopGrace) { kill(pid, 0) != 0 }
                 let token = runToken
                 Task { [weak self] in
                     try? await Task.sleep(nanoseconds: UInt64(grace * 1_000_000_000))
@@ -2249,6 +2376,7 @@ final class AgentRunner: ObservableObject {
             if let errText = errorMessage, !errorRowShown {
                 events.append(StreamEvent(kind: .error(message: errText)))
             }
+            noteAccountSwitchRefusal(errorMessage)
             // The turn is over, so the notice has nothing left to warn
             // about — whatever happened is now described by the error
             // row, the answer, or the interrupted row.
@@ -2272,6 +2400,7 @@ final class AgentRunner: ObservableObject {
             }
             setStatus(.done(exitCode: exitCode, errorMessage: errorMessage))
         }
+        turnRequest = nil
         clearHeldBackgroundTasks()
         process = nil
         // Whatever claude was still to read goes nowhere now: a message
@@ -2282,7 +2411,7 @@ final class AgentRunner: ObservableObject {
         // session is unanswerable now (its asker died). Normally the
         // turn can't end with one up (claude blocks on the answer),
         // but a crash or kill can leave one; without this the card and
-        // its sidebar badge outlive the question forever.
+        // the hand its sidebar row raises outlive the question forever.
         cancelPendingApprovals()
 
         // Late session-file discovery: system.init announces the id
@@ -2344,8 +2473,9 @@ final class AgentRunner: ObservableObject {
         let files = inFlightUserFiles
         let key = agentKey
         let known = sessionFileURL
+        let homeIndex = home.index
         Task.detached(priority: .utility) { [weak self] in
-            guard let url = known ?? Self.locateSessionFile(id: sid, agentKey: key)
+            guard let url = known ?? Self.locateSessionFile(id: sid, agentKey: key, home: homeIndex)
             else { return }
             let handle: String?
             switch key {
@@ -2358,6 +2488,9 @@ final class AgentRunner: ObservableObject {
             case "claude_code":
                 handle = AgentSessionFork.resolveCutPoint(matchingUserText: text,
                                                           attachedFiles: files, in: url)
+            case "agy":
+                handle = AntigravitySessionScanner.resolveUserRecord(
+                    matchingUserText: text, attachedFiles: files, in: url)
             default:
                 handle = nil
             }
@@ -2460,9 +2593,12 @@ final class AgentRunner: ObservableObject {
     private func stopKimiTaskWatch() {
         kimiTaskWatch?.cancel()
         kimiTaskWatch = nil
+        kimiRecordedFailure = nil
         kimiTaskReader = nil
         kimiTasks = KimiSessionScanner.BackgroundTasks()
         kimiToolEndings = [:]
+        kimiRanWatch = KimiToolPolicy.RanWatch()
+        kimiChatOnlyBreach = nil
     }
 
     /// The turn has ended: the record is read once more — a notice the
@@ -2500,6 +2636,9 @@ final class AgentRunner: ObservableObject {
             guard let data = line.data(using: .utf8),
                   let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { continue }
+            if let words = KimiSessionScanner.failedTurnReason(record), !words.isEmpty {
+                kimiRecordedFailure = words
+            }
             // How a tool call ended, which stdout does not say: its row is
             // set to it, or — not printed yet — gets it as it is appended.
             if let ending = KimiEventParser.toolEnding(record: record) {
@@ -2513,6 +2652,13 @@ final class AgentRunner: ObservableObject {
                 } else {
                     kimiToolEndings[ending.toolCallId] = ending
                 }
+            }
+            if turnChatOnly, let tool = kimiRanWatch.feed(record: record),
+               kimiChatOnlyBreach == nil, !stopRequested {
+                let words = KimiToolPolicy.breachMessage(agentName: agentDisplayName, tool: tool)
+                kimiChatOnlyBreach = words
+                events.append(StreamEvent(kind: .error(message: words)))
+                killChild(reason: "Chat only: a tool ran")
             }
             guard let notice = kimiTasks.feed(record: record, now: now) else { continue }
             // Never after Stop: the task goes down with the turn, and the
@@ -2610,6 +2756,11 @@ final class AgentRunner: ObservableObject {
                 stoppable = nil
             case "kimi":
                 start = KimiSessionScanner.latestTurn(of: url)?.startedAt
+                stoppable = nil
+            case "agy":
+                // A turn agy runs elsewhere — its terminal, a headless run —
+                // keeps a disabled Stop too.
+                start = AntigravitySessionScanner.lastUserMessageDate(of: url)
                 stoppable = nil
             case "claude_code":
                 start = AgentSessionScanner.lastTurnStartDate(of: url)
@@ -2791,6 +2942,21 @@ final class AgentRunner: ObservableObject {
             if let entry = options.claudeResumeAt, !entry.isEmpty {
                 args.append(contentsOf: [ClaudeCapabilities.resumeSessionAtFlag, entry])
             }
+            // A session another sign-in began, continued on this one: what
+            // claude's refusal named (`ClaudeAccountSwitch`).
+            if options.claudeAllowAccountSwitch {
+                args.append(ClaudeAccountSwitch.allowFlag)
+            }
+        } else if let source = options.claudeCopyOf, !source.isEmpty {
+            // A new session that is claude's own copy of `source` — from the
+            // entry above an earlier message edited in place, where the
+            // refused message was one: the copy leaves out the turns the
+            // edit replaces.
+            args.append(contentsOf: ["--resume", source])
+            if let entry = options.claudeResumeAt, !entry.isEmpty {
+                args.append(contentsOf: [ClaudeCapabilities.resumeSessionAtFlag, entry])
+            }
+            args.append(ClaudeAccountSwitch.copyFlag)
         }
         // The only tools left are the web lookups, pre-approved by the
         // list itself, so there is nothing to approve: the bridge's
@@ -2801,6 +2967,7 @@ final class AgentRunner: ObservableObject {
         // `system.init` still has a bridge to talk to.
         if let bridge = bridge, !options.chatOnly {
             args.append(contentsOf: bridge.argsForClaude())
+            approverHanded = true
             // The hooks that report claude's "don't ask again" suggestions
             // and put an MCP server's forms and links on a card, and the
             // grants of this session's earlier turns — merged into the
@@ -2851,8 +3018,15 @@ final class AgentRunner: ObservableObject {
         // thread a codex that keeps a thread's speed (`CodexKeptSpeed`)
         // runs the tier its rollout saved and ignores the pin: the pin
         // decides a new thread's speed, and a thread with no record
-        // takes it.
-        args.append(contentsOf: options.flags(for: agentKey))
+        // takes it. The model and the effort it keeps too, unless the
+        // command names them: a resumed turn names what the chips show.
+        // In the tool's own folder alone: another account's has a config
+        // of its own, which the catalog does not read, and a model named
+        // from this one would switch the thread's — codex sums the
+        // conversation up first — at every move between Chat only and
+        // another mode, whose turns run what codex answers for their folder.
+        let stated = resuming && home.isOwn ? CodexCatalog.shared.stating(options, folder: cwd.path) : options
+        args.append(contentsOf: stated.flags(for: agentKey))
         // Chat only: the `-c` switch set, and the persona file on RESUMED
         // turns only — `bornPlain` is exactly `resuming`, which is the
         // birth rule (a thread must never be born with the persona; see
@@ -3013,13 +3187,25 @@ final class AgentRunner: ObservableObject {
 
         // Another kimi has this session open — its terminal, its desktop
         // app, an editor — and kimi's own lock says which
-        // (`KimiSessionLock`). A headless kimi would be refused there, but
-        // one over kimi's front end would run and write beside the holder:
-        // so neither starts, and the turn says why, before anything is
-        // spawned or written.
+        // (`KimiSessionLock`). A headless kimi would be refused there, but an
+        // older one's front end would run the turn and write beside the
+        // holder: so neither starts, and the turn says why, before anything
+        // is spawned or written.
         if agentKey == "kimi", let sid = sessionId, !sid.isEmpty,
            let holder = KimiSessionLock.heldElsewhere(sessionId: sid) {
             let message = KimiSessionLock.occupiedMessage(holder, agentName: agentDisplayName)
+            events.append(StreamEvent(kind: .error(message: message)))
+            setStatus(.done(exitCode: -1, errorMessage: message))
+            return
+        }
+        // Another agy has this conversation open — its terminal, from its
+        // first message until it exits, or a headless run — and agy's own
+        // lock says so (tested, never taken). Nothing in agy refuses a second
+        // writer, and two writing at once damage the conversation: so no
+        // turn starts, and it says why.
+        if agentKey == "agy", let sid = sessionId, !sid.isEmpty,
+           AntigravityStore.isOpenElsewhere(id: sid) {
+            let message = AntigravityAcp.openElsewhereMessage(agentName: agentDisplayName)
             events.append(StreamEvent(kind: .error(message: message)))
             setStatus(.done(exitCode: -1, errorMessage: message))
             return
@@ -3037,12 +3223,14 @@ final class AgentRunner: ObservableObject {
         // `codex exec` enforces the same mode (`AgentAskingMode
         // .isCodexFixed`). A kimi turn that loads a chosen skill asks too,
         // in any mode: only kimi's front end loads one
-        // (`AgentTurnDriver.pick`).
+        // (`AgentTurnDriver.pick`). Every agy turn asks, in every mode and
+        // in Chat only: agy has no route here but its front end, and a turn
+        // picked without the verdict is refused as one SipAI cannot run.
+        // Which sends ask is one rule (`AgentTurnDriver.readsFrontEnd`).
         var frontEndOffered = false
         let fixedCodexMode = agentKey == "codex" && AgentAskingMode.isCodexFixed(options.permissionMode)
-        if (agentKey == "codex" || agentKey == "kimi"), !options.chatOnly,
-           options.permissionMode == nil || fixedCodexMode
-            || (agentKey == "kimi" && !options.skillTriggers.isEmpty) {
+        let isAgy = agentKey == "agy"
+        if AgentTurnDriver.readsFrontEnd(agentKey: agentKey, options: options) {
             let deadline = Date().addingTimeInterval(Self.frontEndVerdictWait)
             var verdict = AskingModeGate.frontEnd(agentKey: agentKey)
             if verdict == .pending {
@@ -3070,6 +3258,12 @@ final class AgentRunner: ObservableObject {
                 return
             }
             frontEndOffered = verdict == .offered
+            if isAgy, !frontEndOffered {
+                let message = AntigravityAcp.needsNewerMessage(agentName: agentDisplayName)
+                events.append(StreamEvent(kind: .error(message: message)))
+                setStatus(.done(exitCode: -1, errorMessage: message))
+                return
+            }
         }
         let driver = AgentTurnDriver.pick(agentKey: agentKey, options: options,
                                           isNewSession: sessionId?.isEmpty ?? true,
@@ -3085,6 +3279,27 @@ final class AgentRunner: ObservableObject {
             return
         }
         turnIsKimiHeadless = isKimi && driver == .kimiPrint
+
+        // Chat only on agy runs only with SipAI's plugin in place and on —
+        // without it every one of agy's tools runs under a chip saying Chat
+        // only. The composer holds such a send; this catches every other way
+        // a message gets here: a scheduled run, a plugin turned off in agy
+        // since the composer looked — and a plugin of the session's folder
+        // under SipAI's plugin's name, which agy would load in its place.
+        if isAgy, options.chatOnly {
+            // The folder as agy is told it (`AntigravityAcpTurn.openSession`).
+            let folder = CodexConfigRead.physicalPath(cwd.path)
+            let agentName = agentDisplayName
+            let refusal = await Task.detached(priority: .userInitiated) {
+                AntigravityChatOnly.turnRefusal(folder: folder, agentName: agentName)
+            }.value
+            guard turnStillOurs() else { return }
+            if let message = refusal {
+                events.append(StreamEvent(kind: .error(message: message)))
+                setStatus(.done(exitCode: -1, errorMessage: message))
+                return
+            }
+        }
 
         // One of codex's own commands (`/compact`, `/review`): a turn of its
         // own through codex's app-server, whatever the mode — `codex exec`
@@ -3161,6 +3376,9 @@ final class AgentRunner: ObservableObject {
         // end has not been reached — a child still exiting, a crash.
         if isKimi, let id = sessionId, !id.isEmpty {
             await restoreKimiBinding(sessionId: id)
+            // A session a Chat only message left without its tools is given
+            // them back before a message that may use them.
+            if !options.chatOnly { await KimiSettledTools.giveBack(sessionId: id) }
             guard turnStillOurs() else { return }
             // A headless turn cannot answer a plan review, and in plan mode
             // it can edit nothing: a session an Ask turn left there leaves
@@ -3310,6 +3528,14 @@ final class AgentRunner: ObservableObject {
         let claudeTakesInput = isClaude && ClaudeSteer.takesInput(
             installedClaude: AgentManager.installedClaudeVersion()?.text,
             replayListed: ClaudeCapabilities.shared.chatOnlyHelp?.listsReplayUserMessages == true)
+        // The window claude works within is stated only when asked, so a
+        // turn whose input stays open asks — once a request of the turn has
+        // been answered, when claude has resolved it for the session.
+        claudeContextWindowAsk = claudeTakesInput && claudeShell == nil
+            && ClaudeAutoCompact.offered(
+                installedClaude: AgentManager.installedClaudeVersion()?.text,
+                flagListed: ClaudeCapabilities.shared.chatOnlyHelp?.listsAutocompact == true)
+            ? ClaudeAutoCompact.Ask.make() : nil
         // A `!` command needs claude's input held open: it is run there,
         // and the rows its terminal writes go in after it.
         if isClaude, claudeShell != nil, !claudeTakesInput {
@@ -3416,7 +3642,8 @@ final class AgentRunner: ObservableObject {
             cleanupCodexImageFilesIfPending()
             return
         }
-        var env = Self.buildEnvironment()
+        var env = isKimi ? Self.kimiEnvironment() : Self.buildEnvironment()
+        for (k, v) in home.environment() { env[k] = v }
         if isClaude, let bridge = bridge {
             for (k, v) in bridge.environmentOverlay(sessionIdOrTaskUuid: sipaiIdentity) {
                 env[k] = v
@@ -3557,9 +3784,10 @@ final class AgentRunner: ObservableObject {
         }
 
         // Claude refused the message as too long before sending anything
-        // (`apply`), and its child has gone: the message goes once more,
-        // as the same turn, and claude compacts before it sends it. A Stop
-        // meanwhile ends the turn the ordinary way below.
+        // (`apply`), and its child has gone: the message goes once more, as
+        // the same turn — an older claude then compacts before it sends it,
+        // one with its auto-compact off refuses it again. A Stop meanwhile
+        // ends the turn the ordinary way below.
         if tooLongResendPending {
             tooLongResendPending = false
             if turnStillOurs() {
@@ -3576,15 +3804,37 @@ final class AgentRunner: ObservableObject {
             }
         }
 
+        // A headless kimi turn whose child ended badly: its record is read
+        // to the end before anything below judges how the turn ended, so
+        // the row is the words kimi kept there.
+        if watchesKimiTasks, Self.exitCodeIfExited(p) != 0, !Task.isCancelled {
+            await readKimiTasks(token: token)
+        }
+
         // All three child tasks have joined — process is done, both
         // pipes are drained. This is the ORDINARY end of a turn; the
         // bounded fallbacks exist only for when it never arrives, and
         // `finalizeTurn` makes whichever gets there first the one that
         // counts.
+        // A Chat only turn's record is read to its end first: the timer
+        // reads it twice a second, and kimi can answer and exit inside one
+        // tick of a tool's end — judged before that read, the turn would
+        // end as done with the tool's row drawn after it.
+        if watchesKimiTasks, turnChatOnly, kimiChatOnlyBreach == nil {
+            await readKimiTasks(token: token)
+        }
+        // A tool ran that Chat only switches off — SipAI stopped the turn
+        // over it, or found it once kimi had gone: the turn ends as failed
+        // on the row that says so.
+        if let words = kimiChatOnlyBreach, turnStillOurs() {
+            finalizeTurn(token: token, exitCode: -1, errorMessage: words, errorRowShown: true)
+            return
+        }
         let exitCode = Self.exitCodeIfExited(p)
         let errText: String? = {
             if Task.isCancelled { return nil }  // user-initiated, not an error
             if exitCode == 0 { return nil }
+            if watchesKimiTasks, let words = kimiRecordedFailure { return words }
             let name = AgentManager.registry
                 .first { $0.key == agentKey }?.name ?? agentKey
             let tail = stderrTail.isEmpty
@@ -3946,6 +4196,15 @@ final class AgentRunner: ObservableObject {
             if let mode = AgentEventParser.permissionMode(line: line), mode != "plan" {
                 modeBeforePlan = mode
             }
+            // Claude's answer about the window it works within: a control
+            // response, which the parse turns into nothing. The folder goes
+            // with it: a change from the Help card runs there.
+            if let ask = claudeContextWindowAsk, ask.sent,
+               var answer = ClaudeAutoCompact.answer(line: line, requestId: ask.requestId) {
+                claudeContextWindowAsk = nil
+                answer.folder = cwd.path
+                onClaudeContextWindow?(answer)
+            }
             // A refused fast call: claude says so once per turn and
             // re-sends the call at standard speed. The parse turns the
             // notification into nothing, so it is read here. The call it
@@ -3956,6 +4215,32 @@ final class AgentRunner: ObservableObject {
                 updateFastModeReport {
                     $0.refusal = refusal
                     $0.lastSpeed = "standard"
+                }
+            }
+            // Claude moved the turn to another model after the model's
+            // safeguards refused it. What it took back — the refused partial
+            // reply as it was streamed — goes from the screen as it goes
+            // from claude's (it never reaches the transcript), before the
+            // parse draws claude's notice. A switch of the session is kept
+            // for the next message (`ClaudeModelSwitch`).
+            if let fallback = ClaudeModelSwitch.record(line: line) {
+                if !fallback.retracted.isEmpty {
+                    let gone = Set(fallback.retracted.map(AgentSessionScanner.claudeRecordPrefix))
+                    events.removeAll { event in
+                        event.recordUuid.map { gone.contains(AgentSessionScanner.claudeRecordPrefix($0)) } ?? false
+                    }
+                }
+                if let switched = fallback.sessionSwitch {
+                    // From here this process runs the model claude switched
+                    // to, and a later turn of it — a message taken after the
+                    // answer, a background task's report — opens by naming
+                    // that model: no alias's. Filed under the pick, a Default
+                    // pick would be named for the fallback's family.
+                    launchedModelAlias = nil
+                    if let id = sessionId {
+                        let change = ClaudeModelSwitch(from: switched.from, to: switched.to, pick: launchedModelPick)
+                        onClaudeModelSwitch?(id, change)
+                    }
                 }
             }
             // A skill loaded ahead of the message that claude did not
@@ -3986,6 +4271,17 @@ final class AgentRunner: ObservableObject {
             // (`sentIntoTurn`), so no "Sipping…" comes back under it; one
             // drawn after claude's answer opens the report claude runs on it.
             var taskNotices: [StreamEvent] = []
+            // SipAI's approval helper did not start for this turn: no card
+            // can come, and claude fails the first tool call it makes. Said
+            // once in the turn, and only of a turn that was handed the
+            // helper. A notice of SipAI's own, not part of the agent's
+            // answer: it opens the answer, so compact view keeps it in sight.
+            if approverHanded, !approverAbsenceSaid,
+               AgentEventParser.approverDidNotStart(line: line, server: MCPBridge.approverServerName) {
+                approverAbsenceSaid = true
+                let notice = AgentEventParser.approverNotStartedNotice(agentName: agentDisplayName)
+                taskNotices.append(StreamEvent(kind: .userMessage(text: notice), isSystemNotice: true))
+            }
             if let notice = backgroundTasks.read(line: line), !stopRequested {
                 taskNotices.append(StreamEvent(
                     kind: .userMessage(text: notice), isSystemNotice: true,
@@ -4155,6 +4451,14 @@ final class AgentRunner: ObservableObject {
             }
             if let ctx = event.contextTokens, ctx > 0 {
                 lastContextTokens = ctx
+                // Only a main-loop call carries the figure, so the window
+                // claude has resolved for the session is ready to be asked
+                // for. Asked once a turn.
+                if var ask = claudeContextWindowAsk, !ask.sent, let input = claudeInput {
+                    input.write(ClaudeAutoCompact.requestLine(requestId: ask.requestId))
+                    ask.sent = true
+                    claudeContextWindowAsk = ask
+                }
             }
             if let state = event.fastModeState {
                 // The reason rides the same two events as the state, so
@@ -4182,15 +4486,17 @@ final class AgentRunner: ObservableObject {
                 // guard costs nothing now and is what stops the day
                 // either starts reporting one from filing another
                 // agent's vocabulary in that map.
-                resolvedModel = ResolvedModel(alias: launchedModelAlias,
-                                              fullId: model)
+                if let alias = launchedModelAlias {
+                    resolvedModel = ResolvedModel(alias: alias, fullId: model)
+                }
             }
             if case .result = event.kind {
                 // Claude refused the message as too long before sending
-                // anything, and sent once more it compacts first
-                // (`AgentEventParser.resendsTooLongRefusal`): the turn goes
-                // on — no clock stamp, no verdict, no end — and `runOnce`
-                // sends the message again once this child has exited.
+                // anything: it goes once more
+                // (`AgentEventParser.resendsTooLongRefusal`), so the turn
+                // goes on — no clock stamp, no verdict, no end — and
+                // `runOnce` sends the message again once this child has
+                // exited.
                 // Claude's notice of the refusal stays: the transcript has
                 // it too.
                 if isClaude, !tooLongResendPending,
@@ -4219,6 +4525,10 @@ final class AgentRunner: ObservableObject {
                    !AgentEventParser.failureIsShown(failure, before: events.dropLast()) {
                     events.append(StreamEvent(kind: .error(message: failure)))
                 }
+                noteAccountSwitchRefusal(failure)
+                // Claude has given its verdict on the message: nothing after
+                // it refuses the message itself.
+                turnRequest = nil
                 // A background task the turn started is still running, or
                 // its notification has not reached the model: claude keeps
                 // the run going and reports the task in a turn of its own,
@@ -4340,7 +4650,8 @@ final class AgentRunner: ObservableObject {
                                                                  effort: options.effort),
                 agentName: agentDisplayName,
                 clientVersion: Self.appVersion,
-                defaultPermissionMode: KimiCatalog.readDefaultPermissionMode())
+                defaultPermissionMode: KimiCatalog.readDefaultPermissionMode(),
+                kimiVersion: AgentCLIUpdateMonitor.shared.installed[agentKey]?.text)
         case .codexAppServer:
             // What the turn runs as, stated in full: a value the chip leaves
             // on Default is resolved the way `codex exec` resolves it, since
@@ -4370,6 +4681,12 @@ final class AgentRunner: ObservableObject {
                 },
                 agentName: agentDisplayName,
                 clientVersion: Self.appVersion)
+        case .agyAcp:
+            // The mode, the model and its thinking level are stated by the
+            // turn itself, as the chips name them: agy keeps none of them for
+            // its next process.
+            return AntigravityAcpTurn(text: text, options: options, images: images,
+                                      agentName: agentDisplayName, clientVersion: Self.appVersion)
         default:
             return nil
         }
@@ -4430,8 +4747,9 @@ final class AgentRunner: ObservableObject {
     /// not in plan mode costs a read.
     private func leaveCodexPlanModeIfLeftOn(sessionId id: String, binary: String) async {
         let known = sessionFileURL
+        let homeIndex = home.index
         let leftOn = await Task.detached(priority: .userInitiated) { () -> (on: Bool, model: String?) in
-            guard let rollout = known ?? Self.locateSessionFile(id: id, agentKey: "codex")
+            guard let rollout = known ?? Self.locateSessionFile(id: id, agentKey: "codex", home: homeIndex)
             else { return (false, nil) }
             return CodexAppServer.planModeLeftOn(rollout: rollout)
         }.value
@@ -4461,7 +4779,9 @@ final class AgentRunner: ObservableObject {
         p.executableURL = URL(fileURLWithPath: binary)
         p.arguments = arguments
         p.currentDirectoryURL = cwd
-        p.environment = Self.buildEnvironment()
+        var env = isKimi ? Self.kimiEnvironment() : Self.buildEnvironment()
+        for (k, v) in home.environment() { env[k] = v }
+        p.environment = env
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
         p.standardInput = stdinPipe
@@ -4553,7 +4873,8 @@ final class AgentRunner: ObservableObject {
             }
             return
         }
-        var env = Self.buildEnvironment()
+        var env = isKimi ? Self.kimiEnvironment() : Self.buildEnvironment()
+        for (k, v) in home.environment() { env[k] = v }
         for (k, v) in turn.environment { env[k] = v }
         p.environment = env
 
@@ -4814,9 +5135,9 @@ final class AgentRunner: ObservableObject {
             runner.refreshSteerable()
         }
 
-        func steerTaken(text: String) {
+        func steerTaken(text: String, opensTurn: Bool) {
             guard let runner = live else { return }
-            runner.drawSteerTaken(text: text, opensTurn: false)
+            runner.drawSteerTaken(text: text, opensTurn: opensTurn)
         }
 
         func setCompacting(_ on: Bool) {
@@ -4916,6 +5237,10 @@ final class AgentRunner: ObservableObject {
             NSLog("%@", "SipAI: could not restore \(pending.file.path): "
                   + "\(error.localizedDescription) — the journal keeps it for the next launch.")
         }
+        // Kimi may have made the session's list of tools while they were
+        // off, and it keeps that list: given back now, so the session is
+        // whole in kimi's own terminal too.
+        Task { await KimiSettledTools.giveBack(sessionId: pending.sessionId) }
     }
 
     /// A new kimi session's first Chat only turn, through kimi's local
@@ -4928,6 +5253,7 @@ final class AgentRunner: ObservableObject {
                                 images: [AgentImage] = [], binary: String) async {
         let token = runToken
         kimiWebTurnToken = token
+        kimiChatOnlyBreach = nil
         defer { if kimiWebTurnToken == token { kimiWebTurnToken = nil } }
         func fail(_ message: String) {
             guard token == runToken else { return }
@@ -4999,21 +5325,14 @@ final class AgentRunner: ObservableObject {
         let policyFile = KimiSessionScanner.sessionDirectory(forId: sid)
             .map { KimiToolPolicy.disabledFile(sessionDir: $0) }
         if binding == .atCreation {
-            // A kimi that binds at creation applies a session's tool
-            // policy when it OPENS the session, and a prompt's own list
-            // not to that prompt's turn (measured: the list stored, every
-            // tool still sent). So the session it just made and bound is
-            // closed, its policy file written the way a resumed Chat only
-            // turn writes it — journal first, restored by whichever
-            // caller ends the turn — and a fresh server opens it for the
-            // prompt.
+            // A kimi that binds at creation takes the tools a session
+            // offers when it OPENS the session, and may keep that list for
+            // the session's life. So the session it just made is closed
+            // and a fresh server opens it, its tools all in the list; the
+            // prompt then names the ones to switch off, and kimi refuses a
+            // call to one (see `KimiWebTurn`).
             await session.shutdown()
             if stopped() { return }
-            guard await prepareKimiToolPolicy(sessionId: sid) else {
-                guard token == runToken else { return }
-                finalizeTurn(token: token, exitCode: -1, errorMessage: "Chat only refused", errorRowShown: true)
-                return
-            }
             switch await KimiWebServerCall.Session.start(binary: binary, scratchDirectory: cwd) {
             case .failed(let why):
                 serverDidNotStart(why)
@@ -5026,16 +5345,15 @@ final class AgentRunner: ObservableObject {
                 _ = stopped()
                 return
             }
-        } else {
-            // The server writes the policy file for this prompt; what was
-            // there before is nothing, and that is what goes back —
-            // through the same first-caller-wins slot the `--prompt` path
-            // uses, so the bounded finalize a Stop arms (`cancel()`)
-            // restores it too when the server stops answering.
-            onKimiToolPolicyJournal?(sid, .absent)
-            if let policyFile {
-                pendingKimiRestore = (sid, policyFile, .absent)
-            }
+        }
+        // The server writes the policy file for this prompt; what was
+        // there before is nothing, and that is what goes back — through
+        // the same first-caller-wins slot the `--prompt` path uses, so the
+        // bounded finalize a Stop arms (`cancel()`) restores it too when
+        // the server stops answering.
+        onKimiToolPolicyJournal?(sid, .absent)
+        if let policyFile {
+            pendingKimiRestore = (sid, policyFile, .absent)
         }
         func restore() {
             if policyFile != nil {
@@ -5066,20 +5384,23 @@ final class AgentRunner: ObservableObject {
             promptId = id
         }
 
-        // While kimi works, the record is read for one thing only: its
+        // While kimi works, the record is read for two things: its
         // retries of a model request it gets no answer to, the line an
         // ACP turn shows — up to ten attempts over minutes, and nothing
-        // else from kimi meanwhile. The answer itself is read whole
-        // below, once the session is idle.
-        let retries = watchKimiRetries(sessionId: sid, token: token)
-        let idle = await KimiWebTurn.waitIdle(session, sessionId: sid) { Task.isCancelled }
-        retries.cancel()
+        // else from kimi meanwhile — and a tool that ran although it is
+        // switched off, which ends the wait. The answer itself is read
+        // whole below, once the session is idle.
+        let server = session
+        let wait = Task { await KimiWebTurn.waitIdle(server, sessionId: sid) { Task.isCancelled } }
+        let watch = watchKimiRetries(sessionId: sid, token: token) { wait.cancel() }
+        let idle = await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
+        watch.cancel()
         if idle != nil {
             await session.shutdown()
         } else {
-            // Stop (the task was cancelled) or the server stopped
-            // answering: the action route, then the shutdown that
-            // certainly ends it.
+            // Stop (the task was cancelled), a tool that ran, or a server
+            // that stopped answering: the action route, then the shutdown
+            // that certainly ends it.
             await KimiWebTurn.abort(session, sessionId: sid, promptId: promptId)
         }
         restore()
@@ -5136,10 +5457,14 @@ final class AgentRunner: ObservableObject {
                 }
             }
             trimLiveEventsIfNeeded()
-            failure = KimiWebTurn.failure(in: items, lastTurnReason: idle.lastTurnReason,
-                                          wordless: wordless)
+            failure = KimiWebTurn.toolThatRan(in: items)
+                .map { KimiToolPolicy.breachMessage(agentName: agentDisplayName, tool: $0) }
+                ?? KimiWebTurn.failure(in: items, lastTurnReason: idle.lastTurnReason, wordless: wordless)
         }
-        if let failure {
+        if let words = kimiChatOnlyBreach {
+            // Its row is on the transcript already, put there by the watch.
+            finalizeTurn(token: token, exitCode: -1, errorMessage: words, errorRowShown: true)
+        } else if let failure {
             fail(failure)
         } else if idle != nil {
             finalizeTurn(token: token, exitCode: 0, errorMessage: nil)
@@ -5159,12 +5484,17 @@ final class AgentRunner: ObservableObject {
     /// turn waits on the server: polled at the server's own pace, through
     /// the rule an ACP turn's record is read by (`KimiSessionScanner
     /// .RetryWatch`). The caller cancels it when the wait ends; the turn's
-    /// end clears the line.
-    private func watchKimiRetries(sessionId sid: String, token: Int) -> Task<Void, Never> {
+    /// end clears the line. The same reads show a tool that ran although
+    /// Chat only switches it off: its row is drawn here, and `onToolRan`
+    /// ends the wait.
+    private func watchKimiRetries(
+        sessionId sid: String, token: Int, onToolRan: @escaping () -> Void
+    ) -> Task<Void, Never> {
         Task { @MainActor [weak self] in
             var wire: URL? = nil
             var tail = KimiSessionScanner.RecordTail()
             var retry = KimiSessionScanner.RetryWatch()
+            var ran = KimiToolPolicy.RanWatch()
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(KimiWebTurn.pollInterval * 1_000_000_000))
                 guard let self, token == self.runToken, !Task.isCancelled else { return }
@@ -5184,7 +5514,18 @@ final class AgentRunner: ObservableObject {
                     KimiSessionScanner.RecordTail.read(url, from: from)
                 }.value
                 guard !data.isEmpty, !Task.isCancelled, token == self.runToken else { continue }
-                for line in tail.lines(adding: data) { retry.feed(line: line) }
+                for line in tail.lines(adding: data) {
+                    retry.feed(line: line)
+                    guard line.contains("\"toolCallId\""),
+                          let record = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+                          let tool = ran.feed(record: record),
+                          self.kimiChatOnlyBreach == nil, !self.stopRequested
+                    else { continue }
+                    let words = KimiToolPolicy.breachMessage(agentName: self.agentDisplayName, tool: tool)
+                    self.kimiChatOnlyBreach = words
+                    self.events.append(StreamEvent(kind: .error(message: words)))
+                    onToolRan()
+                }
                 // Set only on a change: every write re-renders the
                 // transcript, and most reads bring none.
                 let notice = retry.notice ?? ""
@@ -5228,6 +5569,7 @@ final class AgentRunner: ObservableObject {
     private func awaitSessionFile(id: String) {
         guard sessionFileSearch == nil, !id.isEmpty else { return }
         let key = agentKey
+        let homeIndex = home.index
         sessionFileSearch = Task { @MainActor [weak self] in
             let deadline = Date().addingTimeInterval(Self.sessionFileRetryGrace)
             while !Task.isCancelled, Date() < deadline {
@@ -5238,7 +5580,7 @@ final class AgentRunner: ObservableObject {
                 // directory and stats a candidate in each, and this runs
                 // while a turn is streaming.
                 let found = await Task.detached(priority: .utility) {
-                    Self.locateSessionFile(id: id, agentKey: key)
+                    Self.locateSessionFile(id: id, agentKey: key, home: homeIndex)
                 }.value
                 // Re-check across the await — `runOnce`'s own backstop
                 // can have landed the file while this was looking.
@@ -5550,6 +5892,7 @@ final class AgentRunner: ObservableObject {
         let merged = dirs.joined(separator: ":") + (existing.isEmpty ? "" : ":" + existing)
         env["PATH"] = merged
         overlayProxyVars(into: &env)
+        overlayTextEncoding(into: &env)
         return env
     }
 
@@ -5757,12 +6100,18 @@ final class AgentRunner: ObservableObject {
             // the thread id, and so is the rollout file name's tail.
             let threadId = sessionId.flatMap { $0.isEmpty ? nil : $0 }
                 ?? Self.rolloutThreadId(watched)
-            format = .codex(threadId: threadId,
-                            sessionRoot: CodexSessionScanner.sessionRoot)
+            let root = home.codexSessions ?? CodexSessionScanner.sessionRoot
+            format = .codex(threadId: threadId, sessionRoot: root)
         case "kimi":
             // The folder a live kimi process reports is a real path, as
             // is the one kimi records for the session.
             format = .kimi(workDir: KimiWebTurn.resolvedPath(cwd))
+        case "agy":
+            // agy's lock and its index both name the conversation; its
+            // transcript sits in the conversation's own folder.
+            guard let id = sessionId.flatMap({ $0.isEmpty ? nil : $0 })
+                    ?? AntigravityStore.conversationId(ofTranscript: watched) else { return }
+            format = .antigravity(conversationId: id)
         case "claude_code":
             format = .claude
         default:
@@ -5867,18 +6216,33 @@ final class AgentRunner: ObservableObject {
     /// candidate in each, which is not something to repeat on the
     /// MainActor while a turn is streaming. It reads two `let`s and the
     /// file system, nothing else.
-    nonisolated static func locateSessionFile(id: String,
-                                              agentKey: String) -> URL? {
+    /// `home` is the account the session runs on (`AgentHome.index`);
+    /// nil looks in every folder SipAI records for the agent.
+    nonisolated static func locateSessionFile(id: String, agentKey: String,
+                                              home: Int? = nil) -> URL? {
+        let homes = home.map { [AgentHome(agentKey: agentKey, index: $0)] } ?? AgentHomes.all(agentKey)
         switch agentKey {
-        case "codex": return CodexSessionScanner.rolloutFile(namedForId: id)
+        case "codex":
+            for home in homes {
+                let root = home.codexSessions ?? CodexSessionScanner.sessionRoot
+                if let url = CodexSessionScanner.rolloutFile(namedForId: id, root: root) { return url }
+            }
+            return nil
         case "kimi":  return locateKimiWireFile(id: id)
-        case "claude_code": return locateSessionFile(id: id)
+        case "agy":   return AntigravitySessionScanner.locateTranscript(id: id)
+        case "claude_code":
+            for home in homes {
+                if let url = locateSessionFile(id: id, root: home.claudeProjects ?? AgentSessionScanner.sessionRoot) {
+                    return url
+                }
+            }
+            return nil
         default:      return nil
         }
     }
 
     private func locateSessionFile(id: String) -> URL? {
-        Self.locateSessionFile(id: id, agentKey: agentKey)
+        Self.locateSessionFile(id: id, agentKey: agentKey, home: home.index)
     }
 
     /// `sessions/*/<id>/agents/main/wire.jsonl`. The session id IS the
@@ -5903,10 +6267,9 @@ final class AgentRunner: ObservableObject {
         return nil
     }
 
-    /// Glob `~/.claude/projects/*/<id>.jsonl` for the JSONL file that
-    /// matches a newly-discovered session id.
-    nonisolated private static func locateSessionFile(id: String) -> URL? {
-        let root = AgentSessionScanner.sessionRoot
+    /// Glob `<projects>/*/<id>.jsonl` for the JSONL file that matches a
+    /// newly-discovered session id, in the account's `projects/` folder.
+    nonisolated private static func locateSessionFile(id: String, root: URL) -> URL? {
         guard let projectDirs = try? FileManager.default.contentsOfDirectory(
             at: root,
             includingPropertiesForKeys: nil,

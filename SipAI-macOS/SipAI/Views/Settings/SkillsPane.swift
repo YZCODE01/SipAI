@@ -1254,7 +1254,9 @@ private struct SkillsPaneRow: View {
     /// agent skips it over something SipAI fixes, in files SipAI writes.
     private func offersFix(for agent: String) -> Bool {
         guard row.isManaged, row.notLoaded(by: agent) != nil else { return false }
-        let problems = row.formatProblems.filter { SkillFormat.skips($0, agent: agent) }
+        // As the agent reads the header (`SkillEntry.formatProblems`).
+        let read = row.entries[agent]?.formatProblems ?? row.formatProblems
+        let problems = read.filter { SkillFormat.skips($0, agent: agent) }
         return !problems.isEmpty && problems.allSatisfy(SkillFormat.fixable)
     }
 

@@ -53,7 +53,7 @@ final class JSONRPCLinePeer: @unchecked Sendable {
     }
 
     enum Failure: Error, Equatable {
-        /// The other side answered with an error object.
+        /// The other side answered with an error object, in its words.
         case remote(code: Int, message: String)
         /// The conversation is over: the child's stdout ended, or this
         /// side closed it.
@@ -217,13 +217,24 @@ final class JSONRPCLinePeer: @unchecked Sendable {
             let result: Result<Any?, Failure>
             if let error = message["error"] as? [String: Any] {
                 result = .failure(.remote(code: (error["code"] as? NSNumber)?.intValue ?? 0,
-                                          message: (error["message"] as? String) ?? ""))
+                                          message: Self.words(of: error)))
             } else {
                 let value = message["result"]
                 result = .success(value is NSNull ? nil : value)
             }
             deliver { [weak self] in self?.complete(key, result) }
         }
+    }
+
+    /// What an error object says. An ACP server answers a fault of its own
+    /// with the protocol's bare "Internal error" and keeps the reason beside
+    /// it (`data.details`): the reason is then the message.
+    private static func words(of error: [String: Any]) -> String {
+        let message = (error["message"] as? String) ?? ""
+        guard message == "Internal error",
+              let details = (error["data"] as? [String: Any])?["details"] as? String,
+              !details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return message }
+        return details
     }
 
     /// One of OUR ids, as the other side echoed it: a number, or a

@@ -16,7 +16,14 @@
 //    one folder, token-free against `../ChatOnlyMode/fake_server.py`,
 //    each held to the id its OWN announcement names — and the same with
 //    identical words, where the only honest answer is none;
-// 3. the runner's wiring, read off AgentRunner.swift.
+// 3. the runner's wiring, read off AgentRunner.swift;
+// 4. the name each session is then listed under, over kimi's own
+//    `state.json` shapes. Kimi keeps a session's first message as its title
+//    — word for word, cut at 200 characters, SipAI's own markers included —
+//    until a rename or a title its model wrote. Listed under that, a
+//    scheduled run reads `<scheduled-task name="…">` and a message with a
+//    text file reads the file's contents;
+// 5. the same with the installed kimi, token-free.
 //
 // Nothing here is part of the app target.
 
@@ -160,9 +167,10 @@ func findKimi() -> String? {
 final class Fake {
     let process = Process()
     var port = 0
-    init?(script: String, record: URL) {
+    /// - Parameter delay: seconds before an answer, which hold a turn open.
+    init?(script: String, record: URL, delay: Int = 0) {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["python3", script, record.path, "--chat-delay", "3"]
+        process.arguments = ["python3", script, record.path, "--chat-delay", "\(delay)"]
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice
@@ -235,15 +243,15 @@ func newestNew(excluding: Set<String>) -> String? {
     return best?.0
 }
 
-if let kimi = findKimi(), !fakeServer.isEmpty, fm.fileExists(atPath: fakeServer),
-   let server = Fake(script: fakeServer, record: root.appendingPathComponent("requests")) {
-    // A fresh home per phase keeps the two phases' sessions apart.
+/// Kimi's only provider is the stand-in, and no session of an earlier
+/// section is in the store.
+func freshStore(port: Int) {
     try? fm.removeItem(at: home.appendingPathComponent("sessions"))
     try! """
     default_model = "fake/fake-model"
 
     [providers.fake]
-    base_url = "http://127.0.0.1:\(server.port)/v1"
+    base_url = "http://127.0.0.1:\(port)/v1"
     type = "openai"
     api_key = "junk"
 
@@ -254,6 +262,11 @@ if let kimi = findKimi(), !fakeServer.isEmpty, fm.fileExists(atPath: fakeServer)
     capabilities = [ "tool_use" ]
 
     """.write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+}
+
+if let kimi = findKimi(), !fakeServer.isEmpty, fm.fileExists(atPath: fakeServer),
+   let server = Fake(script: fakeServer, record: root.appendingPathComponent("requests"), delay: 3) {
+    freshStore(port: server.port)
     let folder = root.appendingPathComponent("Shared Folder", isDirectory: true)
     try! fm.createDirectory(at: folder, withIntermediateDirectories: true)
 
@@ -366,6 +379,140 @@ check("the scanner answers only when ONE directory passes and none is undecided"
       scanner.contains("guard !undecided, matches.count == 1"))
 check("the scanner no longer keeps a newest-wins candidate",
       !scanner.contains("born > best!.at"))
+
+// MARK: - 4. The name a session is listed under
+
+section("4. the name in the list, over kimi's own state.json shapes")
+
+let taskMarker = #"<scheduled-task name="daily-report"></scheduled-task>"#
+let filePath = "/Users/example-user/Projects/app/docs/notes.md"
+let fileReference = AttachmentInline.appendingReferences(
+    [AttachmentInline.FileReference(name: "notes.md", path: filePath, isFolder: false)],
+    to: "What does the attached file say?")
+let inlinedFile = "Sum the second column\n\n"
+    + AttachmentInline.block(name: "report.csv",
+                             text: (0..<400).map { "row \($0),secret figure \($0 * 7)" }.joined(separator: "\n"),
+                             truncated: false)
+
+/// Kimi's title for a first message: whitespace run together, 200 characters
+/// at most — what cuts one of SipAI's markers in two.
+func kimiTitle(_ text: String) -> String {
+    String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200))
+}
+
+/// One session as kimi 2.11 leaves it: `state.json` with its title fields,
+/// and a wire opening on `text` (nil: no message of the user's to read).
+func writeNamed(_ id: String, text: String?, title: String?, kind: String? = "replaceable",
+                custom: Bool? = false, forkedFrom: String? = nil) {
+    writeSession(bucket: "wd_names", id: id, cwd: project, text: text)
+    var state: [String: Any] = [
+        "id": id, "version": 2, "cwd": project.path, "archived": false,
+        "agents": ["main": ["type": "main"]], "custom": [String: Any](),
+        "clientKind": "cli", "visibility": ["cli"], "createdAt": 1_798_590_903_540,
+        "updatedAt": 1_798_590_903_714, "snapshot": ["organizationInstructions": NSNull()],
+        "lastTurnReason": "completed",
+    ]
+    if let title { state["title"] = title }
+    if let kind { state["titleKind"] = kind }
+    if let custom { state["isCustomTitle"] = custom }
+    if let forkedFrom { state["forkedFrom"] = forkedFrom }
+    if let text { state["lastPrompt"] = kimiTitle(text) }
+    try! JSONSerialization.data(withJSONObject: state)
+        .write(to: home.appendingPathComponent("sessions/wd_names/\(id)/state.json"))
+}
+
+try? fm.removeItem(at: home.appendingPathComponent("sessions"))
+let longWords = "Explain this repository in detail, with every folder and what it holds, one after another"
+writeNamed("task", text: taskMarker + "Summarise the repository",
+           title: kimiTitle(taskMarker + "Summarise the repository"))
+writeNamed("file", text: fileReference, title: kimiTitle(fileReference))
+writeNamed("inlined", text: inlinedFile, title: kimiTitle(inlinedFile))
+let filesAlone = AttachmentInline.appendingReferences(
+    [AttachmentInline.FileReference(name: "notes.md", path: filePath, isFolder: false)], to: "")
+writeNamed("files-alone", text: filesAlone, title: kimiTitle(filesAlone))
+let imageAlone = AttachmentInline.imageMarker(name: "chart.png")
+writeNamed("image-alone", text: imageAlone, title: kimiTitle(imageAlone + " [image]"))
+writeNamed("long", text: longWords, title: longWords)
+writeNamed("cleared", text: "Rename the parser", title: "And the tests too")
+writeNamed("placeholder", text: "Tidy the imports", title: "New Session")
+writeNamed("unflagged", text: "Check the links", title: "Check the links " + taskMarker, kind: nil, custom: nil)
+writeNamed("unread", text: nil, title: kimiTitle(inlinedFile))
+writeNamed("unread-edge", text: nil, title: "Sum the second column <sipai-attach")
+writeNamed("older", text: taskMarker + "Summarise the repository", title: nil, kind: nil)
+writeNamed("generated", text: "please look at why the build is slow", title: "Slow build", kind: "generated")
+writeNamed("renamed", text: "Fix the parser", title: "Parser <v2> work", custom: true)
+writeNamed("named-in-kimi", text: "Fix the parser", title: "Parser work", kind: "custom", custom: true)
+writeNamed("branch", text: "Fix the parser", title: "Try it with a table", forkedFrom: "session_parent")
+writeNamed("fork-task", text: taskMarker + "Summarise the repository",
+           title: "Fork: " + kimiTitle(taskMarker + "Summarise the repository"), forkedFrom: "session_parent")
+writeNamed("fork-inlined", text: inlinedFile, title: "Fork: " + kimiTitle(inlinedFile), forkedFrom: "session_parent")
+
+let named = Dictionary(uniqueKeysWithValues: KimiSessionScanner.scan().map { ($0.id, $0) })
+func listed(_ id: String) -> String { named[id]?.title ?? "(not listed)" }
+func isNamed(_ label: String, _ id: String, _ name: String) {
+    check(label, listed(id) == name && named[id]?.titleIsFallback == false, "“\(listed(id))”")
+}
+isNamed("a scheduled run is listed under its prompt, not under SipAI's marker", "task", "Summarise the repository")
+check("…filed under its task all the same", named["task"]?.scheduledTaskName == "daily-report")
+check("…the name it had from the instant it started",
+      AgentSessionScanner.title(fromPrompt: taskMarker + "Summarise the repository") == listed("task"))
+isNamed("a message with a file attached is listed under its words", "file", "What does the attached file say?")
+isNamed("a Chat only message is never named by the file inside it", "inlined", "Sum the second column")
+check("a message of files alone has no words to be named by: the folder names it, marked as a fallback",
+      listed("files-alone") == "Project A session" && named["files-alone"]?.titleIsFallback == true,
+      listed("files-alone"))
+check("…an image alone too, though kimi's copy of it is left with a word of its own",
+      listed("image-alone") == "Project A session" && named["image-alone"]?.titleIsFallback == true,
+      listed("image-alone"))
+isNamed("a long first message is cut as every other agent's is", "long",
+        AgentSessionScanner.title(fromPrompt: longWords) ?? "")
+isNamed("a session whose name was cleared goes back to its first message, not the next one sent",
+        "cleared", "Rename the parser")
+isNamed("kimi's own placeholder names nothing", "placeholder", "Tidy the imports")
+isNamed("a title kimi flags in no way is read as kimi reads it, a stand-in", "unflagged", "Check the links")
+isNamed("with no first message to read, kimi's copy names the session, less the file it cut into",
+        "unread", "Sum the second column")
+isNamed("…and less a marker cut inside its own opening", "unread-edge", "Sum the second column")
+isNamed("a session an older kimi left with no title is named as before", "older", "Summarise the repository")
+isNamed("a title kimi's model wrote is the session's name", "generated", "Slow build")
+isNamed("a name given in SipAI is kept as typed, though kimi's kind still says replaceable",
+        "renamed", "Parser <v2> work")
+isNamed("a name given in kimi is kept", "named-in-kimi", "Parser work")
+isNamed("a branch keeps its own name, not its parent's first message", "branch", "Try it with a table")
+isNamed("a fork made in kimi's terminal keeps kimi's name for it, less SipAI's marker",
+        "fork-task", "Fork: Summarise the repository")
+isNamed("…and less the file its parent's title was cut inside", "fork-inlined", "Fork: Sum the second column")
+
+// MARK: - 5. The installed kimi's own titles
+
+section("5. the installed kimi's titles, and the names they are listed under (token-free)")
+
+if let kimi = findKimi(), !fakeServer.isEmpty, fm.fileExists(atPath: fakeServer),
+   let server = Fake(script: fakeServer, record: root.appendingPathComponent("requests-names")) {
+    freshStore(port: server.port)
+    let folder = root.appendingPathComponent("Named Folder", isDirectory: true)
+    try! fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    let turns = [taskMarker + "Summarise the repository", fileReference, inlinedFile]
+        .map { Turn(kimi: kimi, prompt: $0, cwd: folder) }
+    for turn in turns { try! turn.process.run() }
+    for turn in turns { turn.process.waitUntilExit() }
+    pump(0.3)
+    let real = Dictionary(uniqueKeysWithValues: KimiSessionScanner.scan().map { ($0.id, $0) })
+    let expected = ["Summarise the repository", "What does the attached file say?", "Sum the second column"]
+    for (turn, name) in zip(turns, expected) {
+        let id = turn.announced ?? ""
+        let state = KimiSessionScanner.sessionDirectory(forId: id)
+            .flatMap { try? Data(contentsOf: $0.appendingPathComponent("state.json")) }
+            .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+        note("kimi keeps \(state["titleKind"] as? String ?? "no title kind"): "
+             + "\((state["title"] as? String).map { "“" + $0.prefix(90) + "”" } ?? "no title")")
+        check("the installed kimi's session is listed as “\(name)”", real[id]?.title == name,
+              real[id]?.title ?? "(not listed: \(id.isEmpty ? "kimi named no session" : id))")
+    }
+    server.stop()
+} else {
+    print("  SKIP  kimi, python3 or the fake server is not available here")
+}
 
 cleanup()
 print("")

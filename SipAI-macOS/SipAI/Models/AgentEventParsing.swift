@@ -50,9 +50,9 @@ enum AgentEventParser {
             return parseSystem(obj, fallbackCwd: fallbackCwd,
                                includeLocalCommands: includeUserMessages)
         case "assistant":
-            return parseAssistant(obj, includeThinking: includeThinking)
+            return stamped(parseAssistant(obj, includeThinking: includeThinking), with: obj)
         case "user":
-            let toolResults = parseUserToolResult(obj)
+            let toolResults = stamped(parseUserToolResult(obj), with: obj)
             if !toolResults.isEmpty || !includeUserMessages {
                 return toolResults
             }
@@ -135,6 +135,14 @@ enum AgentEventParser {
             return [StreamEvent(kind: .userMessage(text: output),
                                 isSystemNotice: true)]
         }
+        // Claude's own notice — the model switched after its safeguards
+        // refused a message, switched for a turn, or a line of its own —
+        // drawn where its terminal draws it, and where a reopen draws it.
+        // A switch is the turn's news, not part of the answer: it opens a
+        // new line in compact view rather than folding into the old one.
+        if let notice = AgentSessionScanner.claudeNotice(ofRecord: obj) {
+            return [StreamEvent(kind: .userMessage(text: notice), isSystemNotice: true)]
+        }
         // The agent summarised the conversation and carried on. The
         // context number is about to fall by most of its value, so the
         // transcript says why — on this feed and on the reload alike.
@@ -152,6 +160,14 @@ enum AgentEventParser {
             sessionId: sid, model: model, cwd: cwdStr
         ), fastModeState: obj["fast_mode_state"] as? String,
            fastModeDisabledReason: obj["fast_mode_disabled_reason"] as? String)]
+    }
+
+    /// The events of one record, carrying the record's uuid: claude takes
+    /// a message back by it (`model_refusal_fallback`), and the runner then
+    /// takes the rows it drew from that message off the screen.
+    private static func stamped(_ events: [StreamEvent], with obj: [String: Any]) -> [StreamEvent] {
+        guard let uuid = obj["uuid"] as? String, !uuid.isEmpty else { return events }
+        return events.map { StreamEvent(copying: $0, recordUuid: uuid) }
     }
 
     /// How full the context window is right now: the INPUT side of ONE
@@ -332,13 +348,16 @@ enum AgentEventParser {
     ///
     /// When a process starts on a session whose instruction files (a
     /// CLAUDE.md, a memory file) changed since the conversation's last copy,
-    /// claude attaches each changed file again, whole. Its check for the
-    /// model's limit counts that copy and its compaction before sending does
-    /// not, so near the limit the message is refused without a compaction
-    /// tried. Sent once more, it finds the copy already in the conversation:
-    /// claude compacts first, then answers. SipAI starts a process for every
-    /// message, so it meets this after any edit to those files, where
-    /// claude's own terminal keeps one process and meets it only on a resume.
+    /// claude attaches each changed file again, whole. An older claude's
+    /// check for the model's limit counts that copy and its compaction
+    /// before sending does not, so near the limit the message is refused
+    /// without a compaction tried. Sent once more, it finds the copy already
+    /// in the conversation: claude compacts first, then answers. SipAI starts
+    /// a process for every message, so it meets this after any edit to those
+    /// files, where claude's own terminal keeps one process and meets it only
+    /// on a resume. A claude whose compaction counts the copy compacts before
+    /// it sends. With its auto-compact off claude refuses the message all the
+    /// same, and the re-send as well, which ends the turn.
     ///
     /// Only where the re-send can do what the first attempt could not:
     ///  * a session that existed before the message — compacting cannot
@@ -429,6 +448,32 @@ enum AgentEventParser {
               let limit = (obj["max_retries"] as? NSNumber)?.intValue
         else { return nil }
         return "API error · Retrying · attempt \(attempt)/\(limit)"
+    }
+
+    /// Whether this line is claude's own report, as its turn starts
+    /// (`system/init`, the main loop's), that the MCP server `server` —
+    /// SipAI's approval helper — is not running: listed as anything but
+    /// connected or still starting, or not listed. An organization's setting
+    /// can turn local MCP servers off. False for every other line. Asked
+    /// only about a turn that was handed the helper: one that was not
+    /// lists no such server either.
+    static func approverDidNotStart(line: String, server: String) -> Bool {
+        guard line.contains("\"init\""), line.contains("\"mcp_servers\""),
+              let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+              obj["type"] as? String == "system", obj["subtype"] as? String == "init",
+              (obj["parent_tool_use_id"] as? String) == nil,
+              let servers = obj["mcp_servers"] as? [[String: Any]] else { return false }
+        guard let mine = servers.first(where: { $0["name"] as? String == server }) else { return true }
+        let status = mine["status"] as? String ?? ""
+        return status != "connected" && status != "pending"
+    }
+
+    /// The notice for it, once in the turn. Claude was told to ask the
+    /// helper before each tool call, so without it the first call fails
+    /// and claude exits on it.
+    static func approverNotStartedNotice(agentName: String) -> String {
+        String(localized: "SipAI's approval helper didn't start for this message, so no approval, question or plan card can show in it, and \(agentName) stops with an error at the first tool it tries to use. An organization's settings can turn the helper off, as a local MCP server.",
+               comment: "Notice in a Claude Code turn whose MCP approval helper did not start; placeholder is the agent's name")
     }
 
     /// Claude's own sentence when the API refused a call's fast mode for

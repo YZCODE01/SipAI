@@ -159,6 +159,10 @@ final class AgentManager: ObservableObject {
         // `KimiSessionScanner` instead, which honours the variable.
         AgentInfo(key: "kimi", name: "Kimi Code", cmd: "kimi",
                   storeDir: ".kimi-code/sessions"),
+        // The Antigravity CLI keeps its store under HOME, and
+        // `AntigravityStore` reads it where the child would.
+        AgentInfo(key: "agy", name: "Antigravity CLI", cmd: "agy",
+                  storeDir: ".gemini/antigravity-cli"),
     ]
 
     /// Agent CLIs detected on this machine (binary found on disk).
@@ -246,9 +250,12 @@ final class AgentManager: ObservableObject {
         let hidden = Set(config?.hiddenAgents ?? [])
         var next: [String: AgentPresence] = [:]
         for agent in Self.registry {
+            // Signed in in another account's folder is signed in.
             next[agent.key] = AgentPresence.resolve(
                 installed: isAgentInstalled(agent.key),
-                verdict: carriedVerdicts[agent.key],
+                verdict: AgentHomeAccounts.presenceVerdict(
+                    own: carriedVerdicts[agent.key],
+                    others: AgentHomeAccounts.shared.otherKinds(agent.key)),
                 hidden: hidden.contains(agent.key))
         }
         if next != presences { presences = next }
@@ -503,11 +510,19 @@ final class AgentManager: ObservableObject {
     /// manager writes: a draft's custom-group filing, at the moment the
     /// session id arrives (`migrateRunner`). Weak for the same reason
     /// as the bridge — both are `@StateObject`s owned by `SipAIApp`.
-    private weak var config: ConfigManager?
+    private(set) weak var config: ConfigManager?
 
     func configure(bridge: MCPBridge, config: ConfigManager) {
         mcpBridge = bridge
         self.config = config
+        config.publishAccountHomes()
+        // Another account's sign-in moving changes whether the agent is
+        // signed in at all, and which accounts the usage window has a card
+        // for — the icon with them.
+        AgentHomeAccounts.shared.onChange = { [weak self] in
+            self?.recomputePresence()
+            UsageMonitor.shared.rebuildCards()
+        }
         followCompactView(config)
         bridge.questionPolicy = { [weak self] req in
             self?.questionPolicy(for: req) ?? .unanswerable
@@ -785,7 +800,8 @@ final class AgentManager: ObservableObject {
             sessionId: nil,
             initialName: draft.name,
             bridge: mcpBridge,
-            agentKey: draft.agentKey
+            agentKey: draft.agentKey,
+            homeIndex: draftHomeIndex(draft)
         )
         wireCallbacks(on: runner, forDraft: draft)
         runners[key] = runner
@@ -875,8 +891,14 @@ final class AgentManager: ObservableObject {
         runner.onKimiBindingJournal = { [weak self] sessionId, owed in
             self?.config?.setKimiBindingRestore(owed, for: sessionId)
         }
+        runner.onClaudeModelSwitch = { [weak self] sessionId, change in
+            self?.config?.setAgentSessionModelSwitch(change, for: sessionId)
+        }
         runner.onChatOnlyTurnRecorded = { [weak self] sessionId, handle in
             self?.config?.noteAgentChatOnlyTurn(handle, for: sessionId)
+        }
+        runner.onClaudeContextWindow = { [weak self] answer in
+            self?.config?.setAgentModelAutoCompactWindow(answer)
         }
         runner.agentLabelProvider = { [weak self, weak runner] in
             guard let runner else { return "" }
@@ -1049,8 +1071,8 @@ final class AgentManager: ObservableObject {
     // MARK: - Branches
 
     /// Adopt a session a branch just created (`AgentSessionFork`,
-    /// `CodexSessionFork`, `KimiSessionFork`) and hand back its runner,
-    /// ready to send.
+    /// `CodexSessionFork`, `KimiSessionFork`, `AntigravitySessionFork`)
+    /// and hand back its runner, ready to send.
     ///
     /// Same shape as `migrateRunner`'s placeholder injection, and for the
     /// same two reasons — one cosmetic, one a correctness trap:
@@ -1109,6 +1131,11 @@ final class AgentManager: ObservableObject {
     /// Refresh detection. Call on app launch and when returning to main view.
     func reload(config: ConfigManager) {
         if self.config == nil { self.config = config }
+        // The other accounts' folders, for the readers that run off the
+        // main actor; once a tick, so a Factory reset reaches them too.
+        // Their sign-ins are read on the same tick.
+        config.publishAccountHomes()
+        AgentHomeAccounts.shared.refresh()
         var installed: [AgentInfo] = []
         // A tool SipAI is updating stays installed while its binary is
         // missing mid-update (`AgentCLIUpdateRules.countsAsInstalled`):
@@ -1160,6 +1187,12 @@ final class AgentManager: ObservableObject {
         // read just landed; a probe verdict from the Guide too) decides
         // presence in this same call, not a run-loop turn later.
         absorbAccounts(UsageMonitor.shared.accounts)
+        // An agent no file speaks for (agy) is asked who it is signed in
+        // as, once a launch: until it has answered it reads as still being
+        // read. A probe already in flight makes this a no-op.
+        for agent in installed where UsageMonitor.shared.owesAccountAsk(agentKey: agent.key) {
+            Task { await AgentGuideActions.shared.probe(agentKey: agent.key) }
+        }
     }
 
     /// Re-check CLI availability every few seconds so installing an
@@ -1194,9 +1227,21 @@ final class AgentManager: ObservableObject {
                 // Every store, one merged newest-first list; each row is
                 // tagged with its agent so the sidebar sections and the
                 // history readers can split them back apart.
+                // Claude Code's and Codex's other accounts keep their
+                // sessions in folders of their own (`AgentHome`), listed
+                // in the agent's one section.
                 var sessions = AgentSessionScanner.scan()
+                for home in AgentHomes.extra("claude_code") {
+                    guard let root = home.claudeProjects else { continue }
+                    sessions.append(contentsOf: AgentSessionScanner.scan(root: root))
+                }
                 sessions.append(contentsOf: CodexSessionScanner.scan())
+                for home in AgentHomes.extra("codex") {
+                    guard let root = home.codexSessions else { continue }
+                    sessions.append(contentsOf: CodexSessionScanner.scan(root: root))
+                }
                 sessions.append(contentsOf: KimiSessionScanner.scan())
+                sessions.append(contentsOf: AntigravitySessionScanner.scan())
                 // Same key the sidebar orders by, so the merged list is
                 // already in display order — see `AgentSession.activityAt`.
                 sessions.sort { $0.activityAt > $1.activityAt }
@@ -1212,9 +1257,15 @@ final class AgentManager: ObservableObject {
             // placeholder joins the list: only that retires a live run.
             let diskFiled = Set(result.sessions
                 .filter { $0.scheduledTaskName != nil }.map(\.id))
+            // An Antigravity CLI branch nobody has sent into yet has no
+            // transcript, and would be left out as an empty shell.
+            let scanned = AntigravitySessionFork.listingBranches(
+                result.sessions,
+                isBranch: { self.config?.agentSessionBranchSource(for: $0) != nil },
+                holdsConversation: AntigravityStore.conversationExists(id:))
             let filed = self.filingLiveScheduledRuns(
                 sessions: self.preservingLiveSessions(
-                    self.applyingPendingStamps(result.sessions)),
+                    self.applyingPendingStamps(scanned)),
                 tasks: self.applyingPendingStamps(tasks: result.scheduledTasks),
                 diskFiled: diskFiled)
             // A delete still under way: its rows stay off the lists
@@ -1512,6 +1563,7 @@ final class AgentManager: ObservableObject {
             // Its Chat only record describes turns that no longer exist.
             config?.clearAgentChatOnlyTurns(for: session.id)
             config?.clearAgentSessionSkillPicks(for: session.id)
+            config?.clearAgentSessionModelSwitch(for: session.id)
             // And there is nothing left to open.
             config?.clearAgentSessionUnread([session.id])
         }
@@ -1570,6 +1622,7 @@ final class AgentManager: ObservableObject {
                 self.externalInFlightSessions.remove(id)
                 self.config?.clearAgentChatOnlyTurns(for: id)
                 self.config?.clearAgentSessionSkillPicks(for: id)
+                self.config?.clearAgentSessionModelSwitch(for: id)
                 self.config?.clearAgentSessionUnread([id])
                 doomedFiles.append(SessionFiles(agentKey: runner.agentKey,
                                                 sessionId: id, fileURL: runner.sessionFileURL))
@@ -1635,8 +1688,11 @@ final class AgentManager: ObservableObject {
             ?? AgentRunner.locateSessionFile(id: session.sessionId, agentKey: session.agentKey)
         switch session.agentKey {
         case "codex":
+            // In the account's own folder: the one its file lies in.
+            let index = fileURL.map { AgentHome.index(ofPath: $0.path, agentKey: "codex") } ?? 1
+            let home = AgentHome(agentKey: "codex", index: index)
             let files = CodexSessionScanner.rolloutFiles(
-                forSessionId: session.sessionId)
+                forSessionId: session.sessionId, root: home.codexSessions ?? CodexSessionScanner.sessionRoot)
             for url in files { try? fm.removeItem(at: url) }
             // Belt and braces: the scanned URL always goes even if the
             // meta re-read failed for it.
@@ -1653,6 +1709,11 @@ final class AgentManager: ObservableObject {
             } else {
                 try? fm.removeItem(at: fileURL)
             }
+        case "agy":
+            // Its files, never the index agy keeps them in (see
+            // `AntigravityStore.conversationFiles`); none while agy's own
+            // terminal has the conversation open.
+            AntigravityStore.removeConversation(id: session.sessionId)
         case "claude_code":
             if let fileURL { try? fm.removeItem(at: fileURL) }
         default:

@@ -194,11 +194,34 @@ struct AgentComposer: View {
     /// Fired after a scheduled task is created, with its directory
     /// name, so the sidebar lists it at once and then rescans.
     var onScheduleCreated: (String) -> Void
+    /// Claude moved this session to another model by itself after a model's
+    /// safeguards refused a message, and the user has picked none since
+    /// (`ClaudeModelSwitch`): the chip names the model claude runs.
+    var modelSwitch: ClaudeModelSwitch? = nil
+    /// A row picked in the model menu, with its value: the user's own pick,
+    /// which ends such a switch, as a model picked in claude's terminal does.
+    var onModelPicked: ((String?) -> Void)? = nil
+    /// Claude Code's and Codex's account for this page (`AgentHome.index`):
+    /// the session's, which it keeps, or the one a new session starts on —
+    /// which the Account chip changes while the first message has not gone
+    /// (`accountHomeEditable`).
+    var accountHome: Int = 1
+    var accountHomeEditable: Bool = false
+    var onAccountHomePicked: ((Int) -> Void)? = nil
 
     @EnvironmentObject var config: ConfigManager
     @ObservedObject private var caps = ClaudeCapabilities.shared
     @ObservedObject private var codexCaps = CodexCatalog.shared
-    @ObservedObject private var kimiCaps = KimiCatalog.shared
+    @ObservedObject var kimiCaps = KimiCatalog.shared
+    /// The Account chip's label may be an account's e-mail, which arrives
+    /// after the chip is drawn.
+    @ObservedObject var accountEmails = AgentAccountEmails.shared
+    /// Claude Code's and Codex's accounts in their folders (`AgentHome`).
+    @ObservedObject var homeAccounts = AgentHomeAccounts.shared
+    /// What the Antigravity CLI last answered it offers: models, levels, modes.
+    @ObservedObject private var agyCaps = AntigravityCatalog.shared
+    /// The plugin a Chat only message on agy waits on (`AntigravityChatOnly`).
+    @ObservedObject private var agyChatOnly = AntigravityChatOnlyPlugin.shared
     @ObservedObject private var skillCatalog = SkillCatalog.shared
     /// The installed versions the Chat only gate reads (`ChatOnlyGate`).
     @ObservedObject private var cliUpdates = AgentCLIUpdateMonitor.shared
@@ -214,6 +237,7 @@ struct AgentComposer: View {
     @State private var inputHeight: CGFloat = 30
     @State private var showingModePopover = false
     @State private var showingModelPopover = false
+    @State var showingAccountPopover = false
     @State private var showingEffortPopover = false
     @State private var showingSchedulePopover = false
     @State private var showingSkillPopover = false
@@ -261,6 +285,7 @@ struct AgentComposer: View {
         // An attached file is a message on its own, as on the chat page.
         (hasText || !attachments.isEmpty)
             && !externalBusy && !chatOnlyPending && askingHold == nil
+            && !(isAgy && chatOnlyActive && agyChatOnly.holdsSend != nil)
             && !shellCommandWaits
             && !(sending && held == nil)
     }
@@ -346,6 +371,12 @@ struct AgentComposer: View {
                     codexCaps.ensureLoaded()
                     kimiCaps.ensureLoaded()
                 }
+            }
+            if isAgy && chatOnlyActive {
+                // agy switches its tools off only through SipAI's plugin:
+                // the message waits until it is in place, and says why.
+                AntigravityChatOnlyLine(agentName: agentName)
+                    .transition(.opacity)
             }
             if let hold = askingHold, let mode = options.permissionMode {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -433,6 +464,12 @@ struct AgentComposer: View {
             // section computed at some earlier harvest.
             if isClaude {
                 ClaudeModelCatalog.refreshOtherModels(config: config)
+                // The window claude works within for the model this session
+                // runs, read without a message where none has stated it, so
+                // the chip divides by it before the first one.
+                let model = config.resolvedClaudeModelId(
+                    picked: options.model, configuredDefault: configuredDefault)
+                if let model { ClaudeAutoCompactReads.shared.fill(models: [model], config: config) }
             }
         }
         .onChange(of: folder) { _, _ in
@@ -498,6 +535,23 @@ struct AgentComposer: View {
     /// a slash, and the sentence reads correctly for that case too —
     /// which is what makes a non-blocking hint the right shape here.
     private var slashCommandHint: String? {
+        // The Antigravity CLI runs its own commands and skills, as model
+        // requests with its instructions; any other `/word` reaches the model
+        // as words. Silent until agy has listed its commands for the folder.
+        if isAgy {
+            guard AntigravityAcp.typedWordIsNotACommand(draft, offered: agyCaps.state.commands(forFolder:
+                    AntigravityAcp.commandFolder(folder)))
+            else { return nil }
+            return String(
+                localized: "\(agentName) doesn't offer this command here. It will be sent as an ordinary message.",
+                comment: "Composer hint when an Antigravity CLI draft opens with a /word that is none of the commands agy lists for the session's folder; placeholder is the agent label")
+        }
+        // Codex's `/persistent` switches Persistent mode, as in its
+        // terminal, where the model offers it — nothing is sent.
+        if isCodex, frontEnd == .offered, !chatOnlyActive, attachments.isEmpty,
+           CodexPersistent.isCommand(draft), effortLevels.contains(CodexPersistent.effort) {
+            return nil
+        }
         // Codex's `/compact` (on a session) and `/review` (outside Chat
         // only) run as codex's own commands here, as in its terminal.
         if isCodex, frontEnd == .offered, attachments.isEmpty,
@@ -747,6 +801,11 @@ struct AgentComposer: View {
                 }
             }
             Spacer(minLength: 12)
+            if showsAccountChip {
+                HoverHighlight(hint: accountHint, highlight: !accountChipIsReadout) {
+                    accountButton
+                }
+            }
             HoverHighlight(hint: String(localized: "Model",
                                         comment: "Instant hover hint for the model picker")) {
                 modelButton
@@ -835,11 +894,17 @@ struct AgentComposer: View {
         .padding(.horizontal, 4)
     }
 
-    /// The "?" in the context chip's hint — codex only, and only once
-    /// a window is known (the hint then names the figure the glyph
-    /// explains). nil leaves the hint exactly as every other agent's.
+    /// The "?" in the context chip's hint — for the agents whose window
+    /// needs explaining, and only once a window is known (the hint then
+    /// names the figure the glyph explains): codex's catalog runs a model
+    /// below the window OpenAI publishes, and claude compacts at a window
+    /// of its own (`ClaudeAutoCompact`). nil leaves the hint exactly as
+    /// every other agent's.
     private var contextWindowHelpGlyph: ((@escaping () -> Void) -> AnyView)? {
-        guard isCodex, let window = contextWindowTokens, window > 0 else { return nil }
+        guard let window = contextWindowTokens, window > 0,
+              let topic: HelpTopic = isCodex ? .codexContextWindow
+                : isClaude ? .claudeContextWindow : nil
+        else { return nil }
         let label = String(
             localized: "Why \(ContextUsageFormat.compact(window))? Opens Help",
             comment: "Accessibility label of the context chip's help glyph; placeholder is the window as a compact token count")
@@ -850,7 +915,7 @@ struct AgentComposer: View {
                 // left alone the hint could still be floating over the
                 // chip on the way back.
                 collapse()
-                HelpTopic.codexContextWindow.open()
+                topic.open()
             })
         }
     }
@@ -916,12 +981,17 @@ struct AgentComposer: View {
     /// startup error, not a no-op — so those two controls are replaced
     /// by a readout and hidden respectively rather than offering
     /// choices that cannot be sent. See `AgentLaunchOptions.kimiFlags`.
-    private var isKimi: Bool { agentKey == "kimi" }
+    var isKimi: Bool { agentKey == "kimi" }
 
     /// True when this composer drives a Claude Code session. Named, never
     /// "not codex and not kimi": an agent this app has no code for would
     /// otherwise be offered claude's modes, models, efforts and fast mode.
     private var isClaude: Bool { agentKey == "claude_code" }
+
+    /// True when this composer drives an Antigravity CLI conversation. Its
+    /// models, thinking levels and modes are what agy itself last answered
+    /// (`AntigravityCatalog`).
+    private var isAgy: Bool { agentKey == "agy" }
 
     /// The composer's agent under whatever name the user gave it in
     /// Settings. Every user-visible sentence names the agent through
@@ -1010,8 +1080,9 @@ struct AgentComposer: View {
     }
 
     /// Whether a turn in the chip's mode can ask the user a question:
-    /// claude in any mode but Chat only, codex and kimi only in the modes
-    /// that run through their own protocols (`AgentAskingMode`).
+    /// claude and the Antigravity CLI in any mode but Chat only, codex and
+    /// kimi only in the modes that run through their own protocols
+    /// (`AgentAskingMode`).
     private var modeAsksQuestions: Bool {
         AgentAskingMode.asksQuestions(agentKey: agentKey, mode: options.permissionMode,
                                       chatOnly: chatOnlyActive,
@@ -1024,11 +1095,12 @@ struct AgentComposer: View {
         options.nonStop && modeAsksQuestions
     }
 
-    /// Whether the switch is drawn at all: claude always; codex and kimi
-    /// once a mode in which they ask questions is on offer — codex's
-    /// Default among them, where it runs through codex's front end.
+    /// Whether the switch is drawn at all: claude and the Antigravity CLI
+    /// always; codex and kimi once a mode in which they ask questions is on
+    /// offer — codex's Default among them, where it runs through codex's
+    /// front end.
     private var nonStopOffered: Bool {
-        if isClaude { return true }
+        if isClaude || isAgy { return true }
         if isCodex && frontEnd == .offered { return true }
         return askingModesOffered.contains {
             AgentAskingMode.asksQuestions(agentKey: agentKey, mode: $0, chatOnly: false)
@@ -1037,8 +1109,8 @@ struct AgentComposer: View {
 
     /// Under the mode rows: whether a question the agent asks mid-turn is
     /// shown here for the user to answer (off), or answered at once (on) —
-    /// claude told to choose for itself and carry on, codex and kimi given
-    /// their own "not answered". In a mode that cannot ask, the switch is
+    /// claude told to choose for itself and carry on, codex, kimi and the
+    /// Antigravity CLI given their own "not answered". In a mode that cannot ask, the switch is
     /// shown off and says so. A flip lands on the turn in flight too
     /// (`AgentRunner.setNonStop`).
     @ViewBuilder
@@ -1090,9 +1162,9 @@ struct AgentComposer: View {
         if UsageMonitor.shared.accounts[agentKey] == .apiKey {
             hint = String(localized: "Billed to the API key \(agentName) is signed in with",
                           comment: "Hover on the mode chip while Chat only is on, for an agent signed in with an API key; placeholder is the agent label")
-        } else if isCodex {
+        } else if isCodex || isAgy {
             hint = String(localized: "Uses your \(agentName) limits",
-                          comment: "Hover on the mode chip while Chat only is on, codex; placeholder is the agent label")
+                          comment: "Hover on the mode chip while Chat only is on, codex and the Antigravity CLI; placeholder is the agent label")
         } else if isKimi {
             hint = String(localized: "Uses your \(agentName) membership",
                           comment: "Hover on the mode chip while Chat only is on, kimi; placeholder is the agent label")
@@ -1383,7 +1455,8 @@ struct AgentComposer: View {
                 && fastModeSupported(forModel: options.model),
             serviceTier: isCodex ? codexTaskSpeedPick : nil,
             skills: taskSkills,
-            agent: agentKey
+            agent: agentKey,
+            homeIndex: AgentHome.takesFolders(agentKey: agentKey) ? accountHome : 1
         )
         creatingTask = true
         scheduleError = nil
@@ -1600,8 +1673,9 @@ struct AgentComposer: View {
     // MARK: Model / effort pickers
 
     private var modelRows: [ComposerOptionRow] {
-        AgentMenus.modelRows(agentKey: agentKey, config: config, codexFolder: codexFolder,
-                             claudeDefaultName: claudeDefaultName)
+        let rows = AgentMenus.modelRows(agentKey: agentKey, config: config, codexFolder: codexFolder,
+                                        claudeDefaultName: claudeDefaultName)
+        return modelRowsForAccount(rows)
     }
 
     /// The Default row's subtitle and the chip's resting title for
@@ -1744,7 +1818,7 @@ struct AgentComposer: View {
     /// tier the next send runs at; for claude, what its calls actually
     /// get. Nothing for kimi, or while the switch is off.
     private var fastModeHint: String? {
-        if isKimi { return nil }
+        if isKimi || isAgy { return nil }
         if isCodex {
             guard let on = codexSpeedOn else { return nil }
             if codexSpeedDropped {
@@ -1783,7 +1857,7 @@ struct AgentComposer: View {
     /// struck-through bolt while the switch is on and the agent ran its
     /// latest call (claude) or message (codex) at standard speed anyway.
     private var fastModeIcon: String? {
-        if isKimi { return nil }
+        if isKimi || isAgy { return nil }
         if isCodex {
             guard codexSpeedOn != nil else { return nil }
             return codexSpeedDropped ? "bolt.slash.fill" : "bolt.fill"
@@ -1930,6 +2004,19 @@ struct AgentComposer: View {
             return String(localized: "Model",
                           comment: "Model menu label when no override is set")
         }
+        if isAgy {
+            // agy's own name for the model; one it has not named shows as
+            // the value itself. Before agy has named any — it keeps no
+            // conversation SipAI could read them from yet — the choice in
+            // force is still Default, and the chip says so rather than
+            // naming its own control.
+            let agy = agyCaps.state
+            if let model = agy.model(forPick: options.model) {
+                return agy.name(forModel: model) ?? model
+            }
+            return String(localized: "Default",
+                          comment: "Model menu row — the agent's default model")
+        }
         if isCodex {
             if let picked = options.model, !picked.isEmpty {
                 // Prefer codex's own display name ("GPT-5.5"); a model
@@ -1945,6 +2032,9 @@ struct AgentComposer: View {
             }
             return String(localized: "Model",
                           comment: "Model menu label when no override is set")
+        }
+        if let change = modelSwitch {
+            return ClaudeModelDisplay.name(for: change.to)
         }
         if let picked = options.model, !picked.isEmpty {
             return rememberedName(forAlias: picked)
@@ -1966,11 +2056,17 @@ struct AgentComposer: View {
     /// switch is in play, what became of it.
     private var modelHelp: String {
         var base: String
-        if isCodex || isKimi {
+        if isCodex || isKimi || isAgy {
             base = options.modelFullId
                 ?? options.model
                 ?? String(localized: "Model",
                           comment: "Model menu label when no override is set")
+        } else if let change = modelSwitch {
+            let label = agentName
+            let to = ClaudeModelDisplay.name(for: change.to)
+            let from = ClaudeModelDisplay.name(for: change.from)
+            base = String(localized: "After \(from)'s safeguards flagged a message, \(label) switched this session to \(to). It stays on \(to) until you pick a model.",
+                          comment: "Model chip hover after Claude Code moved the session to another model; placeholders: the model that refused, the Claude Code label, the model it switched to, the model it switched to")
         } else {
             base = claudeModelHelp
         }
@@ -2043,6 +2139,10 @@ struct AgentComposer: View {
         .help(modelHelp)
         .popover(isPresented: $showingModelPopover, arrowEdge: .bottom) {
             ComposerOptionList(rows: modelRows, selected: options.model, onPick: { value in
+                // The user's own pick ends a switch claude made, even a pick
+                // of the model already chosen.
+                onModelPicked?(value)
+                rememberAccountModel(value)
                 // One assignment → one save: the picked alias replaces
                 // both the flag value and the recorded-id display.
                 var updated = options
@@ -2065,15 +2165,16 @@ struct AgentComposer: View {
     /// Faster → smarter, same axis claude's own /effort gauge uses.
     /// Kimi records a `default_effort` per model, so its Default row can
     /// name what it resolves to ("Max") the way the model menu's Default
-    /// row names the model. Codex's and claude's catalogs carry a per-model
-    /// default as well, but it is not their last word (codex's config and
-    /// claude's served settings outrank it), so it is not named.
+    /// row names the model; the Antigravity CLI states the level it puts a
+    /// model at, in its answers, so its row names that. Codex's and
+    /// claude's catalogs carry a per-model default as well, but it is not
+    /// their last word (codex's config and claude's served settings
+    /// outrank it), so it is not named.
     private var effortRows: [ComposerOptionRow] {
-        AgentMenus.effortRows(levels: effortLevels,
-                              defaultSubtitle: isKimi
-                                ? kimiCaps.defaultEffort(forModel: options.model)
-                                    .map(Self.effortDisplayName)
-                                : nil)
+        let defaultLevel = isKimi ? kimiCaps.defaultEffort(forModel: options.model)
+            : isAgy ? agyCaps.state.defaultLevel(forPick: options.model) : nil
+        let subtitle = defaultLevel.map(Self.effortDisplayName)
+        return AgentMenus.effortRows(levels: effortLevels, defaultSubtitle: subtitle)
     }
 
     /// What a model picked from the menu offers, for the chips it fits
@@ -2086,7 +2187,7 @@ struct AgentComposer: View {
     /// speeds for keeps none but Standard: the menu has just read codex's
     /// answer, and a speed it does not advertise is dropped by codex per
     /// request.
-    private func modelPickOffer(forModel value: String?) -> ModelOffer {
+    func modelPickOffer(forModel value: String?) -> ModelOffer {
         ModelOffer(
             efforts: effortLevels(forModel: value),
             fastMode: fastModeSupported(forModel: value),
@@ -2100,12 +2201,18 @@ struct AgentComposer: View {
 
     private func effortLevels(forModel model: String?) -> [String] {
         if isKimi { return kimiCaps.effortLevels(forModel: model) }
+        // The levels agy offered for the model a send runs — the pick, else
+        // agy's default. None while agy has not said: a level it does not
+        // offer for a model is refused, and the turn ends on it.
+        if isAgy { return agyCaps.state.levels(forPick: model)?.map(\.value) ?? [] }
         if isCodex {
             // The model a send runs as — the pick, else the model codex's
             // config names in this folder.
             let slug = (model?.isEmpty == false) ? model
                 : codexCaps.defaultModel(forFolder: codexFolder)
-            return codexCaps.effortLevels(forModel: slug)
+            let levels = codexCaps.effortLevels(forModel: slug)
+            // Never Persistent in Chat only (`CodexPersistent`).
+            return options.chatOnly ? CodexPersistent.chatOnlyLevels(levels) : levels
         }
         // An agent this app has no code for has no levels to offer.
         guard isClaude else { return [] }
@@ -2138,8 +2245,10 @@ struct AgentComposer: View {
             // "Default", not "Effort" — the chip states the CHOICE in
             // force, exactly as the mode chip does. A chip that names
             // its own control reads as though nothing had been decided.
-            trailingMenuLabel(options.effort.map(Self.effortDisplayName)
-                              ?? String(localized: "Default",
+            // Codex's Persistent carries Codex's own mark (`CodexPersistent`).
+            trailingMenuLabel(options.effort.map {
+                CodexPersistent.chipName($0, named: Self.effortDisplayName($0))
+            } ?? String(localized: "Default",
                                         comment: "Effort menu label when no override is set"))
         }
         .buttonStyle(.plain)
@@ -2170,7 +2279,7 @@ struct AgentComposer: View {
         .contentShape(Rectangle())
     }
 
-    private func trailingMenuLabel(_ text: String,
+    func trailingMenuLabel(_ text: String,
                                    icon: String? = nil) -> some View {
         HStack(spacing: 3) {
             if let icon {
@@ -2418,6 +2527,14 @@ enum AgentMenus {
             return [defaultRow] + chatOnly + claudeModes.map {
                 AgentMenuRow(value: $0.name, title: $0.title, subtitle: $0.hint)
             }
+        case "agy":
+            // agy's own modes in its own words. Every agy turn runs through
+            // its front end, which is where they are stated.
+            let offersAuto = AntigravityCatalog.shared.state.offersMode("auto")
+            return [defaultRow] + AgentAskingMode.agyRows(offersAuto: offersAuto).map { value in
+                let subtitle = AskingModeGate.subtitle(for: value, agentName: agentName)
+                return AgentMenuRow(value: value, title: AgentAskingMode.title(for: value), subtitle: subtitle)
+            }
         default:
             // An agent this app has no code for: Default alone, never
             // another CLI's permission modes.
@@ -2447,6 +2564,13 @@ enum AgentMenus {
                 ? AgentAskingMode.title(for: mode) : CodexCapabilities.title(for: mode)
         case "claude_code":
             return AgentPermissionMode(name: mode).title
+        case "agy":
+            // A value that is none of agy's rows — one restored from another
+            // agent — states no mode, and the turn runs agy's Default.
+            return AgentAskingMode.agyRows(offersAuto: true).contains(mode)
+                ? AgentAskingMode.title(for: mode)
+                : String(localized: "Default",
+                         comment: "Mode chip label when no permission mode override is set")
         default:
             // Its only row is Default; a value left from elsewhere reads so.
             return String(localized: "Default",
@@ -2523,6 +2647,19 @@ enum AgentMenus {
                                   subtitle: nil)
             }
         }
+        if agentKey == "agy" {
+            // What agy answered last for this account: its models under its
+            // own names, and the one a session opens in as Default's. Empty
+            // until agy has answered once — Default alone is the honest
+            // offer, since agy refuses a model it does not list.
+            let agy = AntigravityCatalog.shared.state
+            return [AgentMenuRow(
+                value: nil,
+                title: String(localized: "Default",
+                              comment: "Model menu row — the agent's default model"),
+                subtitle: agy.defaultModel.map { agy.name(forModel: $0) ?? $0 })]
+            + agy.models.map { AgentMenuRow(value: $0.value, title: $0.name, subtitle: nil) }
+        }
         // An agent this app has no code for: Default alone. Claude's
         // aliases on its command line would name models it does not have.
         guard agentKey == "claude_code" else {
@@ -2579,8 +2716,8 @@ enum AgentMenus {
 /// (NSMenu rows always flash the blue accent) and carry a dimmer
 /// second line for behavior hints. `footer` sits under the rows —
 /// the model menu's fast switch; the others pass nothing.
-private struct ComposerOptionList<Footer: View>: View {
-    let rows: [ComposerOptionRow]
+struct ComposerOptionList<Footer: View>: View {
+    let rows: [AgentMenuRow]
     let selected: String?
     let onPick: (String?) -> Void
     @ViewBuilder let footer: () -> Footer
@@ -2589,8 +2726,9 @@ private struct ComposerOptionList<Footer: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 // The Default row sits apart from the real values,
-                // like the old menu's divider.
-                if index == 1 {
+                // like the old menu's divider — where the list has one: a
+                // Kimi account's models may not include kimi's default.
+                if index == 1, let first = rows.first, first.value == nil, !first.isHeader {
                     Divider().padding(.vertical, 4)
                 }
                 if row.isHeader {
@@ -2616,7 +2754,7 @@ private struct ComposerOptionList<Footer: View>: View {
 }
 
 extension ComposerOptionList where Footer == EmptyView {
-    init(rows: [ComposerOptionRow], selected: String?,
+    init(rows: [AgentMenuRow], selected: String?,
          onPick: @escaping (String?) -> Void) {
         self.rows = rows
         self.selected = selected
@@ -2670,7 +2808,7 @@ private struct ComposerOptionRowButton: View {
 /// The MainActor wrapper of `ChatOnlyAvailability.offered`, over what
 /// the app's scrapers hold right now: claude's `--help` (`Claude
 /// Capabilities`), codex's version (`AgentCLIUpdateMonitor`) and
-/// feature list (`CodexCatalog`), kimi's version. The composer and the
+/// feature list (`CodexCatalog`), kimi's and agy's versions. The composer and the
 /// session view both read it, so the chip and the send cannot disagree.
 /// Views that draw it observe the three publishers, so the row appears
 /// the moment a scrape lands.
@@ -2681,7 +2819,8 @@ enum ChatOnlyGate {
             claudeHelp: ClaudeCapabilities.shared.chatOnlyHelp,
             codexVersion: AgentCLIUpdateMonitor.shared.installed["codex"]?.text,
             codexFeatures: CodexCatalog.shared.featureNames,
-            kimiVersion: AgentCLIUpdateMonitor.shared.installed["kimi"]?.text)
+            kimiVersion: AgentCLIUpdateMonitor.shared.installed["kimi"]?.text,
+            agyVersion: AgentCLIUpdateMonitor.shared.installed["agy"]?.text)
     }
 
     /// Whether `offered` is a verdict yet rather than "not read yet".
@@ -2691,7 +2830,8 @@ enum ChatOnlyGate {
             claudeHelp: ClaudeCapabilities.shared.chatOnlyHelp,
             codexVersion: AgentCLIUpdateMonitor.shared.installed["codex"]?.text,
             codexFeatures: CodexCatalog.shared.featureNames,
-            kimiVersion: AgentCLIUpdateMonitor.shared.installed["kimi"]?.text)
+            kimiVersion: AgentCLIUpdateMonitor.shared.installed["kimi"]?.text,
+            agyVersion: AgentCLIUpdateMonitor.shared.installed["agy"]?.text)
     }
 }
 
@@ -2741,12 +2881,14 @@ enum AskingModeGate {
     }
 
     /// Whether the installed CLI has its own front end — what Default runs
-    /// through on codex and kimi (`AgentAskingMode.runsThroughFrontEnd`).
+    /// through on codex and kimi (`AgentAskingMode.runsThroughFrontEnd`),
+    /// and every Antigravity CLI turn.
     @MainActor static func frontEnd(agentKey: String) -> AgentAskingMode.Availability {
         AgentAskingMode.frontEndAvailability(
             agentKey: agentKey,
             kimiVersion: AgentCLIUpdateMonitor.shared.installed["kimi"]?.text,
-            codexVersion: AgentCLIUpdateMonitor.shared.installed["codex"]?.text)
+            codexVersion: AgentCLIUpdateMonitor.shared.installed["codex"]?.text,
+            agyVersion: AgentCLIUpdateMonitor.shared.installed["agy"]?.text)
     }
 
     /// What a Codex send in `mode` can do with a skill of a SUBFOLDER of
@@ -2773,15 +2915,32 @@ enum AskingModeGate {
             return String(localized: "Routine edits and commands run automatically; risky actions, questions, and plans still ask",
                           comment: "Hint under the kimi Ask When Needed mode row, in kimi's own words")
         case AgentAskingMode.kimiPlan:
-            return String(localized: "Plans first, and makes no edits until you approve the plan; commands ask",
-                          comment: "Hint under the kimi Plan mode row: kimi plans, asks for the plan's approval, refuses edits until then and asks before commands")
+            return String(localized: "Plans first, and makes no edits until you approve the plan; asks before commands that do more than read",
+                          comment: "Hint under the kimi Plan mode row: kimi plans, asks for the plan's approval, refuses edits until then, and asks before a command unless it only reads (ls, cat, git status)")
         case AgentAskingMode.kimiNeverAsk:
             return KimiCapabilities.neverAskSubtitle
+        case AgentAskingMode.codexAskForApproval:
+            return String(localized: "Always ask to edit external files and use the internet",
+                          comment: "Hint under the Codex Ask for approval mode row, in the words of OpenAI's own app: the user is asked before Codex edits files outside the folder or goes online")
         case AgentAskingMode.codexPlan:
             // Codex has no sentence for it. Plan mode is codex's
             // instructions to the model, not its sandbox, and the row says so.
             return String(localized: "Explores and asks you questions, then proposes a plan; it’s told to change nothing until you choose to implement it",
                           comment: "Hint under the codex Plan mode row: codex explores, asks questions and proposes a plan under instructions not to change anything")
+        case AgentAskingMode.agyAcceptEdits:
+            return String(localized: "Approve file edits in the workspace without asking",
+                          comment: "Hint under the Antigravity CLI Accept edits mode row, in agy's own words")
+        case AgentAskingMode.agyAuto:
+            return String(localized: "Approve edits and safe commands; ask before irreversible actions",
+                          comment: "Hint under the Antigravity CLI Auto mode row, in agy's own words")
+        case AgentAskingMode.agyPlan:
+            // agy's own words, and how its plan is approved: in the
+            // conversation, with no card of its own.
+            return String(localized: "Plan carefully before executing a task; you approve the plan by replying",
+                          comment: "Hint under the Antigravity CLI Plan mode row: agy's own words, then that the plan is approved by the user's next message (agy shows no approval card)")
+        case AgentAskingMode.agySkipPermissions:
+            return String(localized: "Auto-approve all tool permission requests without prompting",
+                          comment: "Hint under the Antigravity CLI Skip permissions mode row, in agy's own words for its --dangerously-skip-permissions flag")
         default:
             return nil
         }
@@ -2790,8 +2949,8 @@ enum AskingModeGate {
     /// What the Non-stop switch says it does, on every agent alike: a
     /// question the agent asks is answered for the user — claude told to
     /// choose for itself, codex's left unanswered so it goes on with the
-    /// option it recommends, kimi's dismissed so it decides itself — and the
-    /// turn runs to its end.
+    /// option it recommends, kimi's dismissed so it decides itself, the
+    /// Antigravity CLI's answered as skipped — and the turn runs to its end.
     static func nonStopLine(agentName: String) -> String {
         String(localized: "Let \(agentName) choose what it judges best, and keep the run going to the end even when it has questions.",
                comment: "Non-stop switch subtitle (mode menu and scheduled-task card): with it on, a question the agent asks is answered for the user and the run carries on; placeholder is the agent label")

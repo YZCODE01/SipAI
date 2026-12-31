@@ -36,15 +36,26 @@ proxy. Nothing under the user's own home is read or written.
           through its headless run, which is how SipAI runs turns — while
           the user's own messages fit kimi's budget for them, and its
           record of the summary counts them (`keptUserMessageCount`, no
-          head count); past the budget the record counts a head too
-          (`keptHeadUserMessageCount`) and a long skill loaded first comes
-          back without its end. So SipAI re-sends for codex and claude,
-          and for kimi only when its record says it trimmed
+          head count); past the budget it keeps the first message of the
+          session and the newest ones, each whole, and the record counts
+          both ends (`keptHeadUserMessageCount`). So SipAI re-sends for
+          codex and claude, and for kimi only a skill whose message its
+          record says was left out
   a load that did not happen, in claude's own stream: a skill message
           that ran a command says so on its result (`local_command`), one
           for a name claude does not know carries no such key and is in
           no list its `init` gives — the two records
           `ClaudeSkillLoadCheck` reads
+  agy     the Antigravity CLI's own listing (`agy -p /skills`, print mode
+          answering itself — no model request, no conversation) under a
+          throwaway home, in a sandbox with no network and no browser: it
+          loads exactly the shapes SipAI's rules say it loads, and every
+          fixed one but a merge key given twice, which the rules refuse to
+          fix; and it reads the `.agents` family (`.agents`, `.agent`,
+          `_agents`, `_agent`) at every level of a repository from where
+          it starts up to the root, the folder alone outside one, never
+          below — while codex and kimi read `.agents/skills` alone of the
+          four
   levels  which folders codex and kimi read a skill from when started at
           a repository's root, in a package below it and one level
           further down, and the same with no repository — what
@@ -586,6 +597,77 @@ def kimi_listed(root, tag, skills_tree):
     return loaded
 
 
+def account_home():
+    import pwd
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def agy_profile():
+    """The sandbox agy runs in here: no network at all, nothing written in
+    the account's own home, its real agy folder unreadable, and no way to
+    the Keychain's command, a browser or a script runner."""
+    real = account_home()
+    return "\n".join([
+        "(version 1)", "(allow default)",
+        '(deny network-outbound (remote ip "*:*"))',
+        '(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))',
+        '(deny network-outbound (remote unix-socket (path-literal "/var/run/mDNSResponder")))',
+        '(deny file-write* (subpath "%s"))' % real,
+        '(deny file-read* (subpath "%s/.gemini"))' % real,
+        '(deny process-exec* (literal "/usr/bin/security"))',
+        '(deny process-exec* (literal "/usr/bin/open"))',
+        '(deny process-exec* (literal "/usr/bin/osascript"))',
+    ])
+
+
+def agy_home(home):
+    """A throwaway agy home on agy's own API-key route, pointed nowhere, its
+    updater told not to run (`AGY_CLI_DISABLE_AUTO_UPDATE`, `true` exactly)."""
+    data = os.path.join(home, ".gemini", "antigravity-cli")
+    os.makedirs(data, exist_ok=True)
+    os.makedirs(os.path.join(home, "tmp"), exist_ok=True)
+    with open(os.path.join(data, "settings.json"), "w") as f:
+        f.write('{"modelProvider": "gemini"}')
+    open(os.path.join(data, "last_check.timestamp"), "w").close()
+    return {"HOME": home, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": os.path.join(home, "tmp") + "/",
+            "LANG": "en_US.UTF-8", "USER": os.environ.get("USER", "nobody"),
+            "GEMINI_API_KEY": "sipai-fixture-key", "GOOGLE_GEMINI_BASE_URL": "http://127.0.0.1:9",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true"}
+
+
+def agy_skills(home, cwd):
+    """The skills agy lists started in `cwd`, as (name, path) pairs, or None
+    when it gave no listing. Print mode answers `/skills` itself: no model
+    request, no conversation left behind."""
+    env = agy_home(home)
+    try:
+        r = subprocess.run(["/usr/bin/sandbox-exec", "-p", agy_profile(), find("agy"), "-p", "/skills",
+                            "--output-format", "json"],
+                           cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return None
+    for line in r.stdout.splitlines():
+        try:
+            o = json.loads(line)
+        except ValueError:
+            continue
+        listed = ((o.get("command") or {}).get("data") or {}).get("skills")
+        if isinstance(listed, list):
+            return [(s.get("name", ""), s.get("path", "")) for s in listed if not s.get("builtin")]
+    return None
+
+
+def agy_listed(root, tag, skills_tree):
+    """The folders of the user skills agy loads, its global folder holding
+    the tree."""
+    home = os.path.join(root, "agy-fmt-" + tag)
+    shutil.copytree(skills_tree, os.path.join(home, ".gemini", "config", "skills"))
+    work = os.path.join(root, "agy-fmt-work-" + tag)
+    os.makedirs(work, exist_ok=True)
+    listed = agy_skills(home, work)
+    return None if listed is None else {os.path.basename(os.path.dirname(p)) for _, p in listed}
+
+
 def format_checks(root):
     """Each shape the harness wrote (SIPAI_SKILLS_SHAPES_DIR), raw and as
     SipAI fixes it, handed to the installed CLIs: SipAI must flag every
@@ -636,6 +718,20 @@ def format_checks(root):
         check("…and kimi loads every fixed one", not missing, str(missing))
     else:
         print("  SKIP kimi is not installed")
+    if find("agy") and os.path.exists("/usr/bin/sandbox-exec"):
+        loaded = agy_listed(root, "raw", raw_tree)
+        if loaded is None:
+            check("the Antigravity CLI lists its skills", False, "no listing")
+        else:
+            wrong = [n for n in raw if (n not in loaded) != expect[n].get("agy")]
+            check("SipAI's rules say exactly which shapes the Antigravity CLI skips", not wrong,
+                  ", ".join("%s (agy %s)" % (n, "loads" if n in loaded else "skips") for n in wrong))
+            loaded = agy_listed(root, "fixed", fixed_tree)
+            fixed_agy = sorted(n for n in expect if expect[n].get("agyFixable"))
+            missing = [n for n in fixed_agy if n not in (loaded or set())]
+            check("…and it loads every fixed one", not missing, str(missing))
+    else:
+        print("  SKIP the Antigravity CLI is not installed")
 
 
 def levels_tree(root, tag, git):
@@ -655,7 +751,8 @@ def levels_tree(root, tag, git):
         subprocess.run(["/usr/bin/git", "init", "-q", ws], check=True,
                        env={"PATH": "/usr/bin:/bin", "HOME": home, "GIT_CONFIG_NOSYSTEM": "1"})
     for depth, rel in (("top", ""), ("pkg", "pkg"), ("sub", "pkg/sub")):
-        for kind, folder in (("common", ".agents/skills"), ("codex", ".codex/skills"), ("kimi", ".kimi-code/skills")):
+        for kind, folder in (("common", ".agents/skills"), ("codex", ".codex/skills"), ("kimi", ".kimi-code/skills"),
+                             ("agent", ".agent/skills"), ("uagents", "_agents/skills"), ("uagent", "_agent/skills")):
             name = "%s-%s" % (depth, kind)
             skill(os.path.join(ws, rel, folder, name), name, "LEVEL")
     return home, ws
@@ -702,6 +799,13 @@ def kimi_level_names(home, cwd):
     return names
 
 
+def agy_level_names(home, cwd):
+    listed = agy_skills(home, cwd)
+    if listed is None:
+        return None
+    return sorted(n for n, _ in listed if n.split("-")[0] in ("top", "pkg", "sub"))
+
+
 def levels_checks(root):
     """Where codex and kimi read skills from, by where they start."""
     def both(depths):
@@ -715,6 +819,13 @@ def levels_checks(root):
         (True, "pkg/sub"): ["top-common", "top-kimi"],
         (False, ""): ["top-common", "top-kimi"], (False, "pkg"): ["pkg-common", "pkg-kimi"],
         (False, "pkg/sub"): ["sub-common", "sub-kimi"],
+    }
+    def spellings(depths):
+        return sorted(d + "-" + k for d in depths for k in ("agent", "common", "uagent", "uagents"))
+    agy_wants = {
+        (True, ""): spellings(["top"]), (True, "pkg"): spellings(["top", "pkg"]),
+        (True, "pkg/sub"): spellings(["top", "pkg", "sub"]),
+        (False, ""): spellings(["top"]), (False, "pkg"): spellings(["pkg"]), (False, "pkg/sub"): spellings(["sub"]),
     }
     trees = {git: levels_tree(root, "repo" if git else "plain", git) for git in (True, False)}
     if find("codex"):
@@ -739,6 +850,17 @@ def levels_checks(root):
               not wrong, "; ".join(wrong))
     else:
         print("  SKIP kimi is not installed")
+    if find("agy") and os.path.exists("/usr/bin/sandbox-exec"):
+        wrong = []
+        for (git, rel), want in agy_wants.items():
+            home, ws = trees[git]
+            got = agy_level_names(home, os.path.join(ws, rel) if rel else ws)
+            if got != want:
+                wrong.append("%s ws/%s: %s" % ("repo" if git else "plain", rel, got))
+        check("the Antigravity CLI: in a repository, the .agents family at every level up from where it starts; "
+              "with none, the folder it starts in; never below", not wrong, "; ".join(wrong))
+    else:
+        print("  SKIP the Antigravity CLI is not installed")
 
 
 def user_line(text, quiet):
@@ -1018,8 +1140,9 @@ def compaction_checks(root):
                   "%d acp, %d headless" % (len(resumed), len(headless)))
 
             # Past kimi's budget for the user's own messages (20,000
-            # tokens of them): a long skill loaded FIRST is cut short, and
-            # the record counts the head it kept.
+            # tokens of them) it keeps the first one whatever its size and
+            # the newest that fit, each whole, and leaves out the rest: the
+            # record counts both ends, which is what SipAI goes by.
             long_dir = os.path.join(proj, ".kimi-code", "skills", "long")
             os.makedirs(long_dir, exist_ok=True)
             filler = "\n".join("Rule %04d: keep the ledger balanced and say so plainly." % i for i in range(220))
@@ -1030,20 +1153,29 @@ def compaction_checks(root):
             peer.send({"jsonrpc": "2.0", "id": 4, "method": "session/new", "params": {"cwd": proj, "mcpServers": []}})
             sid = ((peer.wait(lambda o: o.get("id") == 4, 40) or {}).get("result") or {}).get("sessionId")
             whole = prompt("/skill:long go")
+            said = ["LONG_SKILL_END"]
             for i in range(9):
-                prompt(("LONGMSG_%d " % i) + ("lorem ipsum dolor sit amet " * 370))
+                if i == 3:
+                    prompt("/skill:alpha in the middle")
+                    said.append("MARKER_K_KEEP")
+                prompt("lorem ipsum dolor sit amet " * 370 + "LONGMSG_%d_END" % i)
+                said.append("LONGMSG_%d_END" % i)
             prompt("/compact")
             time.sleep(4)
-            cut = [b for b in prompt("after the long one") if "after the long one" in b]
+            after = [b for b in prompt("after the long one") if "after the long one" in b]
             peer.close()
-            trimmed = compactions(sid)
-            check("kimi: past its budget for the user's messages a long skill loaded first comes back cut short",
+            record_of = (compactions(sid) or [{}])[-1]
+            first = record_of.get("keptHeadUserMessageCount") or 0
+            last = (record_of.get("keptUserMessageCount") or 0) - first
+            holds = [m for m in said if after and m in after[0]]
+            detail = "%d and %d of %d, holds %s" % (first, last, len(said), holds)
+            check("kimi: past its budget a summary keeps the message the session began with, a long skill whole, "
+                  "and leaves out one in the middle",
                   any("LONG_SKILL_START" in b and "LONG_SKILL_END" in b for b in whole)
-                  and bool(cut) and not any("LONG_SKILL_END" in b for b in cut),
-                  "%d loaded, %d after" % (len(whole), len(cut)))
-            check("kimi: …and its record of that summary counts a head — the mark SipAI sends the skill again on",
-                  len(trimmed) == 1 and isinstance(trimmed[0].get("keptHeadUserMessageCount"), int),
-                  json.dumps([{k: v for k, v in c.items() if k.startswith("kept")} for c in trimmed]))
+                  and "LONG_SKILL_END" in holds and "MARKER_K_KEEP" not in holds, detail)
+            check("kimi: …and its record counts the ones kept at each end — what the next request holds, no more and no less",
+                  record_of.get("retentionStrategy") == "head-tail-v1" and first > 0 and last > 0
+                  and holds == said[:first] + said[len(said) - last:], detail)
         finally:
             stop(fake)
     else:
@@ -1092,13 +1224,15 @@ def load_checks(root):
 def claude_name_checks(root):
     """The names claude offers a skill under (ClaudeSkillNames): a folder
     name holding a hidden or direction-changing character, a blank other
-    than a space (a space at either end or doubled included), a stray
-    accent mark, < or > is not offered, while an emoji's own selector or
-    joiner and a non-joiner inside an Arabic word are; such a name: gives
-    way to the folder's; a subfolder's namesake handed with a RELATIVE
-    --add-dir is offered as <subfolder>:<name> and loads by that name.
-    Token-free: claude's own listing and a quiet skill message, no model
-    call."""
+    than a space, a space at either end, doubled or beside a colon, a
+    stray accent mark, < or > is not offered, while an emoji's own
+    selector or joiner and a non-joiner inside an Arabic word are; such a
+    name: — and one with any space — gives way to the folder's; a name
+    with a space is no command, so a skill whose folder's name has one
+    inside is offered under a name: claude takes and under no other; a
+    subfolder's namesake handed with a RELATIVE --add-dir is offered as
+    <subfolder>:<name> and loads by that name. Token-free: claude's own
+    listing and a quiet skill message, no model call."""
     claude = find("claude")
     if not claude:
         print("  SKIP claude is not installed")
@@ -1113,13 +1247,19 @@ def claude_name_checks(root):
                "hangul-filler": "h\u3164x", "variation": "v\ufe0fx", "private-use": "p\ue000x",
                "leading-space": " lead", "double-space": "dou  ble", "leading-colon": ":lead",
                "bare-keycap": "1\u20e3x", "leading-mark": "\u0301leadmark",
-               "joiner-before-text": "he\u2764\ufe0f\u200dx"}
-    offered = {"space": "sp ace", "accent": "caf\u00e9", "heart-vs16": "he\u2764\ufe0fx",
+               "joiner-before-text": "he\u2764\ufe0f\u200dx", "space": "sp ace"}
+    offered = {"accent": "caf\u00e9", "heart-vs16": "he\u2764\ufe0fx",
                "rgi-keycap": "1\ufe0f\u20e3x", "zwj-family": "fam\U0001f468\u200d\U0001f469\u200d\U0001f467x",
                "persian-zwnj": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "colon-inside": "a:b"}
     for name in list(refused.values()) + list(offered.values()):
         skill(os.path.join(cfg, "skills", name), name, "MARKER_NAME")
     skill(os.path.join(cfg, "skills", "clean-folder"), "dirty\u202ename", "MARKER_DIRTY")
+    skill(os.path.join(cfg, "skills", "spaced-folder"), "spaced name", "MARKER_SPACED")
+    # A space inside a folder's name: read, and offered under a name: of
+    # its own; one refused whatever its name: says.
+    skill(os.path.join(cfg, "skills", "two words"), "named-two-words", "MARKER_TWO_WORDS")
+    skill(os.path.join(cfg, "skills", " lead two"), "named-lead-two", "MARKER_LEAD_TWO")
+    skill(os.path.join(cfg, "skills", "colon: two"), "named-colon-two", "MARKER_COLON_TWO")
     skill(os.path.join(proj, ".claude", "skills", "review"), "review", "MARKER_OWN_REVIEW")
     skill(os.path.join(proj, "packages", "web", ".claude", "skills", "review"), "review", "MARKER_SUB_REVIEW")
     record = os.path.join(root, "names-requests")
@@ -1135,13 +1275,21 @@ def claude_name_checks(root):
         got = stream(argv + ["--add-dir", "packages/web"], proj, env, listing, answered, timeout=40)
         names = [c.get("name") for o in got if o.get("type") == "control_response"
                  for c in o.get("response", {}).get("response", {}).get("commands", [])]
-        check("claude offers no skill under a folder name with a hidden or direction-changing character, a blank other than a space, < or >",
+        check("claude offers no skill under a name with a space, a hidden or direction-changing character, another blank, < or >",
               not any(n in names for n in refused.values()),
               ", ".join(k for k, n in refused.items() if n in names))
-        check("…and does offer one with a plain space, an accent, an emoji with its selector, a keycap, a joined emoji, a non-joiner inside an Arabic word or a colon inside",
+        check("…a folder with a space inside its name is read: its skill is offered under a name: of its own",
+              "named-two-words" in names and "two words" not in names,
+              str([n for n in names if n and "two" in n]))
+        check("…and one with a space at its start, or beside a colon, is not read whatever its name:",
+              "named-lead-two" not in names and "named-colon-two" not in names,
+              str([n for n in names if n and "named-" in n]))
+        check("…and does offer one with an accent, an emoji with its selector, a keycap, a joined emoji, a non-joiner inside an Arabic word or a colon inside",
               all(n in names for n in offered.values()),
               ", ".join(k for k, n in offered.items() if n not in names))
-        check("…a name: it ignores gives way to the folder's name", "clean-folder" in names and "dirty\u202ename" not in names)
+        check("…a name: it ignores gives way to the folder's name — one with a space too",
+              "clean-folder" in names and "dirty\u202ename" not in names
+              and "spaced-folder" in names and "spaced name" not in names)
         check("claude offers a subfolder's namesake as <subfolder>:<name>, the subfolder as --add-dir was handed it",
               "packages/web:review" in names and "review" in names, str([n for n in names if n and "review" in n]))
         quiet = [json.dumps({"type": "user", "message": {"role": "user", "content": "/packages/web:review"},

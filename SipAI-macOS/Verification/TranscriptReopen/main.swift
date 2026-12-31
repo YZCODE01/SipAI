@@ -24,6 +24,13 @@
 // "Show earlier" in the middle of the page, earlier turns above it, the
 // running turn's own question hidden inside it.
 //
+// One new session is not what the flip takes it for: a session that began
+// as its agent's own copy of another (Claude Code's `--fork-session`) opens
+// its file with the conversation it copied, which the live buffer never
+// streamed. Its page owes the file a read — beside the live rows, once the
+// copied turns are written, and never over the error row of a turn that
+// failed — or it shows the copy's own message and nothing above it.
+//
 // Four passes:
 //
 //  1. The rules (`TranscriptSeam`), case by case.
@@ -277,6 +284,7 @@ final class Session {
         opening = message.id
         sent = shown
         running = true
+        lastTurnFailed = false
         turnStartedAt = Date(timeIntervalSince1970: TimeInterval(turn))
         write(agent.user(wire, turn))
     }
@@ -297,6 +305,7 @@ final class Session {
     func fail(_ message: String) {
         events.append(StreamEvent(kind: .error(message: message)))
         running = false
+        lastTurnFailed = true
         turnStartedAt = nil
     }
     /// The buffer's front trim (`AgentRunner.trimLiveEventsIfNeeded`).
@@ -379,9 +388,58 @@ final class Session {
         cache = (read, fileSize)
         adopt(read, fromFile: true)
     }
-    func reload(draftFlip: Bool = false) {
-        if openFromCache(draftFlip: draftFlip) { landRead() }
+    /// `earlyReads`: how many reads of a copy's file find it before its
+    /// agent has written the copied turns into it.
+    func reload(draftFlip: Bool = false, earlyReads: Int = 0) {
+        if openFromCache(draftFlip: draftFlip) {
+            landRead()
+        } else {
+            // The flip reads nothing — but a copy's page owes its file a read.
+            readCopiedTurns(earlyReads: earlyReads)
+        }
     }
+
+    // MARK: A session that began as its agent's own copy of another
+    //
+    // Its file holds the copied turns, which the runner never streamed.
+    // Modelled on `AgentRunner.owesCopiedTurnsRead` and the read
+    // `AgentSessionView.startHistoryLoad` makes for one; `knowsItIsACopy`
+    // off is the page that does not know, the negative control.
+
+    var beganAsCopy = false
+    var knowsItIsACopy = true
+    /// The last turn ended on a failure (`RunStatus.done` with a code).
+    var lastTurnFailed = false
+
+    private var owesCopiedTurns: Bool {
+        rule == .shipped && knowsItIsACopy
+            && TranscriptSeam.copyOwesRead(beganAsCopy: beganAsCopy, historyOnScreen: !history.isEmpty,
+                                           turnRunning: running, turnFailed: lastTurnFailed)
+    }
+    /// The read a copy's page owes its transcript, taken again while it
+    /// comes early. Returns how many reads it took, 0 when none was owed.
+    @discardableResult
+    func readCopiedTurns(earlyReads: Int = 0) -> Int {
+        guard owesCopiedTurns else { return 0 }
+        var rereads = 0
+        while true {
+            let read = rereads < earlyReads ? [] : agent.read(url)
+            guard owesCopiedTurns else { return rereads + 1 }
+            let holdsStart = running && TranscriptSeam.runningTurnStart(in: events, opening: opening) != nil
+            let held = TranscriptSeam.cut(read, runningTurnText: holdsStart ? sent : nil).heldRunningTurn
+            if TranscriptSeam.copyReadCameEarly(turnRunning: running, readHeldRunningTurn: held,
+                                                rereads: rereads) {
+                rereads += 1
+                continue
+            }
+            cache = (read, fileSize)
+            adopt(read, fromFile: true)
+            return rereads + 1
+        }
+    }
+    /// A turn of ours started or ended (`currentRunner?.status.isRunning`
+    /// changed on the page).
+    func turnEdge() { readCopiedTurns() }
     /// A read of the file that begins now and lands later — what
     /// `startHistoryLoad` reads off the main thread.
     struct PendingRead {
@@ -504,6 +562,27 @@ check("…but not one whose turn still runs, nor one begun with no turn running"
       !TranscriptSeam.readIsStale(turnStartAtRead: t1, turnStartNow: t1)
       && !TranscriptSeam.readIsStale(turnStartAtRead: nil, turnStartNow: nil)
       && !TranscriptSeam.readIsStale(turnStartAtRead: nil, turnStartNow: t2))
+
+check("copyOwesRead: a session that began as a copy, with none of its file on the page, is owed a read while its turn runs",
+      TranscriptSeam.copyOwesRead(beganAsCopy: true, historyOnScreen: false, turnRunning: true, turnFailed: false))
+check("…and once a turn of it has ended well",
+      TranscriptSeam.copyOwesRead(beganAsCopy: true, historyOnScreen: false, turnRunning: false, turnFailed: false))
+check("…never right after a turn that failed, whose error row only the buffer holds",
+      !TranscriptSeam.copyOwesRead(beganAsCopy: true, historyOnScreen: false, turnRunning: false, turnFailed: true))
+check("…nor once a read is on the page, nor for any other session",
+      !TranscriptSeam.copyOwesRead(beganAsCopy: true, historyOnScreen: true, turnRunning: true, turnFailed: false)
+      && !TranscriptSeam.copyOwesRead(beganAsCopy: false, historyOnScreen: false, turnRunning: true, turnFailed: false)
+      && !TranscriptSeam.copyOwesRead(beganAsCopy: false, historyOnScreen: false, turnRunning: false, turnFailed: false))
+check("copyReadCameEarly: a read under the running turn that does not hold its opening record yet is taken again",
+      TranscriptSeam.copyReadCameEarly(turnRunning: true, readHeldRunningTurn: false, rereads: 0))
+check("…one that holds it lands, and so does one with no turn running",
+      !TranscriptSeam.copyReadCameEarly(turnRunning: true, readHeldRunningTurn: true, rereads: 0)
+      && !TranscriptSeam.copyReadCameEarly(turnRunning: false, readHeldRunningTurn: false, rereads: 0))
+check("…and the rereads are bounded",
+      TranscriptSeam.copyReadCameEarly(turnRunning: true, readHeldRunningTurn: false,
+                                       rereads: TranscriptSeam.copyRereads - 1)
+      && !TranscriptSeam.copyReadCameEarly(turnRunning: true, readHeldRunningTurn: false,
+                                           rereads: TranscriptSeam.copyRereads))
 
 // MARK: - 2. The page, replayed
 
@@ -740,6 +819,89 @@ for agent in agents {
           wanted.allSatisfy { trimmed.page.contains($0) } && trimmed.page.prefix(6) == ArraySlice(earlierRows()),
           show(trimmed.page))
 }
+
+// A session that began as its agent's own copy of another — Claude Code's
+// `--resume <id> --fork-session`: a new session, born as a draft on the page,
+// whose file opens with the conversation it copied. The runner streamed only
+// the copy's own message.
+print("  — a session that began as a copy (Claude Code)")
+func copied(knows: Bool = true) -> Session {
+    let s = Session(claude, .shipped)      // its file: three copied turns
+    s.beganAsCopy = true
+    s.knowsItIsACopy = knows
+    return s
+}
+let copyWhole = earlierRows() + ["you the refused message", "agent partial"]
+
+let copyFlip = copied()
+copyFlip.send("the refused message")
+copyFlip.say("partial")
+copyFlip.reload(draftFlip: true)
+check("a copy's draft→session flip mid-first-turn: the copied conversation above its message, each once",
+      copyFlip.page == copyWhole, show(copyFlip.page))
+let copyUnknown = copied(knows: false)
+copyUnknown.send("the refused message")
+copyUnknown.say("partial")
+copyUnknown.reload(draftFlip: true)
+check("(control) a page that does not know the session is a copy shows the message and nothing above it",
+      copyUnknown.page == ["you the refused message", "agent partial"], show(copyUnknown.page))
+copyUnknown.say("done"); copyUnknown.end(); copyUnknown.turnEdge()
+check("(control) …and still nothing when the turn has ended",
+      copyUnknown.page == ["you the refused message", "agent partial", "agent done"], show(copyUnknown.page))
+
+let copyEarly = copied()
+copyEarly.send("the refused message")
+copyEarly.say("partial")
+copyEarly.reload(draftFlip: true, earlyReads: 3)
+check("a copy's file found before the copied turns are written is read again until it holds them",
+      copyEarly.page == copyWhole, show(copyEarly.page))
+
+let copyNever = copied()
+copyNever.send("the refused message")
+copyNever.say("partial")
+let reads = copyNever.readCopiedTurns(earlyReads: 1_000)
+check("…a bounded number of times: a file that never fills leaves the live rows on the page",
+      reads == TranscriptSeam.copyRereads + 1
+      && copyNever.page == ["you the refused message", "agent partial"], "\(reads) reads · " + show(copyNever.page))
+copyNever.say("done"); copyNever.end(); copyNever.turnEdge()
+check("…and the conversation is read in when the turn ends well",
+      copyNever.page == earlierRows() + ["you the refused message", "agent partial", "agent done"],
+      show(copyNever.page))
+
+let copyOver = copied()
+copyOver.send("the refused message")
+copyOver.say("answered at once")
+copyOver.end()
+copyOver.reload(draftFlip: true)
+check("a copy whose first turn was over before the flip: the conversation and the turn, each once",
+      copyOver.page == earlierRows() + ["you the refused message", "agent answered at once"], show(copyOver.page))
+
+let copyFailed = copied()
+copyFailed.send("the refused message")
+copyFailed.fail("No connection")
+copyFailed.reload(draftFlip: true)
+check("a copy whose first turn failed keeps that turn's error row: nothing is read over it",
+      copyFailed.cache == nil && copyFailed.page == ["you the refused message", "error No connection"],
+      show(copyFailed.page))
+copyFailed.send("again")
+copyFailed.turnEdge()
+copyFailed.say("ok")
+check("…and its conversation is read in as the next turn starts, the failed message once",
+      copyFailed.page == earlierRows() + ["you the refused message", "you again", "agent ok"],
+      show(copyFailed.page))
+copyFailed.end(); copyFailed.turnEdge()
+check("…with nothing read twice when that turn ends",
+      copyFailed.page == earlierRows() + ["you the refused message", "you again", "agent ok"],
+      show(copyFailed.page))
+
+let ordinaryFlip = Session(claude, .shipped, earlier: [])
+ordinaryFlip.send("first")
+ordinaryFlip.fail("No connection")
+ordinaryFlip.reload(draftFlip: true)
+ordinaryFlip.turnEdge()
+check("an ordinary new session is owed no such read: its flip still reads nothing",
+      ordinaryFlip.cache == nil && ordinaryFlip.page == ["you first", "error No connection"],
+      show(ordinaryFlip.page))
 
 // MARK: - 3. The window drawn
 
@@ -1064,6 +1226,37 @@ check("a read is put on the page only through adoptHistory (else the page is emp
       && assignments.allSatisfy { $0 == "historicalItems = []" || $0 == "historicalItems = cut.items" },
       assignments.joined(separator: " · "))
 check("the cut it replaced is gone", !view.isEmpty && !view.contains("trimmedForInFlight"))
+
+// A session that began as a copy: the read its page owes its transcript.
+let runnerSide = source("SipAI/Models/ClaudeAccountSwitch+Runner.swift")
+check("the runner knows a session that began as claude's own copy, and asks the rule what its page owes",
+      squeeze(body(runner, "private func startTurn("))
+          .contains("if isClaude, sessionId?.isEmpty ?? true, options.claudeCopyOf?.isEmpty == false { beganAsCopy = true }")
+      && squeeze(body(runnerSide, "func owesCopiedTurnsRead(historyOnScreen: Bool) -> Bool"))
+          .contains("TranscriptSeam.copyOwesRead( beganAsCopy: beganAsCopy, historyOnScreen: historyOnScreen,"))
+check("the flip that reads nothing starts that read beside the live rows",
+      squeeze(between(view, "!TranscriptSeam.readsTranscript(draftFlip: migratedFromDraft,", "expandedToolResults = []"))
+          .contains("if runner.owesCopiedTurnsRead(historyOnScreen: false) { "
+                    + "copyRereadsLeft = TranscriptSeam.copyRereads startHistoryLoad(url: url, viaSpinner: false) } return"))
+check("…and so does a turn of a copy starting, or ending well, with none of its file on the page",
+      squeeze(between(view, ".onChange(of: currentRunner?.status.isRunning ?? false) {",
+                      ".onChange(of: currentRunner?.sessionId)"))
+          .contains("runner.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) { "
+                    + "copyRereadsLeft = TranscriptSeam.copyRereads startHistoryLoad(url: url, viaSpinner: false) }"))
+if let early = rawLoad.range(of: "TranscriptSeam.copyReadCameEarly("),
+   let stale = rawLoad.range(of: "TranscriptSeam.readIsStale(turnStartAtRead: turnAtRead,"),
+   let store = rawLoad.range(of: "historyCache.store(") {
+    check("a copy's read that came early is taken again, and one whose turn failed meanwhile dropped, before either is cached",
+          stale.lowerBound < early.lowerBound && early.lowerBound < store.lowerBound
+          && loadBody.contains("let copyOwed = currentRunner?.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) ?? false")
+          && loadBody.contains("guard runner.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) else {")
+          && loadBody.contains("rereads: TranscriptSeam.copyRereads - copyRereadsLeft) { copyRereadsLeft -= 1")
+          && loadBody.contains("try? await Task.sleep(nanoseconds: 150_000_000) "
+                               + "startHistoryLoad(url: url, viaSpinner: false) return"))
+} else {
+    check("a copy's read that came early is taken again, and one whose turn failed meanwhile dropped, before either is cached",
+          false)
+}
 
 // `send` starts its turn through `startTurn`, which codex's own commands share.
 let sendBody = runner.contains("startTurn(text: text, options: options, images: images, command: nil)")

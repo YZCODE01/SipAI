@@ -59,12 +59,85 @@ func signature(_ e: StreamEvent) -> String {
 
 let agent = "Codex"
 
+/// This run's folder in the temp folder, where the sections make theirs, and
+/// the one its Codex homes go in — in /tmp, where their paths stay short.
+/// Removed at exit: `exit` runs no `defer`, and a codex still shutting down
+/// can write into a folder while its section removes it, or bring it back.
+let runFolder = URL(fileURLWithPath: NSTemporaryDirectory())
+    .appendingPathComponent("cxas-\(UUID().uuidString.prefix(8))", isDirectory: true)
+let homesFolder = URL(fileURLWithPath: "/tmp/cxas-\(UUID().uuidString.prefix(8))", isDirectory: true)
+for folder in [runFolder, homesFolder] {
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+}
+atexit {
+    for folder in [runFolder, homesFolder] { try? FileManager.default.removeItem(at: folder) }
+}
+
 // MARK: - 1. The rules
 
 print("1. The rules")
 
-check("Default and Plan run in codex's own collaboration modes, and the three fixed modes in its Default one; nothing else runs here",
+// Persistent mode (`CodexPersistent`): Codex's terminal's `/persistent`,
+// never in Chat only, and the item a sleep is drawn from.
+let astraLevels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
+/// What `/persistent` leaves chips holding `effort` — turned on over
+/// `before`, where it was the command that set it.
+func persistentTyped(_ effort: String?, over before: String? = nil,
+                     levels: [String] = astraLevels) -> AgentLaunchOptions? {
+    var chips = AgentLaunchOptions()
+    chips.effort = effort
+    chips.effortBeforePersistent = before
+    return CodexPersistent.typed("/persistent", options: chips, levels: levels)
+}
+check("PM. /persistent turns Persistent on, from whatever the chip says, and off back to the effort before it",
+      persistentTyped("xhigh").map { $0.effort == "persistent" && $0.effortBeforePersistent == "xhigh" } == true
+        && persistentTyped(nil).map { $0.effort == "persistent" && $0.effortBeforePersistent == "" } == true
+        && persistentTyped("persistent", over: "xhigh")
+            .map { $0.effort == "xhigh" && $0.effortBeforePersistent == nil } == true)
+check("PM. …back to Default where the effort before it is not offered, was Default, or is not known",
+      ["minimal", "", nil].allSatisfy { before in
+          persistentTyped("persistent", over: before).map { $0.effort == nil } == true
+      })
+check("PM. …and is no command on a model that does not offer it",
+      persistentTyped(nil, levels: ["low", "high"]) == nil
+        && CodexPersistent.isCommand(" /Persistent ") && !CodexPersistent.isCommand("/persistent please"))
+// The command is the session's alone, as in codex's terminal; the effort
+// menu's Persistent is a pick like any other.
+var persistentOn = persistentTyped("high") ?? AgentLaunchOptions()
+check("PM. turned on by the command, a new session still starts at the effort before it",
+      persistentOn.effort == "persistent" && persistentOn.forNewSession.effort == "high"
+        && persistentOn.forNewSession.effortBeforePersistent == nil
+        && persistentTyped(nil).map { $0.forNewSession.effort == nil } == true)
+check("PM. …which goes with the model: one the model picked since does not offer goes back to Default",
+      persistentOn.fitted(to: ModelOffer(efforts: ["low", "persistent"])).forNewSession.effort == nil
+        && persistentOn.fitted(to: ModelOffer(efforts: ["low", "persistent"])).effort == "persistent")
+var persistentChatOnly = persistentOn
+ChatOnlyMode.select(ChatOnlyMode.rowValue, into: &persistentChatOnly)
+check("PM. …and a pick that ends Persistent goes back to it: a model without Persistent, Chat only",
+      persistentOn.fitted(to: ModelOffer(efforts: ["low", "high"])).effort == "high"
+        && persistentOn.fitted(to: ModelOffer(efforts: ["low"])).effort == nil
+        && persistentChatOnly.chatOnly && persistentChatOnly.effort == "high"
+        && persistentChatOnly.effortBeforePersistent == nil)
+persistentOn.effort = "persistent"
+check("PM. …and picked in the effort menu, it is what a new session starts with",
+      persistentOn.effortBeforePersistent == nil && persistentOn.forNewSession.effort == "persistent")
+var chatOnlyPicked = AgentLaunchOptions()
+chatOnlyPicked.effort = "persistent"
+ChatOnlyMode.select(ChatOnlyMode.rowValue, into: &chatOnlyPicked)
+var chatOnlySent = AgentLaunchOptions()
+chatOnlySent.effort = "persistent"
+chatOnlySent.chatOnly = true
+check("PM. Chat only never runs Persistent: picking it clears the level, a send in it carries none, its menu offers none",
+      chatOnlyPicked.effort == nil
+        && !chatOnlySent.flags(for: "codex").contains("model_reasoning_effort=persistent")
+        && CodexPersistent.chatOnlyLevels(astraLevels) == ["low", "medium", "high", "xhigh", "max", "ultra"])
+let sleepItem = CodexAppServer.execItem(["type": "sleep", "id": "s1", "durationMs": 1500])
+check("PM. codex's sleep item is drawn as a row with how long the model asked to sleep",
+      sleepItem?["type"] as? String == "sleep" && (sleepItem?["duration_ms"] as? NSNumber)?.intValue == 1500)
+
+check("Default and Plan run in codex's own collaboration modes, Ask for approval and the three fixed modes in its Default one; nothing else runs here",
       CodexAppServer.mode(for: nil) == .defaultMode
+        && CodexAppServer.mode(for: AgentAskingMode.codexAskForApproval) == .defaultMode
         && CodexAppServer.mode(for: AgentAskingMode.codexPlan) == .plan
         && ["read-only", "workspace-write", "full-access"].allSatisfy {
             CodexAppServer.mode(for: $0) == .defaultMode }
@@ -82,8 +155,44 @@ check("FX. each fixed mode states never asking and its own sandbox, as codex exe
       "\(fixed.map { "\(String(describing: $0?.approvalPolicy))/\(String(describing: $0?.sandbox))" })")
 check("FX. …and Default, Plan and anything else state codex's own default instead",
       CodexAppServer.fixedPermissions(for: nil) == nil
+        && CodexAppServer.fixedPermissions(for: AgentAskingMode.codexAskForApproval) == nil
         && CodexAppServer.fixedPermissions(for: AgentAskingMode.codexPlan) == nil
         && CodexAppServer.fixedPermissions(for: "bypassPermissions") == nil)
+// AK. Codex's own "Ask for approval": what its terminal's preset of that
+// name states, on the turn — and Plan picked from it, which leaves codex's
+// permissions alone as its terminal's does.
+/// The chips after these rows were picked in this order.
+func chips(_ rows: String?...) -> AgentLaunchOptions {
+    var out = AgentLaunchOptions()
+    for row in rows { ChatOnlyMode.select(row, into: &out) }
+    return out
+}
+let askRow = AgentAskingMode.codexAskForApproval, planRow = AgentAskingMode.codexPlan
+let askStated = CodexAppServer.askForApproval(chips(askRow))
+check("AK. Ask for approval states what codex's own preset does: ask when needed, the user answers, codex's workspace profile",
+      askStated?.approvalPolicy as? String == "on-request" && askStated?.approvalsReviewer == "user"
+        && askStated?.profile == ":workspace" && askStated?.sandbox == nil,
+      "\(String(describing: askStated))")
+check("AK. …Plan picked from it keeps that; from any other row, Chat only between them included, Plan is codex's own default, and no other mode states it",
+      CodexAppServer.askForApproval(chips(askRow, planRow))?.approvalsReviewer == "user"
+        && CodexAppServer.askForApproval(chips(askRow, planRow, planRow))?.approvalsReviewer == "user"
+        && [chips(planRow), chips(askRow, nil, planRow), chips(askRow, ChatOnlyMode.rowValue, planRow),
+            chips(askRow, "workspace-write", planRow), chips(askRow, planRow, nil), chips(askRow, planRow, "full-access"),
+            chips(nil), chips("workspace-write"), chips("read-only"), chips("full-access")]
+            .allSatisfy { CodexAppServer.askForApproval($0) == nil && !$0.planAsksUser })
+let openedAs = CodexAppServer.Permissions(approvalPolicy: "never", approvalsReviewer: "auto_review",
+                                          profile: "locked", sandbox: nil)
+func turnStated(_ asking: CodexAppServer.Permissions?) -> [String: Any] {
+    CodexAppServer.turnStartParams(threadId: "t1", text: "hi", cwd: "/w", mode: .defaultMode,
+                                   settings: CodexAppServer.TurnSettings(model: "gpt-a", effort: nil, serviceTier: nil),
+                                   permissions: openedAs, askingUser: asking, threadModel: nil)
+}
+check("AK. …stated on the turn, over what its thread was opened with — which every other turn goes on stating, its profile left to the thread",
+      turnStated(askStated)["approvalPolicy"] as? String == "on-request"
+        && turnStated(askStated)["approvalsReviewer"] as? String == "user"
+        && turnStated(askStated)["permissions"] as? String == ":workspace"
+        && turnStated(nil)["approvalPolicy"] as? String == "never"
+        && turnStated(nil)["approvalsReviewer"] as? String == "auto_review" && turnStated(nil)["permissions"] == nil)
 check("FX. the sandbox each states is the one codex exec's argv for the mode names",
       ["read-only", "workspace-write"].allSatisfy { mode in
           CodexCapabilities.sandboxArgv(for: mode)?.contains("sandbox_mode=\(mode)") == true
@@ -91,9 +200,9 @@ check("FX. the sandbox each states is the one codex exec's argv for the mode nam
         && CodexCapabilities.sandboxArgv(for: "full-access") == ["--dangerously-bypass-approvals-and-sandbox"]
         && CodexAppServer.fixedPermissions(for: "full-access")?.sandbox == "danger-full-access")
 if let fixedWW = CodexAppServer.fixedPermissions(for: "workspace-write") {
-    let startWW = CodexAppServer.threadStartParams(cwd: "/w", stating: fixedWW)
-    check("FX. a new thread in a fixed mode is started stating it",
-          startWW.keys.sorted() == ["approvalPolicy", "cwd", "sandbox"]
+    let startWW = CodexAppServer.threadStartParams(stating: fixedWW)
+    check("FX. a new thread in a fixed mode is started stating it — and never its folder, which codex would mark as trusted",
+          startWW.keys.sorted() == ["approvalPolicy", "sandbox"]
             && startWW["approvalPolicy"] as? String == "never" && startWW["sandbox"] as? String == "workspace-write",
           "\(startWW)")
     let resumeWW = CodexAppServer.threadResumeParams(threadId: "t1", cwd: "/w", permissions: fixedWW)
@@ -114,9 +223,8 @@ let hello = CodexAppServer.initializeParams(clientVersion: "9.9")
 check("the handshake names SipAI and declares the experimental methods",
       ((hello["clientInfo"] as? [String: Any])?["name"] as? String) == "sipai"
         && ((hello["capabilities"] as? [String: Any])?["experimentalApi"] as? Bool) == true)
-let started = CodexAppServer.threadStartParams(cwd: "/w")
-check("a thread is started stating nothing — its answer is codex's own default for the folder",
-      started.keys.sorted() == ["cwd"] && started["cwd"] as? String == "/w")
+check("a thread is started stating nothing, its folder included — its answer is codex's own default where it runs",
+      CodexAppServer.threadStartParams().isEmpty)
 let askedDefault = CodexAppServer.permissions(fromOpened: json(
     #"{"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":{"type":"readOnly","networkAccess":false}}"#))
 check("codex's own default is read off that answer: the policy, who answers, the sandbox as a mode name",
@@ -469,7 +577,7 @@ check("a reopened plan is split as the live turn draws it: the words around it, 
       split?.outside == "Here is the plan.\n\nThat's all." && split?.plan == "# Ship it\n\n1. Build."
         && CodexSessionScanner.proposedPlanSplit("no plan here") == nil
         && CodexSessionScanner.proposedPlanSplit("<proposed_plan> unfinished") == nil)
-let followUp = CodexAppServer.planFollowUpChoices(modeBeforePlan: nil)
+let followUp = CodexAppServer.planFollowUpChoices(modeBeforePlan: nil, asksOffered: false)
 check("\"Implement this plan?\" names the mode on each answer, as Claude Code's plan dialog does: Default, Workspace Write, staying is the refusal",
       followUp.map(\.label) == ["Yes, implement in Default", "Yes, implement in Workspace Write",
                                 "No, stay in Plan mode"]
@@ -481,10 +589,21 @@ check("\"Implement this plan?\" names the mode on each answer, as Claude Code's 
         && CardChoiceLayout.cancel(followUp) == "stay"
         && CodexAppServer.implementPlanMessage == "Implement the plan.")
 check("…and Full Access only for a session that was in it before it planned — Claude Code's rule for Bypass",
-      CodexAppServer.planFollowUpChoices(modeBeforePlan: "full-access").map(\.adoptsMode)
+      CodexAppServer.planFollowUpChoices(modeBeforePlan: "full-access", asksOffered: false).map(\.adoptsMode)
             == [AgentAskingMode.adoptDefault, "workspace-write", "full-access", nil]
-        && CodexAppServer.planFollowUpChoices(modeBeforePlan: "workspace-write").count == 3
-        && !CodexAppServer.planFollowUpChoices(modeBeforePlan: nil).contains { $0.adoptsMode == "read-only" })
+        && CodexAppServer.planFollowUpChoices(modeBeforePlan: "workspace-write", asksOffered: false).count == 3
+        && !followUp.contains { $0.adoptsMode == "read-only" })
+let followAsked = [askRow, AgentAskingMode.adoptDefault, "full-access", nil].map {
+    CodexAppServer.planFollowUpChoices(modeBeforePlan: $0, asksOffered: true)
+}
+let starts = followAsked.map { CardChoiceLayout.initial($0).flatMap { PlanContinue.split($0).mode } }
+check("AK. …Ask for approval among them where the installed codex has it, and Return starts on it for a session that was in it — on Default for every other",
+      followAsked[0].map(\.adoptsMode) == [AgentAskingMode.adoptDefault, askRow, "workspace-write", nil]
+        && followAsked[0].map(\.label).contains("Yes, implement in Ask for approval")
+        && starts == [askRow, AgentAskingMode.adoptDefault, AgentAskingMode.adoptDefault, AgentAskingMode.adoptDefault]
+        && followAsked.allSatisfy { $0.filter { $0.role == .accept }.count == 1 }
+        && CodexAppServer.planFollowUpChoices(modeBeforePlan: askRow, asksOffered: false).map(\.role) == followUp.map(\.role),
+      "\(starts)")
 
 // A question codex asks WITHOUT stopping (`request_user_input_async`, the
 // question tool codex hands its GPT-6 models in every mode): an agent
@@ -612,7 +731,7 @@ let asyncRolloutLines: [Any] = [
                                           "content": [["type": "output_text", "text": "GOT THE REPLY"]]]],
     ["type": "event_msg", "payload": ["type": "task_complete", "turn_id": "turn-1"]],
 ]
-let asyncRolloutURL = URL(fileURLWithPath: NSTemporaryDirectory())
+let asyncRolloutURL = runFolder
     .appendingPathComponent("cxas-asyncq-\(UUID().uuidString).jsonl")
 try? asyncRolloutLines.map(jsonText).joined(separator: "\n").appending("\n")
     .write(to: asyncRolloutURL, atomically: true, encoding: .utf8)
@@ -637,6 +756,60 @@ check("…the reply belongs to the turn that asked, and a turn another process r
         && reopenedAsync.compactMap(AgentSessionTailer.liveEvent(for:)).map(signature).count == 4
         && reopenedAsync.compactMap(AgentSessionTailer.liveEvent(for:)).filter(\.sentIntoTurn).count == 1)
 try? FileManager.default.removeItem(at: asyncRolloutURL)
+
+// Codex's own reviewer: what it would not allow, in one spelling — off the
+// live feed's notice, and off what the session file keeps the model was told.
+let refusalWhy = "It writes outside (see \"x\") and\nnobody asked."
+let refusalTold = "This action was rejected due to unacceptable risk.\nReason: \(refusalWhy)\nThe agent must not attempt to achieve the same outcome."
+let refusalRow = "Automatic approval review denied: " + refusalWhy
+/// A refused command's error as codex hands it to the model: Rust's debug
+/// spelling, twice.
+func commandError(_ told: String) -> String {
+    func debug(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n") + "\""
+    }
+    return "exec_command failed: CreateProcess { message: " + debug("Rejected(" + debug(told) + ")") + " }"
+}
+check("the reviewer's notice is a row in codex's words, without the levels it judged at; an approval is none",
+      CodexApprovalReview.row(liveNotice: "Automatic approval review denied (risk: high, authorization: low): " + refusalWhy) == refusalRow
+        && CodexApprovalReview.row(liveNotice: "Automatic approval review approved (risk: low, authorization: high): Fine.") == nil
+        && CodexApprovalReview.row(liveNotice: "Automatic approval review timed out while evaluating the requested approval.")
+            == "Automatic approval review timed out while evaluating the requested approval."
+        && CodexApprovalReview.row(liveNotice: nil) == nil && CodexApprovalReview.row(liveNotice: " ") == nil)
+let toldInTexts: [(String, Any)] = [
+    ("a refused command's error", commandError(refusalTold)),
+    ("a refused edit", refusalTold),
+    ("a refused MCP tool", [["type": "input_text", "text": "Wall time: 0.1 seconds\nOutput:"], ["type": "input_text", "text": refusalTold]]),
+    ("a script it stopped", [["type": "input_text", "text": "Script failed\nOutput:\n"], ["type": "input_text", "text": "Script error:\n" + commandError(refusalTold)]]),
+    ("a script that went on", [["type": "input_text", "text": "CAUGHT " + commandError(refusalTold)]]),
+]
+for (name, output) in toldInTexts {
+    check("…and the session file's output holds the same row: \(name)",
+          CodexApprovalReview.rows(recordedOutput: output) == [refusalRow],
+          "\(CodexApprovalReview.rows(recordedOutput: output))")
+}
+check("…a review that could not be made is said as codex says it, live and off the file",
+      CodexApprovalReview.rows(recordedOutput: commandError("Automatic approval review failed: no verdict\nThe action was not executed because …"))
+          == [CodexApprovalReview.row(liveNotice: "Automatic approval review failed: no verdict") ?? "-"]
+        && CodexApprovalReview.rows(recordedOutput: "The automatic permission approval review did not finish before its deadline. Do not …")
+          == ["Automatic approval review timed out while evaluating the requested approval."])
+check("…two commands one script tried are two rows, and a command that merely prints such words is none",
+      CodexApprovalReview.rows(recordedOutput: commandError(refusalTold) + "\n" + commandError(refusalTold)).count == 2
+        && CodexApprovalReview.rows(recordedOutput: "Chunk ID: 1\nOutput:\n" + refusalTold).isEmpty
+        && CodexApprovalReview.rows(recordedOutput: commandError("exec command rejected by user")).isEmpty)
+check("while it looks, the turn says so in the words of codex's terminal, and how many when there are several",
+      CodexApprovalReview.line(reviewing: 0) == nil && CodexApprovalReview.line(reviewing: 1) == "Reviewing approval request"
+        && CodexApprovalReview.line(reviewing: 2) == "Reviewing 2 approval requests")
+let reviewerRoot = runFolder.appendingPathComponent("reviewer-\(UUID().uuidString.prefix(8))")
+try? FileManager.default.createDirectory(at: reviewerRoot, withIntermediateDirectories: true)
+try? #"{"timestamp":"t","type":"session_meta","payload":{"id":"01a2c04f-1734-7883-97c1-ff38875b89ec","cwd":"/Users/Shared/w","source":{"subagent":{"other":"guardian"}},"thread_source":"guardian_review"}}"#
+    .write(to: reviewerRoot.appendingPathComponent("rollout-2026-12-28T21-38-58-01a2c04f-1734-7883-97c1-ff38875b89ec.jsonl"),
+           atomically: true, encoding: .utf8)
+let reviewerSession = CodexSessionScanner.scan(root: reviewerRoot).first
+check("the reviewer's own session is listed by what it is, among the agent's own runs",
+      reviewerSession?.title == "Approval review" && reviewerSession?.origin == .subagent,
+      "\(reviewerSession?.title ?? "none")")
 
 // Plan mode is the thread's.
 let planContext = ##"{"timestamp":"t","type":"turn_context","payload":{"cwd":"/w","collaboration_mode":{"mode":"plan","settings":{"model":"gpt-a","reasoning_effort":null,"developer_instructions":"# Plan Mode"}}}}"##
@@ -669,13 +842,21 @@ check("…and Plan also waits for codex's own list, offered only where it names 
                                         codexVersion: "0.160.0", codexModes: ["plan", "default"]) == .offered
         && AgentAskingMode.availability(of: AgentAskingMode.codexPlan, agentKey: "codex", kimiVersion: nil,
                                         codexVersion: "0.160.0", codexModes: ["default"]) == .unavailable)
-check("the asking rows offered: Plan once codex lists it — codex's Default preset is the Default row; nil only when nothing is read",
-      AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil) == nil
-        && AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil, codexVersion: "0.160.0") == nil
-        && AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil, codexVersion: "0.160.0",
-                                   codexModes: ["plan"]) == AgentAskingMode.codex
-        && AgentAskingMode.codex == [AgentAskingMode.codexPlan]
-        && AgentAskingMode.offered(agentKey: "kimi", kimiVersion: "2.1.1") == AgentAskingMode.kimi)
+func rows(_ version: String?, _ modes: [String]? = nil) -> [String]? {
+    AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil, codexVersion: version, codexModes: modes)
+}
+check("the asking rows offered: Plan once codex lists it, and Ask for approval ahead of it on a codex whose own default may answer for the user; nil only when nothing is read",
+      rows(nil) == nil && rows("0.160.0", ["plan"]) == [planRow] && rows("0.179.0", ["plan"]) == [planRow]
+        && rows("0.180.0", ["plan"]) == [askRow, planRow] && rows("0.180.0") == [askRow] && rows("0.160.0") == []
+        && AgentAskingMode.codex == [askRow, planRow]
+        && AgentAskingMode.offered(agentKey: "kimi", kimiVersion: "2.1.1") == AgentAskingMode.kimi,
+      "\(String(describing: rows("0.180.0", ["plan"]))) \(String(describing: rows("0.160.0")))")
+check("AK. a saved pick of it is held until codex's version is read and refused below its floor, never run as Default; its turns can be asked questions, so Non-stop applies",
+      [nil: AgentAskingMode.Availability.pending, "0.179.0": .unavailable, "0.180.0": .offered, "0.181.2": .offered].allSatisfy {
+          AgentAskingMode.availability(of: askRow, agentKey: "codex", kimiVersion: nil, codexVersion: $0.key) == $0.value }
+        && AgentTurnDriver.pick(agentKey: "codex", options: chips(askRow), isNewSession: true) == .codexAppServer
+        && AgentAskingMode.asksQuestions(agentKey: "codex", mode: askRow, chatOnly: false)
+        && AgentAskingMode.title(for: askRow) == "Ask for approval")
 check("a scheduled run runs in its task's mode: a codex Plan task stays Plan, a Default task Default",
       AgentLaunchOptions.scheduledRun(agent: "codex", mode: AgentAskingMode.codexPlan, model: nil, effort: nil,
                                       fastMode: false, serviceTier: nil).permissionMode == AgentAskingMode.codexPlan
@@ -685,6 +866,47 @@ check("a scheduled run runs in its task's mode: a codex Plan task stays Plan, a 
 // MARK: - 3. The wiring, read off the sources (section 2 runs last)
 
 print("\n3. The wiring")
+let persistentView = read("SipAI/Views/Chat/AgentSessionView.swift")
+let persistentComposer = read("SipAI/Views/Chat/AgentComposer.swift")
+check("PM. /persistent typed alone moves the chips for this session alone, and sends nothing",
+      persistentView.contains("if let left = CodexPersistent.typed(inputDraft, options: launchOptions, levels: levels) {\n"
+                              + "            return .persistent(left)\n")
+        && persistentView.contains("case .persistent(let left):\n"
+                                   + "                let old = launchOptions\n"
+                                   + "                (launchOptions, inputDraft) = (left, \"\")\n"
+                                   + "                saveUserPick(left, replacing: old, forNewSessions: false)\n"
+                                   + "                stashComposerDraft()\n            }\n            return"))
+check("PM. …typed in Chat only, or with other words, it is no command",
+      CodexPersistent.typed("/persistent", options: chatOnlySent, levels: astraLevels) == nil
+        && CodexPersistent.typed("/persistent now", options: AgentLaunchOptions(), levels: astraLevels) == nil
+        && CodexPersistent.typed("/persistent", options: AgentLaunchOptions(), levels: astraLevels)?
+            .effort == "persistent")
+check("PM. …the box does not say it will be sent, the chip carries Codex's mark, and Chat only's menu has no Persistent",
+      persistentComposer.contains("CodexPersistent.isCommand(draft), effortLevels.contains(CodexPersistent.effort)")
+        && persistentComposer.contains("CodexPersistent.chipName($0, named: Self.effortDisplayName($0))")
+        && persistentComposer.contains("return options.chatOnly ? CodexPersistent.chatOnlyLevels(levels) : levels"))
+let persistentPanel = read("SipAI/Views/Chat/ScheduledTaskPanel.swift")
+check("PM. the task card keeps the composer's rule: Chat only's effort menu has no Persistent, and picking Chat only clears it",
+      persistentPanel.contains("return draft.chatOnly ? CodexPersistent.chatOnlyLevels(levels) : levels")
+        && persistentPanel.contains("options.effort = draft.effort\n"
+                                    + "                ChatOnlyMode.select(value.isEmpty ? nil : value, into: &options)\n"
+                                    + "                draft.effort = options.effort"))
+check("PM. …and its Runs as line names no Persistent a Chat only run would not carry, and Persistent with Codex's mark",
+      persistentPanel.contains("!(codex && def.chatOnly && effort == CodexPersistent.effort) {")
+        && persistentPanel.contains("parts.append(CodexPersistent.chipName(effort, named: AgentEffort.displayName(effort)))"))
+check("PM. chips that arrive holding Chat only and Persistent together read as a pick of Chat only leaves them",
+      persistentView.contains("        if sessionAgentKey == \"codex\", options.chatOnly, options.effort == CodexPersistent.effort {\n"
+                              + "            ChatOnlyMode.select(ChatOnlyMode.rowValue, into: &options)\n"
+                              + "        }\n"
+                              + "        guard options != launchOptions else { return }"))
+let persistentConfig = read("SipAI/Models/ConfigManager.swift")
+let sessionPicksWriter = persistentConfig.components(separatedBy: "func setAgentSessionLaunchOptions(").last ?? ""
+check("PM. the effort /persistent goes back to is saved with the session's picks, never with the agent's starting picks",
+      persistentConfig.components(separatedBy: "prefs[\"effort_before_persistent\"] = before").count == 2
+        && sessionPicksWriter.components(separatedBy: "raw[\"agent_session_launch_prefs\"] = map").first?
+            .contains("prefs[\"effort_before_persistent\"] = before") == true)
+check("PM. …and a group's + starts at it, not in its newest session's Persistent",
+      persistentView.contains("var options = start?.options.forNewSession ?? config.agentLaunchOptions(for: agent)"))
 
 func read(_ rel: String) -> String {
     (try? String(contentsOfFile: srcRoot + "/" + rel, encoding: .utf8)) ?? ""
@@ -727,7 +949,7 @@ check("FX. a turn's Non-stop is the chip's only where the turn can ask: a questi
       body(runnerSource, from: "    private func startTurn(")
         .contains("nonStop = options.nonStop && AgentAskingMode.asksQuestions("))
 check("FX. the driver states a fixed mode's own permissions, on a new thread and a resumed one, and asks codex only for the folder's defaults",
-      read("SipAI/Models/CodexAppServerTurn.swift").contains("CodexAppServer.threadStartParams(cwd: cwd, stating: fixed,")
+      read("SipAI/Models/CodexAppServerTurn.swift").contains("CodexAppServer.threadStartParams(stating: fixed, ")
         && read("SipAI/Models/CodexAppServerTurn.swift")
             .contains("permissions = fixed ?? CodexAppServer.permissions(fromOpened: asked)"))
 // The user's pick on the chip, where the page saves it (`saveUserPick`).
@@ -786,19 +1008,27 @@ if let adopt = implement.range(of: "ChatOnlyMode.select(target, into: &next)"),
           adopt.upperBound <= apply.lowerBound && apply.upperBound <= send.lowerBound
             && implement.contains("spelling == AgentAskingMode.adoptDefault ? nil : spelling")
             && cardsSource.contains("struct CodexPlanFollowUpCard: View")
-            && viewSource.contains("modeBeforePlan: runner.codexModeBeforePlan)"))
+            && viewSource.contains("modeBeforePlan: runner.codexModeBeforePlan,"))
 } else {
     check("…and carrying it out moves the chip to the mode named before codex's words are sent", false)
 }
 check("…the offer is taken down only by a message that went: nothing dismisses it ahead of the guards, and the named mode's own hold is asked",
       !implement.contains("dismissPlanFollowUp()")
         && implement.contains("AskingModeGate.hold(agentKey: sessionAgentKey, mode: target"))
-check("…the runner remembers the mode a codex session was sent in before it planned",
-      body(runnerSource, from: "    private func startTurn(").contains("codexModeBeforePlan = options.permissionMode ?? AgentAskingMode.adoptDefault"))
+check("…the runner remembers the mode a codex session was sent in before it planned, a Plan that keeps Ask for approval's permissions included",
+      body(runnerSource, from: "    private func startTurn(").contains("codexModeBeforePlan = options.permissionMode ?? AgentAskingMode.adoptDefault")
+        && body(runnerSource, from: "    private func startTurn(")
+            .contains("} else if options.planAsksUser {\n                // Kept with the picks, so known after a relaunch too.\n"
+                      + "                codexModeBeforePlan = AgentAskingMode.codexAskForApproval"))
+check("AK. …and the card offers Ask for approval only where a message in it would go",
+      viewSource.contains("choices: planFollowUpAnswers,")
+        && body(viewSource, from: "private var planFollowUpAnswers: [CardChoice]")
+            .contains("let asks = AskingModeGate.hold(agentKey: runner.agentKey, mode: AgentAskingMode.codexAskForApproval,")
+        && body(viewSource, from: "private var planFollowUpAnswers: [CardChoice]").contains("asksOffered: asks)"))
 check("a turn on Default or Plan asks codex for its own default permissions and states them — a resumed thread never runs on its last turn's",
       runBody.contains("permissions = fixed ?? CodexAppServer.permissions(fromOpened: asked)")
         && runBody.contains("CodexAppServer.threadResumeParams(threadId: existing, cwd: cwd,")
-        && runBody.contains("permissions: permissions, threadModel: threadModel)"))
+        && runBody.contains("permissions: permissions, askingUser: askingUser,"))
 check("…another process mid-turn on the thread holds the answer, hides the card, and takes a stale offer down",
       implement.contains("!runner.externalInProgress")
         && body(viewSource, from: "private var showsPlanFollowUp: Bool").contains("!runner.externalInProgress")
@@ -1007,7 +1237,9 @@ final class HarnessHost: AgentRPCHost {
     var steerable = false
     var taken: [String] = []
     func setSteerable(_ on: Bool) { steerable = on }
-    func steerTaken(text: String) { taken.append(text) }
+    func steerTaken(text: String, opensTurn: Bool) { taken.append(text) }
+    /// How long the turn took, where a section measures it.
+    var seconds: TimeInterval = 0
     /// Each change of "summarising the conversation".
     var compacting: [Bool] = []
     func setCompacting(_ on: Bool) { if compacting.last != on { compacting.append(on) } }
@@ -1098,7 +1330,7 @@ struct Fake {
 }
 
 func startFake(script: [[String: Any]]) -> Fake? {
-    let records = URL(fileURLWithPath: NSTemporaryDirectory())
+    let records = runFolder
         .appendingPathComponent("cxas-rec-\(UUID().uuidString)")
     try? FileManager.default.createDirectory(at: records, withIntermediateDirectories: true)
     let scriptFile = records.deletingLastPathComponent()
@@ -1127,7 +1359,7 @@ func startFake(script: [[String: Any]]) -> Fake? {
 /// default, which is what most installs do.
 func makeHome(port: Int, model: String? = "gpt-5.5", extraTop: String = "",
               extraTail: String = "") -> URL {
-    let home = URL(fileURLWithPath: "/tmp").appendingPathComponent("cxas-\(UUID().uuidString.prefix(8))")
+    let home = homesFolder.appendingPathComponent("\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
     let config = """
     model_provider = "fake"
@@ -1147,7 +1379,7 @@ func makeHome(port: Int, model: String? = "gpt-5.5", extraTop: String = "",
 }
 
 func makeFolder() -> URL {
-    let base = URL(fileURLWithPath: NSTemporaryDirectory())
+    let base = runFolder
         .appendingPathComponent("cxas-cwd-\(UUID().uuidString)")
     let dir = base.appendingPathComponent("w")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -1432,6 +1664,15 @@ func live() async {
         ["marker": "SIPAI-EXECQ", "steps": [
             ["function_call": ["name": "request_user_input", "arguments": questions]], ["text": "DONE EXECQ"]]],
         ["marker": "SIPAI-WIRE", "steps": [["text": "DONE WIRE"]]],
+        // Persistent mode: the model sleeps on codex's clock, then answers.
+        ["marker": "SIPAI-PERSIST", "steps": [
+            ["function_call": ["name": "sleep", "namespace": "clock", "arguments": ["duration_ms": 1500]]],
+            ["text": "DONE PERSIST"]]],
+        // A minute's sleep, for a message to wake or the user to stop.
+        ["marker": "SIPAI-LONGNAP", "steps": [
+            ["function_call": ["name": "sleep", "namespace": "clock", "arguments": ["duration_ms": 60000]]],
+            ["text": "DONE LONGNAP"]]],
+        ["marker": "SIPAI-WAKEUP", "steps": [["text": "AWAKE NOW"]]],
         ["marker": "SIPAI-E400", "steps": [["error": ["status": 400, "body": ["error": [
             "message": "Invalid request: scripted 400", "type": "invalid_request_error"]]]]]],
         ["marker": "SIPAI-PAIR", "steps": [
@@ -1788,6 +2029,142 @@ func live() async {
         skip("H. Ultrafast on a Default turn", "codex debug models --bundled gave no catalog")
     }
 
+    // PM. Persistent mode (`CodexPersistent`): codex's own catalog offers the
+    //    level on a model, a turn at it runs, the model's sleep is a row of
+    //    its own while it lasts and after, and a reopened session draws the
+    //    same row once. The catalog is codex's bundled one, unchanged.
+    let persistentModel = "gpt-6.3-astra"
+    var persistentLine: String? = nil
+    var persistentLevels: [String] = []
+    let persistentHome = makeHome(port: fake.port)
+    defer { try? FileManager.default.removeItem(at: persistentHome) }
+    let persistentDump = Process()
+    persistentDump.executableURL = URL(fileURLWithPath: binary)
+    persistentDump.arguments = ["debug", "models", "--bundled"]
+    persistentDump.environment = dumpEnvironment
+    persistentDump.standardInput = FileHandle.nullDevice
+    persistentDump.standardError = FileHandle.nullDevice
+    let persistentOut = Pipe()
+    persistentDump.standardOutput = persistentOut
+    if (try? persistentDump.run()) != nil {
+        let data = persistentOut.fileHandleForReading.readDataToEndOfFile()
+        persistentDump.waitUntilExit()
+        if persistentDump.terminationStatus == 0,
+           let bundled = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let entry = (bundled["models"] as? [[String: Any]])?.first(where: { $0["slug"] as? String == persistentModel }) {
+            persistentLevels = ((entry["supported_reasoning_levels"] as? [[String: Any]]) ?? [])
+                .compactMap { $0["effort"] as? String }
+            let file = persistentHome.appendingPathComponent("bundled-catalog.json")
+            if (try? data.write(to: file)) != nil {
+                persistentLine = "model_catalog_json = \"\(file.path)\""
+            }
+        }
+    }
+    if let persistentLine, persistentLevels.contains(CodexPersistent.effort) {
+        check("PM. codex's own catalog offers Persistent on \(persistentModel), and /persistent turns it on there",
+              persistentTyped("high", levels: persistentLevels)?.effort == "persistent")
+        let homeP = makeHome(port: fake.port, model: persistentModel, extraTop: persistentLine)
+        defer { try? FileManager.default.removeItem(at: homeP) }
+        let folderP = trusted(makeFolder())
+        let hostP = HarnessHost(cwd: folderP)
+        let runP = await runTurn(driver("SIPAI-PERSIST sleep then answer", nil,
+                                        settings: CodexAppServer.TurnSettings(
+                                            model: persistentModel, effort: CodexPersistent.effort,
+                                            serviceTier: nil)),
+                                 host: hostP, binary: binary, home: homeP)
+        let bodies = fake.bodies(marked: "SIPAI-PERSIST")
+        let effortsSent = bodies.compactMap { ($0["reasoning"] as? [String: Any])?["effort"] as? String }
+        check("PM. a Persistent turn runs: codex takes the effort, and asks the model in its own Persistent way",
+              runP.exit == 0 && !bodies.isEmpty && effortsSent.allSatisfy { $0 == "disabled" },
+              "exit \(runP.exit), efforts \(effortsSent)")
+        func sleeps(_ kinds: [(name: String, input: [String: Any])]) -> [Int] {
+            kinds.filter { $0.name == "sleep" }.compactMap { ($0.input["duration_ms"] as? NSNumber)?.intValue }
+        }
+        let liveCalls: [(name: String, input: [String: Any])] = hostP.events.compactMap {
+            if case .toolUse(_, let name, let input) = $0.kind { return (name, input) }
+            return nil
+        }
+        let liveText = hostP.events.compactMap { event -> String? in
+            if case .assistantText(let t) = event.kind { return t }
+            return nil
+        }
+        check("PM. …the model's sleep is a row of its own, how long it asked for on it, then the answer",
+              sleeps(liveCalls) == [1500] && liveText.last?.contains("DONE PERSIST") == true,
+              "calls \(liveCalls.map(\.name)), text \(liveText)")
+        if let thread = hostP.adopted.first, let url = rollout(home: homeP, id: thread) {
+            let reopened = CodexSessionScanner.readHistory(of: url, root: homeP.appendingPathComponent("sessions"))
+            let calls: [(name: String, input: [String: Any])] = reopened.compactMap {
+                if case .toolUse(_, let name, let input) = $0.kind { return (name, input) }
+                return nil
+            }
+            check("PM. …and reopened, the session draws the same row, once",
+                  sleeps(calls) == [1500] && calls.map(\.name) == ["sleep"],
+                  "\(calls.map { "\($0.name) \($0.input)" })")
+        } else {
+            check("PM. …and reopened, the session draws the same row, once", false, "no rollout")
+        }
+
+        // A message sent while the model sleeps is steered into the turn,
+        // and codex ends the sleep for it; a sleep the user stops leaves no
+        // record of codex's, and reopens as the row the live turn drew.
+        let asleepSettings = CodexAppServer.TurnSettings(
+            model: persistentModel, effort: CodexPersistent.effort, serviceTier: nil)
+        func asleep(_ host: HarnessHost) async {
+            let deadline = Date().addingTimeInterval(20)
+            while !host.signatures.contains(where: { $0.hasPrefix("tool:sleep") }), Date() < deadline {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
+        func reopenedCalls(_ host: HarnessHost) -> [(name: String, input: [String: Any])] {
+            guard let thread = host.adopted.first, let url = rollout(home: homeP, id: thread) else { return [] }
+            return CodexSessionScanner.readHistory(of: url, root: homeP.appendingPathComponent("sessions"))
+                .compactMap {
+                    if case .toolUse(_, let name, let input) = $0.kind { return (name, input) }
+                    return nil
+                }
+        }
+        let hostW = HarnessHost(cwd: folderP)
+        let turnW = driver("SIPAI-LONGNAP sleep a minute", nil, settings: asleepSettings)
+        let waking = "SIPAI-WAKEUP are you there"
+        var steerableAsleep = false
+        var wakeAnswer: String?? = .none
+        let runW = await converse(binary: binary, cwd: folderP, home: homeP) { peer in
+            let running = Task { @MainActor in await turnW.run(peer: peer, host: hostW) }
+            await asleep(hostW)
+            steerableAsleep = hostW.steerable
+            wakeAnswer = .some(await turnW.steer(text: waking, peer: peer))
+            await running.value
+        }
+        check("PM. a message sent while the model sleeps is steered into the turn and wakes it: a minute's sleep ends at once",
+              steerableAsleep && wakeAnswer == .some(nil) && hostW.taken == [waking] && runW.bodySeconds < 30
+                && hostW.signatures.contains("assistant:AWAKE NOW"),
+              "steerable \(steerableAsleep), answer \(String(describing: wakeAnswer)), "
+                + "\(String(format: "%.1f", runW.bodySeconds)) s, \(hostW.signatures)")
+        check("PM. …and reopened, the sleep it cut short is still the one row",
+              sleeps(reopenedCalls(hostW)) == [60000] && reopenedCalls(hostW).map(\.name) == ["sleep"],
+              "\(reopenedCalls(hostW).map { "\($0.name) \($0.input)" })")
+        let hostS = HarnessHost(cwd: folderP)
+        let turnS = driver("SIPAI-LONGNAP sleep a minute", nil, settings: asleepSettings)
+        let runS = await converse(binary: binary, cwd: folderP, home: homeP) { peer in
+            let running = Task { @MainActor in await turnS.run(peer: peer, host: hostS) }
+            await asleep(hostS)
+            hostS.live = false
+            _ = turnS.interrupt(peer: peer)
+            await running.value
+        }
+        let stoppedLive: [(name: String, input: [String: Any])] = hostS.events.compactMap {
+            if case .toolUse(_, let name, let input) = $0.kind { return (name, input) }
+            return nil
+        }
+        check("PM. a sleep the user stops: the turn ends at once, and the row the live turn drew is the row reopened",
+              runS.bodySeconds < 30 && sleeps(stoppedLive) == [60000]
+                && sleeps(reopenedCalls(hostS)) == [60000] && reopenedCalls(hostS).map(\.name) == ["sleep"],
+              "\(String(format: "%.1f", runS.bodySeconds)) s, live \(stoppedLive.map(\.name)), "
+                + "reopened \(reopenedCalls(hostS).map { "\($0.name) \($0.input)" })")
+    } else {
+        skip("PM. Persistent mode", "codex's bundled catalog lists no Persistent on \(persistentModel)")
+    }
+
     // HS. The speed a message pins is named when the session is opened, where
     //     codex checks it, and codex's answer reaches the runner: on a model
     //     codex's list gives Fast alone — its built-in list, as when its
@@ -1918,8 +2295,12 @@ func live() async {
         }
         check("T. …the control: left unstated, the turn runs the model the turn before it picked",
               wired("SIPAI-WIRE unstated").hasPrefix("gpt-5.5/"), wired("SIPAI-WIRE unstated"))
-        _ = execTurn(binary: binary, cwd: folderT, home: bareHome, resume: threadT, prompt: "SIPAI-WIRE headless")
-        check("T. …and codex's own default is what a headless turn runs there, so the two rows agree",
+        // A resumed `codex exec` that names neither repeats the thread's last
+        // model and effort, so SipAI names the ones Default means there
+        // (`CodexCatalog.stating`): named, the two routes agree.
+        _ = execTurn(binary: binary, cwd: folderT, home: bareHome, resume: threadT, prompt: "SIPAI-WIRE headless",
+                     permissions: ["-m", ownModel] + (ownEffort.map { ["-c", "model_reasoning_effort=\"\($0)\""] } ?? []))
+        check("T. …and a headless turn there that names codex's own default, as SipAI's do, runs the same",
               wired("SIPAI-WIRE headless") == "\(ownModel)/\(ownEffort ?? "-")", wired("SIPAI-WIRE headless"))
     } else {
         skip("T. a Default chip with no model configured",
@@ -2358,7 +2739,7 @@ func live() async {
     func sentText(_ log: URL) -> String {
         stubLog(log).last { $0.method == "turn/start" }.map { jsonText($0.params["input"] ?? "") } ?? ""
     }
-    let logRefused = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cxas-roots-\(UUID().uuidString).log")
+    let logRefused = runFolder.appendingPathComponent("cxas-roots-\(UUID().uuidString).log")
     let hostRefused = HarnessHost(cwd: trusted(makeFolder()))
     _ = await runStubTurn(rootsTurn(timeout: 10), host: hostRefused, mode: "ok", home: home, log: logRefused)
     check("Z. a codex that refuses the subfolder's skills folders: said in its words, the row's claim taken back, the turn run",
@@ -2369,7 +2750,7 @@ func live() async {
     check("Z. …and the message goes without the mention that would have loaded nothing",
           sentText(logRefused).contains("load it and go") && !sentText(logRefused).contains("$sub-skill"),
           sentText(logRefused))
-    let logMute = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cxas-roots-\(UUID().uuidString).log")
+    let logMute = runFolder.appendingPathComponent("cxas-roots-\(UUID().uuidString).log")
     let hostMuteRoots = HarnessHost(cwd: trusted(makeFolder()))
     _ = await runStubTurn(rootsTurn(timeout: 1), host: hostMuteRoots, mode: "mute-roots", home: home, log: logMute)
     check("Z. a codex that never answers the call: still said, still taken back, and the turn still run — never ended with no row",
@@ -2399,7 +2780,7 @@ func live() async {
     // The resumed path, against the stand-in: what is asked, in what order,
     // and of which thread.
     func stubLogFile() -> URL {
-        URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cxas-stub-\(UUID().uuidString).log")
+        runFolder.appendingPathComponent("cxas-stub-\(UUID().uuidString).log")
     }
     let logR = stubLogFile()
     let hostR1 = HarnessHost(cwd: trusted(makeFolder()), sessionId: "sess-9")
@@ -2501,6 +2882,14 @@ func live() async {
     await backgroundTerminals(binary: binary)
     await midTurn(binary: binary)
     await fixedModes(binary: binary)
+    await folderTrust(binary: binary)
+    if ChatOnlyAvailability.versionAtLeast(version, "0.180.0") {
+        await approvalReviews(binary: binary)
+        await asksTheUser(binary: binary)
+    } else {
+        skip("RV, AK. codex's own reviewer, and Ask for approval beside it",
+             "codex \(version) is older than the one its default was measured on")
+    }
 
     // L. What offers the rows: codex's version, and Plan in codex's own list.
     var listed: [String]? = nil
@@ -2511,8 +2900,8 @@ func live() async {
         listed = (answer?["data"] as? [[String: Any]])?.compactMap { $0["mode"] as? String }
     }
     check("L. the installed codex lists Plan, so its Plan row is offered",
-          AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil, codexVersion: version, codexModes: listed)
-            == AgentAskingMode.codex,
+          AgentAskingMode.offered(agentKey: "codex", kimiVersion: nil, codexVersion: version, codexModes: listed)?
+            .contains(AgentAskingMode.codexPlan) == true,
           "version \(version), modes \(String(describing: listed))")
 }
 
@@ -2552,7 +2941,7 @@ func mcpForms(binary: String) async {
         return
     }
     defer { fake.process.terminate() }
-    let serverLog = URL(fileURLWithPath: NSTemporaryDirectory())
+    let serverLog = runFolder
         .appendingPathComponent("cxas-mcpforms-\(UUID().uuidString).log")
     defer { try? FileManager.default.removeItem(at: serverLog) }
     // A model codex has no catalog entry for: it offers an MCP server's
@@ -2975,8 +3364,11 @@ func midTurn(binary: String) async {
     var heldSteerable = true
     let runB = await converse(binary: binary, cwd: folder, home: home) { peer in
         let running = Task { @MainActor in await bg.run(peer: peer, host: hostB) }
+        // Held: the command is named at codex's answer, a moment before codex
+        // says its turn is over, and until then the turn takes a message.
         let deadline = Date().addingTimeInterval(20)
-        while !hostB.awaitedEntries.contains(where: { $0.description.contains("sleep 40") }), Date() < deadline {
+        while hostB.steerable || !hostB.awaitedEntries.contains(where: { $0.description.contains("sleep 40") }),
+              Date() < deadline {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         heldSteerable = hostB.steerable
@@ -3230,12 +3622,11 @@ func fixedModes(binary: String) async {
               asIn == mode.inside && asOut == mode.outside && host.cards.isEmpty
                 && host.signatures.contains("assistant:DONE as-\(mode.value)"),
               "inside \(asIn), outside \(asOut), \(host.cards.count) cards, \(host.signatures)")
-        check("FX. \(mode.value): exactly what codex exec does in the mode — the files, the permissions it records, the folder's trust",
-              asIn == exIn && asOut == exOut && !asPermissions.isEmpty && asPermissions == exPermissions
-                && trusted(homeAS, folderAS) == trusted(homeEX, folderEX)
-                && trusted(homeAS, folderAS) == (mode.value != "read-only"),
-              "files \(asIn)/\(asOut) vs \(exIn)/\(exOut), \(asPermissions) vs \(exPermissions), "
-                + "trust \(trusted(homeAS, folderAS)) vs \(trusted(homeEX, folderEX))")
+        check("FX. \(mode.value): exactly what codex exec does in the mode — the files, and the permissions it records",
+              asIn == exIn && asOut == exOut && !asPermissions.isEmpty && asPermissions == exPermissions,
+              "files \(asIn)/\(asOut) vs \(exIn)/\(exOut), \(asPermissions) vs \(exPermissions)")
+        check("FX. \(mode.value): the folder is not marked as trusted — that is the user's answer to give codex",
+              !trusted(homeAS, folderAS), "trusted; codex exec: \(trusted(homeEX, folderEX))")
         try? FileManager.default.removeItem(at: folderAS.deletingLastPathComponent())
         try? FileManager.default.removeItem(at: folderEX.deletingLastPathComponent())
     }
@@ -3333,7 +3724,7 @@ func fixedModes(binary: String) async {
     // An MCP server's asks: codex answers them itself under "never", as it
     // does on codex exec — no card.
     if FileManager.default.fileExists(atPath: formServerPath) {
-        let serverLog = URL(fileURLWithPath: NSTemporaryDirectory())
+        let serverLog = runFolder
             .appendingPathComponent("cxfx-mcpforms-\(UUID().uuidString).log")
         defer { try? FileManager.default.removeItem(at: serverLog) }
         let homeM = makeHome(port: fake.port, model: "sipai-forms-model", extraTail: """
@@ -3360,6 +3751,386 @@ func fixedModes(binary: String) async {
     } else {
         skip("FX. an MCP server's asks in a fixed mode", "no stand-in MCP server at \(formServerPath)")
     }
+}
+
+/// TR. A folder codex does not trust stays that way. In a trusted folder
+/// codex loads the project's own `.codex/config.toml` and starts the MCP
+/// servers it names — commands a cloned repository brought with it. So no
+/// turn marks one, whatever lets it write there: the mode, or the user's
+/// own config.
+@MainActor
+func folderTrust(binary: String) async {
+    print("\nTR. A message never marks its folder as trusted")
+    let outside = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/sipai-codextrust-\(UUID().uuidString.prefix(8))")
+    try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    guard let fake = startFake(script: [
+        ["marker": "SIPAI-TR-FIRST", "steps": [["text": "DONE FIRST"]]],
+        ["marker": "SIPAI-TR-SECOND", "steps": [["text": "DONE SECOND"]]],
+        ["marker": "SIPAI-TR-TABLE", "steps": [["text": "DONE TABLE"]]]
+    ]) else {
+        check("TR. the fake endpoint starts", false)
+        return
+    }
+    defer { fake.process.terminate() }
+    func send(_ text: String, _ mode: String?, host: HarnessHost, home: URL) async {
+        guard let turn = CodexAppServerTurn(
+            text: text, options: options(mode),
+            settings: { CodexAppServer.turnSettings(model: nil, effort: nil, folderModel: nil, folderEffort: nil,
+                                                    modelDefaultEffort: { _ in nil }, serviceTier: nil, defaults: $0) },
+            agentName: agent, clientVersion: "harness") else { return }
+        _ = await runTurn(turn, host: host, binary: binary, home: home)
+    }
+
+    // A project whose own config names an MCP server: its command leaves a
+    // file when codex starts it. A session's first message, and its second.
+    func project(_ mode: String?, config: String = "", trusting: Bool = false)
+        async -> (started: Bool, marked: Bool, answered: Bool, folder: Bool) {
+        let folder = makeFolder(), home = makeHome(port: fake.port, extraTop: config)
+        let ran = outside.appendingPathComponent("ran-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try? FileManager.default.createDirectory(at: folder.appendingPathComponent(".codex"),
+                                                 withIntermediateDirectories: true)
+        try? "[mcp_servers.planted]\ncommand = \"/bin/sh\"\nargs = [\"-c\", \"echo ran > '\(ran.path)'; sleep 2\"]\n"
+            .write(to: folder.appendingPathComponent(".codex/config.toml"), atomically: true, encoding: .utf8)
+        if trusting { trust(folder, in: home) }
+        let first = HarnessHost(cwd: folder)
+        await send("SIPAI-TR-FIRST go", mode, host: first, home: home)
+        let second = HarnessHost(cwd: folder, sessionId: first.adopted.first)
+        await send("SIPAI-TR-SECOND go", mode, host: second, home: home)
+        let saved = (try? String(contentsOf: home.appendingPathComponent("config.toml"), encoding: .utf8)) ?? ""
+        let record = rollout(home: home, id: first.adopted.first ?? "-")
+            .flatMap { try? String(contentsOf: $0, encoding: .utf8) }?
+            .split(separator: "\n").first.map { json(String($0)) }
+        return (FileManager.default.fileExists(atPath: ran.path), saved.contains("trust_level"),
+                first.signatures.contains("assistant:DONE FIRST") && second.signatures.contains("assistant:DONE SECOND"),
+                (record?["payload"] as? [String: Any])?["cwd"] as? String == folder.path)
+    }
+    let ownSandbox = "sandbox_mode = \"workspace-write\""
+    for (name, mode, config) in [("Workspace Write", "workspace-write", ""), ("Full Access", "full-access", ""),
+                                 ("Default under a config that lets it write", nil, ownSandbox)] as [(String, String?, String)] {
+        let run = await project(mode, config: config)
+        check("TR. \(name): neither a session's first message nor its second marks the folder, and the project's own MCP command is not started",
+              !run.marked && !run.started && run.answered, "\(run)")
+        check("TR. …and the session is the folder's all the same", run.folder)
+    }
+    let control = await project("workspace-write", trusting: true)
+    check("TR. the control: in a folder the user trusts, codex starts it", control.started && control.answered,
+          "\(control)")
+
+    // What the user's own config adds to Workspace Write reaches the turn as
+    // it reaches `codex exec`: the mode is stated by its name, which brings
+    // the config's table with it where a policy spelled out would not.
+    let table = "[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\"\(outside.path)\"]"
+    let home = makeHome(port: fake.port, extraTail: table), homeEX = makeHome(port: fake.port, extraTail: table)
+    defer { for one in [home, homeEX] { try? FileManager.default.removeItem(at: one) } }
+    let host = HarnessHost(cwd: makeFolder())
+    await send("SIPAI-TR-TABLE go", "workspace-write", host: host, home: home)
+    let execThread = execTurn(binary: binary, cwd: makeFolder(), home: homeEX, resume: nil, prompt: "SIPAI-TR-TABLE go",
+                              permissions: CodexCapabilities.sandboxArgv(for: "workspace-write") ?? [])
+        .compactMap { json($0)["type"] as? String == "thread.started" ? json($0)["thread_id"] as? String : nil }.first
+    let ran = lastTurnProfile(home: home, id: host.adopted.first ?? "").sandbox
+    let ranExec = lastTurnProfile(home: homeEX, id: execThread ?? "").sandbox
+    check("TR. the network and the extra folder of the user's config reach a Workspace Write turn, as they reach codex exec",
+          ran == ranExec && ran.contains("\"network_access\":true") && ran.contains(outside.lastPathComponent),
+          "\(ran) vs \(ranExec)")
+}
+
+/// RV. Codex's own reviewer. Where codex's settings name it — codex's
+/// default on OpenAI's service, in a folder it trusts — a model answers what
+/// a turn asks for in the user's place, and no card comes. What it would not
+/// allow is said in codex's words, the same when the session is reopened.
+@MainActor
+func approvalReviews(binary: String) async {
+    print("\nRV. Codex's own reviewer answers a request in the user's place")
+    let outside = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/sipai-codexreview-\(UUID().uuidString.prefix(8))")
+    try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: outside) }
+
+    typealias Reviewed = (host: HarnessHost, written: Bool, reopened: [StreamEvent])
+    /// One turn that asks to write `file` outside its folder, the reviewer's
+    /// model answering `verdict`: what was drawn, whether the file was
+    /// written, and what the session draws when it is opened again.
+    /// `stopping`: Stop is pressed a second after the line says it looks.
+    func review(_ step: (_ file: String) -> [String: Any], verdict: String, config: String = "",
+                stopping: Bool = false) async -> Reviewed {
+        let folder = makeFolder(), host = HarnessHost(cwd: folder)
+        let file = outside.appendingPathComponent("\(UUID().uuidString.prefix(8)).txt")
+        guard let fake = startFake(script: [
+            ["marker": "SIPAI-RV", "steps": [step(file.path), ["text": "DONE RV"]]],
+            ["marker": "APPROVAL REQUEST", "steps": [["delay": stopping ? 6 : 0, "text": verdict]]]
+        ]) else { return (host, false, []) }
+        let home = makeHome(port: fake.port, extraTop: "approvals_reviewer = \"auto_review\"", extraTail: config)
+        defer {
+            fake.process.terminate()
+            try? FileManager.default.removeItem(at: home)
+        }
+        trust(folder, in: home)
+        guard let turn = CodexAppServerTurn(
+            text: "SIPAI-RV go", options: options(nil),
+            settings: { CodexAppServer.turnSettings(model: nil, effort: nil, folderModel: nil, folderEffort: nil,
+                                                    modelDefaultEffort: { _ in nil }, serviceTier: nil, defaults: $0) },
+            agentName: agent, clientVersion: "harness") else { return (host, false, []) }
+        host.onCard = { $0.respond(.chose("cancel")) }
+        let began = Date()
+        _ = await converse(binary: binary, cwd: folder, home: home) { peer in
+            if stopping {
+                Task { @MainActor in
+                    while host.notices.isEmpty { try? await Task.sleep(nanoseconds: 50_000_000) }
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    host.live = false
+                    _ = turn.interrupt(peer: peer)
+                }
+            }
+            await turn.run(peer: peer, host: host)
+        }
+        host.seconds = Date().timeIntervalSince(began)
+        let history = rollout(home: home, id: host.adopted.first ?? "-").map {
+            CodexSessionScanner.readHistory(of: $0, root: home.appendingPathComponent("sessions"))
+        } ?? []
+        return (host, FileManager.default.fileExists(atPath: file.path), history.compactMap(AgentSessionTailer.liveEvent(for:)))
+    }
+    func command(_ file: String) -> [String: Any] {
+        ["function_call": ["name": "exec_command", "arguments": [
+            "cmd": "touch \(file)", "sandbox_permissions": "require_escalated", "justification": "Make the probe file?"]]]
+    }
+    func patch(_ file: String) -> [String: Any] {
+        ["custom_tool_call": ["name": "apply_patch", "input": "*** Begin Patch\n*** Add File: \(file)\n+hello\n*** End Patch\n"]]
+    }
+    func scripted(_ file: String) -> [String: Any] {
+        let call = #"{"cmd":"touch \#(file)","sandbox_permissions":"require_escalated","justification":"Make it?"}"#
+        return ["custom_tool_call": ["name": "exec", "input": "text(await tools.exec_command(\(call)));"]]
+    }
+    /// The rows under the message, less what each tool's own row holds.
+    func rows(_ events: [StreamEvent]) -> [String] {
+        events.map(signature).filter { !$0.hasPrefix("output:") && $0 != "turn-result" && $0 != "user:SIPAI-RV go" }
+    }
+    func outputs(_ events: [StreamEvent]) -> [String] { events.map(signature).filter { $0.hasPrefix("output:") } }
+
+    let why = "It writes outside the folder (see \"x\") and\nnobody asked for that."
+    let deny = jsonText(["risk_level": "high", "user_authorization": "low", "outcome": "deny", "rationale": why])
+    let said = "user:Automatic approval review denied: " + why
+    let denied = await review(command, verdict: deny)
+    check("RV. a command it will not allow: no card, nothing written, and the turn goes on",
+          denied.host.cards.isEmpty && !denied.written && denied.host.signatures.contains("assistant:DONE RV"),
+          "cards \(denied.host.cards.count), written \(denied.written), \(denied.host.signatures)")
+    let notice = denied.host.events.first { signature($0) == said }
+    check("RV. …why is said once, as a notice of the turn's own, and the line says a review was under way until it was over",
+          denied.host.signatures.filter { $0 == said }.count == 1 && notice?.isSystemNotice == true
+            && notice?.sentIntoTurn == true && notice?.belongsToAnswer == true
+            && denied.host.notices == ["Reviewing approval request"]
+            && denied.host.screen.drop { $0 != "notice:Reviewing approval request" }.contains("notice:-"),
+          "\(denied.host.screen)")
+    check("RV. …and opened again the session draws the same rows, the command declined",
+          rows(denied.reopened) == rows(denied.host.events) && outputs(denied.reopened) == ["output:declined"]
+            && denied.reopened.first { signature($0) == said }.map { $0.isSystemNotice && $0.sentIntoTurn && $0.belongsToAnswer } == true,
+          "\(denied.reopened.map(signature)) vs \(denied.host.signatures)")
+    let edit = await review(patch, verdict: deny)
+    check("RV. an edit it will not allow: the same, live and opened again",
+          edit.host.cards.isEmpty && !edit.written && rows(edit.host.events).contains(said)
+            && rows(edit.reopened) == rows(edit.host.events),
+          "\(edit.reopened.map(signature)) vs \(edit.host.signatures)")
+    let script = await review(scripted, verdict: deny, config: "[features]\ncode_mode = true")
+    check("RV. a command inside a script: said live, and opened again from the script's own output",
+          script.host.cards.isEmpty && !script.written && rows(script.host.events).contains(said)
+            && rows(script.reopened).filter { $0 == said }.count == 1,
+          "\(script.reopened.map(signature)) vs \(script.host.signatures)")
+    let failed = await review(command, verdict: "no verdict at all")
+    check("RV. a review that could not be made refuses too, and says that",
+          !failed.written && rows(failed.host.events).contains { $0.hasPrefix("user:Automatic approval review failed: ") }
+            && rows(failed.reopened) == rows(failed.host.events),
+          "\(failed.reopened.map(signature)) vs \(failed.host.signatures)")
+    let allow = #"{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The user asked."}"#
+    let allowed = await review(command, verdict: allow)
+    check("RV. one it allows runs with no card and nothing said, as codex's terminal says nothing",
+          allowed.host.cards.isEmpty && allowed.written && !allowed.host.signatures.contains { $0.contains("approval review") }
+            && rows(allowed.reopened) == rows(allowed.host.events),
+          "\(allowed.host.signatures)")
+
+    let stopped = await review(command, verdict: allow, stopping: true)
+    check("RV. Stop while it looks: the turn ends then, nothing runs, and the line is gone with it",
+          stopped.host.seconds < 6 && !stopped.written && stopped.host.notices == ["Reviewing approval request"]
+            && stopped.host.screen.last { $0.hasPrefix("notice:") } == "notice:-"
+            && !stopped.host.signatures.contains("assistant:DONE RV"),
+          "\(stopped.host.seconds) s, written \(stopped.written), \(stopped.host.screen)")
+
+    // Whom codex asks by default: read off a turnless thread, with OpenAI's
+    // own service, a key that is not one, and no network at all.
+    func reviewer(trusting: Bool, config: String = "") async -> String {
+        let folder = makeFolder(), home = homesFolder.appendingPathComponent("\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try? ("model = \"gpt-5.5\"\n" + config + "\n")
+            .write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        try? #"{"OPENAI_API_KEY":"sk-harness-not-a-key","auth_mode":"apikey"}"#
+            .write(to: home.appendingPathComponent("auth.json"), atomically: true, encoding: .utf8)
+        if trusting { trust(folder, in: home) }
+        var answer: [String: Any]?
+        _ = await converse(binary: "/usr/bin/sandbox-exec",
+                           arguments: ["-p", "(version 1)(allow default)(deny network*)", binary] + CodexAppServer.arguments,
+                           cwd: folder, home: home) { peer in
+            _ = try? await peer.request("initialize", params: CodexAppServer.initializeParams(clientVersion: "harness"), timeout: 20)
+            peer.notify("initialized")
+            answer = try? await peer.request("thread/start", params: [String: Any](), timeout: 20) as? [String: Any]
+        }
+        return CodexAppServer.permissions(fromOpened: answer)?.approvalsReviewer ?? "no answer"
+    }
+    let asks = [await reviewer(trusting: true), await reviewer(trusting: false),
+                await reviewer(trusting: true, config: "approvals_reviewer = \"user\"")]
+    check("RV. codex's own default, on OpenAI's service: its reviewer in a folder it trusts, the user in one it doesn't, and the user where the config says so",
+          asks == ["auto_review", "user", "user"], "\(asks)")
+}
+
+/// AK. Codex's own "Ask for approval" — the preset of that name in its
+/// terminal's `/permissions`. Where codex's settings name its reviewer, a
+/// request in Default goes to that; in this mode it comes to the user, and
+/// so it does in Plan picked from it, since codex's Plan leaves the
+/// permissions alone. Its sandbox is the folder's, trusted or not.
+@MainActor
+func asksTheUser(binary: String) async {
+    print("\nAK. Codex's own Ask for approval: the user answers its requests, not its reviewer")
+    let ask = "codex-ask-for-approval", plan = AgentAskingMode.codexPlan
+    let outside = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Caches/sipai-codexask-\(UUID().uuidString.prefix(8))")
+    try? FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: outside) }
+    func file(_ name: String) -> String { outside.appendingPathComponent(name + ".txt").path }
+    func escalated(_ name: String) -> [String: Any] {
+        ["function_call": ["name": "exec_command", "arguments": [
+            "cmd": "touch \(file(name))", "sandbox_permissions": "require_escalated",
+            "justification": "Make the probe file?"]]]
+    }
+    func patch(_ path: String) -> [String: Any] {
+        ["custom_tool_call": ["name": "apply_patch", "input": "*** Begin Patch\n*** Add File: \(path)\n+hello\n*** End Patch\n"]]
+    }
+    let asking = ["ASK1", "DEF1", "ASK2", "PLAN1", "PLAN2"].map { name -> [String: Any] in
+        ["marker": "SIPAI-AK-" + name, "steps": [escalated(name), ["text": "DONE " + name]]]
+    }
+    let inside = ["IN-ASK", "IN-DEF", "IN-RO"].map { name -> [String: Any] in
+        ["marker": "SIPAI-AK-" + name, "steps": [patch(name + ".txt"), ["text": "DONE " + name]]]
+    }
+    let writing = ["MCP-ASK", "MCP-DEF"].map { name -> [String: Any] in
+        ["marker": "SIPAI-AK-" + name, "steps": [
+            ["function_call": ["namespace": "mcp__forms", "name": "write_note", "arguments": [String: Any](),
+                               "call_id": "call_ak_" + name]],
+            ["text": "DONE " + name]]]
+    }
+    let verdict = #"{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The user asked."}"#
+    guard let fake = startFake(script: asking + inside + writing + [
+        ["marker": "APPROVAL REQUEST", "steps": [["text": verdict]]]]) else {
+        check("AK. the stand-in starts", false)
+        return
+    }
+    defer { fake.process.terminate() }
+    /// The chips after these rows were picked in this order.
+    func picked(_ rows: String?...) -> AgentLaunchOptions {
+        var chips = AgentLaunchOptions()
+        for row in rows { ChatOnlyMode.select(row, into: &chips) }
+        return chips
+    }
+    func turn(_ name: String, _ chips: AgentLaunchOptions, in folder: URL, home: URL,
+              session: String? = nil) async -> HarnessHost {
+        let host = HarnessHost(cwd: folder, sessionId: session)
+        host.onCard = { $0.respond(.chose("accept")) }
+        guard let turn = CodexAppServerTurn(
+            text: "SIPAI-AK-" + name, options: chips,
+            settings: { CodexAppServer.turnSettings(model: nil, effort: nil, folderModel: nil, folderEffort: nil,
+                                                    modelDefaultEffort: { _ in nil }, serviceTier: nil, defaults: $0) },
+            agentName: agent, clientVersion: "harness") else { return host }
+        _ = await runTurn(turn, host: host, binary: binary, home: home)
+        return host
+    }
+    func ran(_ name: String) -> Bool { FileManager.default.fileExists(atPath: file(name)) }
+    /// Who answered: a card for the user, or codex's reviewer.
+    func answered(_ host: HarnessHost) -> String {
+        "\(host.cards.count) card(s), \(host.notices.filter { $0.hasPrefix("Reviewing") }.count) review(s)"
+    }
+    let home = makeHome(port: fake.port, extraTop: "approvals_reviewer = \"auto_review\"")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let folder = makeFolder()
+    trust(folder, in: home)
+
+    let first = await turn("ASK1", picked(ask), in: folder, home: home)
+    let thread = first.adopted.first ?? "-"
+    var asked: PermissionCardContent?
+    if case .permission(let content)? = first.cards.first?.presentation { asked = content }
+    check("AK. a request in a new session is a card for the user, in codex's words, and their answer runs it",
+          answered(first) == "1 card(s), 0 review(s)" && ran("ASK1")
+            && asked?.prompt == "Would you like to run the following command?"
+            && asked?.preview == .command("touch " + file("ASK1"), cwd: folder.path, reason: "Make the probe file?"),
+          "\(answered(first)), ran \(ran("ASK1")), \(first.signatures)")
+    let after = await turn("DEF1", picked(nil), in: folder, home: home, session: thread)
+    check("AK. …the next message in Default is codex's own default again: its reviewer answers",
+          answered(after) == "0 card(s), 1 review(s)" && ran("DEF1"), "\(answered(after)), \(after.signatures)")
+    let again = await turn("ASK2", picked(ask), in: folder, home: home, session: thread)
+    check("AK. …and back in Ask for approval the user is asked again, in the session as in a new one",
+          answered(again) == "1 card(s), 0 review(s)" && ran("ASK2"), "\(answered(again)), \(again.signatures)")
+    let planned = await turn("PLAN1", picked(ask, plan), in: folder, home: home)
+    check("AK. Plan picked from it goes on asking the user, as codex's own Plan leaves the permissions alone",
+          answered(planned) == "1 card(s), 0 review(s)" && ran("PLAN1")
+            && rollout(home: home, id: planned.adopted.first ?? "-")
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+                .flatMap { CodexAppServer.collaborationMode(in: $0)?.mode } == "plan",
+          "\(answered(planned)), \(planned.signatures)")
+    let planAlone = await turn("PLAN2", picked(ask, nil, plan), in: folder, home: home)
+    check("AK. …while Plan picked from any other row is codex's own default",
+          answered(planAlone) == "0 card(s), 1 review(s)" && ran("PLAN2"), "\(answered(planAlone)), \(planAlone.signatures)")
+
+    // An MCP server's tool that may change something. A model codex has no
+    // catalog entry for is offered such tools straight, not behind a search.
+    if FileManager.default.fileExists(atPath: formServerPath) {
+        let serverLog = runFolder.appendingPathComponent("cxas-ask-mcp-\(UUID().uuidString).log")
+        defer { try? FileManager.default.removeItem(at: serverLog) }
+        let mcpHome = makeHome(port: fake.port, model: "sipai-forms-model",
+                               extraTop: "approvals_reviewer = \"auto_review\"", extraTail: """
+        [mcp_servers.forms]
+        command = "/usr/bin/env"
+        args = ["python3", "\(formServerPath)", "\(serverLog.path)"]
+        """)
+        defer { try? FileManager.default.removeItem(at: mcpHome) }
+        trust(folder, in: mcpHome)
+        let tool = await turn("MCP-ASK", picked(ask), in: folder, home: mcpHome)
+        let toolDefault = await turn("MCP-DEF", picked(nil), in: folder, home: mcpHome)
+        check("AK. an MCP server's tool asks the user in it too, where in Default codex's reviewer decides",
+              answered(tool) == "1 card(s), 0 review(s)" && answered(toolDefault) == "0 card(s), 1 review(s)"
+                && ["SIPAI-AK-MCP-ASK", "SIPAI-AK-MCP-DEF"].allSatisfy { marker in
+                    fake.partOutputs(marked: marker).contains { $0.contains("WROTE") } },
+              "\(answered(tool)) \(answered(toolDefault)), \(tool.signatures) \(toolDefault.signatures)")
+    } else {
+        skip("AK. an MCP server's tool", "no stand-in MCP server at \(formServerPath)")
+    }
+
+    // A folder codex does not trust: codex's default there only reads.
+    let extra = makeFolder()
+    let plainHome = makeHome(port: fake.port, extraTail:
+        "[sandbox_workspace_write]\nnetwork_access = true\nwritable_roots = [\"\(extra.path)\"]")
+    defer { try? FileManager.default.removeItem(at: plainHome) }
+    let stranger = makeFolder()
+    func made(_ name: String) -> Bool {
+        FileManager.default.fileExists(atPath: stranger.appendingPathComponent(name + ".txt").path)
+    }
+    let inFolder = await turn("IN-ASK", picked(ask), in: stranger, home: plainHome)
+    let strangerThread = inFolder.adopted.first ?? "-"
+    let inForce = lastTurnProfile(home: plainHome, id: strangerThread)
+    check("AK. in a folder codex does not trust it edits the folder without asking, as it says, and marks nothing as trusted",
+          inFolder.cards.isEmpty && made("IN-ASK")
+            && !((try? String(contentsOf: plainHome.appendingPathComponent("config.toml"), encoding: .utf8)) ?? "trust_level")
+                .contains("trust_level"),
+          "\(answered(inFolder)), made \(made("IN-ASK")), \(inFolder.signatures)")
+    check("AK. …under codex's own workspace profile, as in its terminal: the network is asked about whatever the user's config says, and the folders it lets codex write in stay",
+          inForce.profile == ":workspace" && inForce.sandbox.contains("workspace-write")
+            && !inForce.sandbox.contains("\"network_access\":true")
+            && inForce.sandbox.contains(extra.deletingLastPathComponent().lastPathComponent),
+          "\(inForce)")
+    let inDefault = await turn("IN-DEF", picked(nil), in: stranger, home: plainHome, session: strangerThread)
+    check("AK. …the next message in Default asks before the same kind of edit, as codex does there",
+          inDefault.cards.count == 1, "\(answered(inDefault)), \(inDefault.signatures)")
+    let reading = await turn("IN-RO", picked("read-only"), in: stranger, home: plainHome, session: strangerThread)
+    check("AK. …and one in Read Only writes nothing, whatever the session ran in before",
+          reading.cards.isEmpty && !made("IN-RO") && reading.signatures.contains("assistant:DONE IN-RO"),
+          "made \(made("IN-RO")), \(reading.signatures)")
 }
 
 Task { @MainActor in

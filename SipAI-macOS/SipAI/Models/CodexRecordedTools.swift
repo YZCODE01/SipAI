@@ -92,6 +92,124 @@ enum CodexToolInput {
     }
 }
 
+/// Codex's own reviewer. Where codex's settings name it (`approvals_reviewer
+/// = "auto_review"`, its default on OpenAI's service in a folder it trusts),
+/// a model answers what a turn asks for in the user's place and no card
+/// comes. What it would not allow is said in codex's words, in ONE spelling
+/// on both feeds: the live one sends a notice beside the item, and the
+/// session file keeps only what the model was told.
+enum CodexApprovalReview {
+    private static let refused = "Automatic approval review denied"
+    private static let timedOut =
+        "Automatic approval review timed out while evaluating the requested approval."
+
+    /// The line while the reviewer looks at `count` requests, as codex's
+    /// terminal says it; nil while it looks at none.
+    static func line(reviewing count: Int) -> String? {
+        guard count > 1 else {
+            return count < 1 ? nil : String(
+                localized: "Reviewing approval request",
+                comment: "Under a running Codex turn: Codex's own reviewer decides on one request; Codex's own words")
+        }
+        return String(localized: "Reviewing \(count) approval requests",
+                      comment: "Under a running Codex turn: its own reviewer decides on several; placeholder is how many")
+    }
+
+    /// The row for a notice the live feed sends of a review. Nil for an
+    /// approval, which codex's terminal does not say either. The risk and
+    /// authorization a request was refused at are left out: the session file
+    /// keeps the reason alone, and a reopened row says what the live one did.
+    static func row(liveNotice message: String?) -> String? {
+        let words = (message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, !words.hasPrefix("Automatic approval review approved (") else { return nil }
+        guard words.hasPrefix(refused + " ("), let levels = words.range(of: "): ") else { return words }
+        return refused + ": " + words[levels.upperBound...]
+    }
+
+    /// The rows a call's output in the session file holds, one per request
+    /// the reviewer would not allow.
+    ///
+    /// The model reads the reason as the whole output — a refused edit or
+    /// MCP tool — or inside the error a command failed on, where Rust's debug
+    /// spelling wraps it twice; a script's output holds either for each
+    /// command it tried.
+    static func rows(recordedOutput raw: Any?) -> [String] {
+        let texts = (raw as? String).map { [$0] } ?? (raw as? [Any] ?? [])
+            .compactMap { ($0 as? [String: Any])?["text"] as? String }
+        return texts.flatMap { text -> [String] in
+            let body = text.hasPrefix(scriptError) ? String(text.dropFirst(scriptError.count)) : text
+            if let row = row(toldTheModel: body) { return [row] }
+            return refusedCommands(in: text).compactMap { row(toldTheModel: $0) }
+        }
+    }
+
+    /// Whether a command's output says codex did not run it: refused by the
+    /// reviewer, the user or codex's own rules. The live item then ends
+    /// `declined`, and codex records no command.
+    static func saysDeclined(_ output: String) -> Bool {
+        output.hasPrefix("exec_command failed: " + commandError)
+    }
+
+    private static let scriptError = "Script error:\n"
+    private static let commandError = #"CreateProcess { message: "Rejected("#
+
+    /// What the model is told, as the live feed's notice says it.
+    private static func row(toldTheModel text: String) -> String? {
+        /// The text up to codex's instructions to the model, which follow
+        /// the reason on a line of their own.
+        func reason(after lead: String) -> String? {
+            guard text.hasPrefix(lead) else { return nil }
+            let rest = text.dropFirst(lead.count)
+            let instructions = ["The agent must not attempt", "The action was not executed", "The action did not run"]
+                .compactMap { rest.range(of: "\n" + $0)?.lowerBound }.min()
+            let end = instructions ?? rest.firstIndex(of: "\n") ?? rest.endIndex
+            return rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let why = reason(after: "This action was rejected due to unacceptable risk.\nReason: ") {
+            return refused + ": " + why
+        }
+        let failed = "Automatic approval review failed: "
+        if let why = reason(after: failed) { return failed + why }
+        return text.hasPrefix("The automatic permission approval review did not finish") ? timedOut : nil
+    }
+
+    /// The text inside each refused command's error, both spellings taken off.
+    private static func refusedCommands(in text: String) -> [String] {
+        var out: [String] = []
+        var rest = text[...]
+        while let error = rest.range(of: commandError) {
+            // From the quote that opens the error's own message.
+            guard let quote = rest[..<error.upperBound].lastIndex(of: "\""),
+                  let message = quoted(rest[quote...]) else { break }
+            if let inner = message.text.firstIndex(of: "\""), let told = quoted(message.text[inner...]) {
+                out.append(told.text)
+            }
+            rest = message.rest
+        }
+        return out
+    }
+
+    /// A string in Rust's debug spelling, read from its opening quote, and
+    /// what follows its closing one.
+    private static func quoted(_ text: Substring) -> (text: String, rest: Substring)? {
+        var out = "", escaped = false
+        for index in text.indices.dropFirst() {
+            let character = text[index]
+            if escaped {
+                out.append(["n": "\n", "t": "\t", "r": "\r"][character] ?? character)
+                escaped = false
+            } else if character == "\\" {
+                escaped = true
+            } else if character == "\"" {
+                return (out, text[text.index(after: index)...])
+            } else {
+                out.append(character)
+            }
+        }
+        return nil
+    }
+}
+
 /// The calls a reopen of a Codex session holds back until codex says what
 /// they ran — one per `CodexSessionScanner.RolloutDecoder`, fed the calls,
 /// their outputs, codex's records and the turn's end.
@@ -104,18 +222,37 @@ enum CodexToolInput {
 ///   output has landed, at the next call or the agent's next words. One
 ///   whose output says it still runs (a background terminal, a script
 ///   that yielded) waits for its record, or for the turn's end.
+/// - A command codex would not run has no record: its row is the live item's,
+///   `declined`, off its output. What codex's reviewer said of a call it
+///   refused follows the call's row (`CodexApprovalReview`).
 /// - A script that calls no tool (`tools.…`) is never drawn: the live feed
 ///   sends nothing for one.
-/// - Codex's own plumbing — `wait` on a script, `sleep`, `write_stdin` —
-///   is never a row; the live feed sends no item for any of them.
+/// - Codex's own plumbing — `wait` on a script, `write_stdin` — is never a
+///   row; the live feed sends no item for either.
+/// - The model sleeping (`clock.sleep`) is one row, as the live feed's
+///   sleep item is: codex's record of the sleep, written when it ends.
+///   Where the turn or the reading of the file ends first — the user
+///   stopped the sleep, which leaves no record, or it is still under way —
+///   the row is the call's. A call that ends mid-turn with no record is one
+///   codex refused, and no row.
 struct CodexRecordedTools {
     private struct Held {
         let callId: String
         let row: AgentSessionHistoryItem
+        /// The whole command of a direct `exec_command`; its row shows the
+        /// start of it.
+        var command: String?
         let isScript: Bool
         let drivesTools: Bool
+        /// A `clock.sleep` call, drawn only by its record or by the end of
+        /// the turn.
+        var isSleep = false
         var finished = false
         var running = false
+        /// Codex would not run the command (`CodexApprovalReview.saysDeclined`).
+        var declined = false
+        /// What codex's reviewer said of what the call asked for.
+        var reviews: [String] = []
     }
 
     private var held: [Held] = []
@@ -137,15 +274,24 @@ struct CodexRecordedTools {
         "EnteredReviewMode", "ExitedReviewMode", "Plan", "HookPrompt",
     ]
 
-    /// Codex's own calls that are never a row. Its tools carry no namespace
-    /// (`sleep` its `clock` one); an MCP server's tool of the same name
-    /// carries the server's, and is drawn.
+    /// Codex's own calls that are never a row. Its tools carry no
+    /// namespace; an MCP server's tool of the same name carries the
+    /// server's, and is drawn.
     static func isPlumbing(name: String, namespace: String?) -> Bool {
-        switch name {
-        case "wait", "write_stdin": return namespace == nil
-        case "sleep": return namespace == nil || namespace == "clock"
-        default: return false
-        }
+        namespace == nil && ["wait", "write_stdin", "sleep"].contains(name)
+    }
+
+    /// The model's sleep: `sleep` in codex's `clock` namespace, a direct
+    /// call (a script has no sleep of its own).
+    static func isSleep(name: String, namespace: String?) -> Bool {
+        name == sleepName && namespace == "clock"
+    }
+
+    /// The row a sleep is drawn as on both feeds, and its input: how long
+    /// the model asked for.
+    static let sleepName = "sleep"
+    static func sleepInput(durationMs: Any?) -> [String: Any] {
+        ["duration_ms": (durationMs as? NSNumber)?.intValue ?? 0]
     }
 
     /// The calls whose work codex records as an item of its own: the
@@ -155,23 +301,50 @@ struct CodexRecordedTools {
     }
 
     /// Hold a call until codex says what it ran.
-    mutating func hold(callId: String, row: AgentSessionHistoryItem, isScript: Bool, input: String) {
-        held.append(Held(callId: callId, row: row, isScript: isScript,
+    mutating func hold(callId: String, row: AgentSessionHistoryItem, command: String?,
+                       isScript: Bool, input: String) {
+        held.append(Held(callId: callId, row: row, command: command, isScript: isScript,
                          drivesTools: !isScript || input.contains("tools.")))
+    }
+
+    /// Hold a sleep's call (`arguments`: the call's own, a JSON text) until
+    /// codex's record of the sleep, or the end of the turn.
+    mutating func holdSleep(callId: String, arguments: Any?) {
+        let asked = (arguments as? String)
+            .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: Any]
+        let row = AgentSessionHistoryItem(kind: .toolUse(
+            id: callId, name: Self.sleepName, input: Self.sleepInput(durationMs: asked?["duration_ms"])))
+        held.append(Held(callId: callId, row: row, isScript: false, drivesTools: true, isSleep: true))
     }
 
     /// A call's output has landed — a string, or the content items a
     /// script's output is kept as. A still-running one keeps waiting:
     /// codex's own words to the model for a command left in a background
-    /// terminal, and for a script that yielded.
-    mutating func output(callId: String, raw: Any?) {
-        guard let index = held.firstIndex(where: { $0.callId == callId }) else { return }
+    /// terminal, and for a script that yielded. Returns what codex's reviewer
+    /// said of a call whose row is drawn already.
+    mutating func output(callId: String, raw: Any?) -> [AgentSessionHistoryItem] {
+        let reviews = CodexApprovalReview.rows(recordedOutput: raw)
+        guard let index = held.firstIndex(where: { $0.callId == callId }) else { return Self.notices(reviews) }
         let text = (raw as? String) ?? (raw as? [Any] ?? [])
             .compactMap { ($0 as? [String: Any])?["text"] as? String }
             .joined(separator: "\n")
         held[index].finished = true
         held[index].running = text.contains("Script running with cell ID")
             || text.contains("Process running with session ID")
+        held[index].declined = CodexApprovalReview.saysDeclined(text)
+        held[index].reviews = reviews
+        return []
+    }
+
+    /// Codex's reviewer's words, as the live turn draws them: a notice of the
+    /// turn's own, which neither opens an answer nor stands for the user's.
+    private static func notices(_ words: [String]) -> [AgentSessionHistoryItem] {
+        words.map {
+            var row = AgentSessionHistoryItem(kind: .userText($0), isSystemNotice: true)
+            row.sentIntoTurn = true
+            row.belongsToAnswer = true
+            return row
+        }
     }
 
     /// The next call, or the agent's words: what finished with nothing
@@ -181,7 +354,8 @@ struct CodexRecordedTools {
         var kept: [Held] = []
         for call in held {
             if call.finished, !call.running {
-                if let row = draw(call) { out.append(row) }
+                // A sleep that ended with no record is one codex refused.
+                if !call.isSleep { out += draw(call) }
             } else {
                 kept.append(call)
             }
@@ -194,7 +368,7 @@ struct CodexRecordedTools {
     /// held is drawn, so nothing that ran is lost. What follows is read from
     /// its start.
     mutating func turnEnded() -> [AgentSessionHistoryItem] {
-        let out = held.compactMap { draw($0) }
+        let out = held.flatMap { draw($0) }
         held = []
         joinedMidTurn = false
         return out
@@ -211,6 +385,9 @@ struct CodexRecordedTools {
         let input: [String: Any]
         let output: String
         let failed: Bool
+        // A sleep's record speaks for its own call alone: a script cannot
+        // sleep, so one still open beside it keeps waiting for its own.
+        var speaksForScripts = true
         switch type {
         case "CommandExecution":
             // The user's own `!` command: drawn from the message codex keeps
@@ -231,6 +408,15 @@ struct CodexRecordedTools {
             input = ["path": CodexToolInput.imagePath(fromRecordPath: item["path"])]
             output = ""
             failed = false
+        case "Extension" where (item["kind"] as? String) == "clock.sleep":
+            // The model sleeping in Persistent mode: the row the live feed
+            // draws for it.
+            name = Self.sleepName
+            // The record spells the field as the app-server's item does.
+            input = Self.sleepInput(durationMs: item["durationMs"] ?? item["duration_ms"])
+            output = ""
+            failed = false
+            speaksForScripts = false
         default:
             // A search's record is drawn by the reader, in place of the
             // script that ran it. A record of anything else no row is drawn
@@ -240,8 +426,9 @@ struct CodexRecordedTools {
             if CodexSessionScanner.isWebSearchItem(item) { held.removeAll { $0.isScript } }
             return nil
         }
-        let seen = drawnCalls.contains(id) || held.contains { $0.isScript || $0.callId == id }
-        held.removeAll { $0.isScript || $0.callId == id }
+        func spokenFor(_ call: Held) -> Bool { call.callId == id || (speaksForScripts && call.isScript) }
+        let seen = drawnCalls.contains(id) || held.contains(where: spokenFor)
+        held.removeAll(where: spokenFor)
         if !seen, joinedMidTurn { return [] }
         let rowId = id.isEmpty ? UUID().uuidString : id
         let result = AgentSessionHistoryItem(
@@ -250,10 +437,18 @@ struct CodexRecordedTools {
         return [AgentSessionHistoryItem(kind: .toolUse(id: rowId, name: name, input: input)), result]
     }
 
-    private mutating func draw(_ call: Held) -> AgentSessionHistoryItem? {
-        guard call.drivesTools else { return nil }
+    private mutating func draw(_ call: Held) -> [AgentSessionHistoryItem] {
+        guard call.drivesTools else { return [] }
         if !call.isScript { drawnCalls.insert(call.callId) }
-        return call.row
+        var rows = [call.row]
+        // A command codex would not run: what the live item draws.
+        if call.declined, let command = call.command {
+            let id = call.callId
+            rows = [.toolUse(id: id, name: "command_execution", input: ["command": command]),
+                    .toolResult(toolUseId: id, content: "declined", isError: false)]
+                .map { AgentSessionHistoryItem(kind: $0) }
+        }
+        return rows + Self.notices(call.reviews)
     }
 }
 

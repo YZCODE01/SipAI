@@ -11,7 +11,10 @@ Usage:  refusal.py <record-file>
 The port is printed on stdout as `PORT=<n>` once bound.
 """
 import json
+import os
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 
@@ -39,8 +42,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def end_with_parent(parent=os.getppid()):
+    """End with the harness that started this stand-in: one stopped by a signal
+    stops nothing it started, and this would go on listening."""
+    while parent != 1 and os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
 if __name__ == "__main__":
     RECORD = sys.argv[1]
+    threading.Thread(target=end_with_parent, daemon=True).start()
     server = HTTPServer(("127.0.0.1", 0), Handler)
     print(f"PORT={server.server_address[1]}", flush=True)
     server.serve_forever()

@@ -19,10 +19,11 @@
 //   (extracted from SipAIApp.swift into a menu-only probe app by run.sh)
 //   read back off the menu item itself, both ways; then the REAL pane,
 //   laid out in an offscreen window as a release copy and as a local
-//   one, at Default and at Large text mode. Same size; the checkbox an
-//   AppKit button, enabled in one and greyed in the other; nothing in
-//   the local copy's SipAI rows takes keyboard focus; and the two
-//   renders differ ONLY in the two control rows.
+//   one, at Default and at Large text mode. Same size; the checkbox —
+//   read off the accessibility tree, since what draws it is macOS's to
+//   change — enabled in one and greyed in the other; nothing in the local
+//   copy's SipAI rows takes keyboard focus; and the two renders differ
+//   ONLY in the two control rows.
 //
 //   UPDATES_PANE_RENDER=<dir> writes the renders as PNGs.
 
@@ -163,9 +164,32 @@ func host<V: View>(_ view: V, width: CGFloat) -> (NSWindow, NSView) {
 
 func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
 
+struct Checkbox {
+    let label: String
+    let isEnabled: Bool
+    let isOn: Bool
+}
+
+/// The page's checkboxes, as an assistive client reads them.
+@MainActor
+func checkboxes(in root: NSView) -> [Checkbox] {
+    var found: [Checkbox] = []
+    func walk(_ element: Any) {
+        guard let node = element as? NSObject else { return }
+        if (node.value(forKey: "accessibilityRole") as? String) == "AXCheckBox" {
+            found.append(Checkbox(label: (node.value(forKey: "accessibilityLabel") as? String) ?? "",
+                                  isEnabled: (node.value(forKey: "accessibilityEnabled") as? NSNumber)?.boolValue == true,
+                                  isOn: (node.value(forKey: "accessibilityValue") as? NSNumber)?.boolValue == true))
+        }
+        for child in (node.value(forKey: "accessibilityChildren") as? [Any]) ?? [] { walk(child) }
+    }
+    for child in root.accessibilityChildren() ?? [] { walk(child) }
+    return found
+}
+
 struct Rendered {
     let size: CGSize
-    let checkboxes: [NSButton]
+    let checkboxes: [Checkbox]
     /// SwiftUI's stand-ins in the key-view loop: one per control that can
     /// take keyboard focus.
     let focusable: Int
@@ -208,6 +232,14 @@ func render(_ copy: Copy, tier: FontTier, name: String) -> Rendered {
     let (window, hosting) = host(view, width: 600)
     defer { window.orderOut(nil) }
     let views = all(hosting)
+    // A hosting view lists its controls a beat after it is first asked.
+    _ = hosting.accessibilityChildren()
+    let asked = Date()
+    var found = checkboxes(in: hosting)
+    while found.isEmpty, Date().timeIntervalSince(asked) < 3 {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        found = checkboxes(in: hosting)
+    }
     let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds)
     if let rep {
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
@@ -217,7 +249,7 @@ func render(_ copy: Copy, tier: FontTier, name: String) -> Rendered {
         }
     }
     return Rendered(size: hosting.frame.size,
-                    checkboxes: views.compactMap { $0 as? NSButton },
+                    checkboxes: found,
                     focusable: views.filter { String(describing: type(of: $0)).contains("KeyViewProxy") }.count,
                     bitmap: rep)
 }
@@ -264,6 +296,9 @@ func menuState(_ variant: String) -> (enabled: Bool?, tooltip: String?, raw: Str
 
 MainActor.assumeIsolated {
     NSApplication.shared.setActivationPolicy(.accessory)
+    // A hosting view lists its controls only once an assistive client is
+    // driving it.
+    NSApp.setValue(true, forKey: "accessibilityEnhancedUserInterface")
 
     print("2. The app menu's Check for Updates…, read off the menu item itself")
     let menuBuildFailure = read(scratch + "/menu-build-failed.txt")
@@ -303,7 +338,7 @@ MainActor.assumeIsolated {
               r.count == 1 && l.count == 1 && r[0].isEnabled && !l[0].isEnabled,
               "release: \(r.map { "enabled=\($0.isEnabled)" }), local: \(l.map { "enabled=\($0.isEnabled)" })")
         check("[\(tierName)] it shows the setting a release copy on this Mac would (on, by default)",
-              l.first?.state == .on && r.first?.state == .on)
+              l.first?.isOn == true && r.first?.isOn == true, "\(l) \(r)")
 
         if release.focusable == 0 {
             print("  NOTE  [\(tierName)] SwiftUI put nothing in the key-view loop here — focusability not measurable on this macOS")
@@ -323,7 +358,7 @@ MainActor.assumeIsolated {
 
     let off = render(.localChoseOff, tier: .standard, name: "local-chose-off")
     check("a user's OFF in the installed copy shows as unchecked in the local build",
-          off.checkboxes.first?.state == .off && off.checkboxes.first?.isEnabled == false)
+          off.checkboxes.first?.isOn == false && off.checkboxes.first?.isEnabled == false, "\(off.checkboxes)")
 
     print("")
     print(failed == 0 ? "All \(passed) checks passed." : "\(failed) of \(passed + failed) checks FAILED.")

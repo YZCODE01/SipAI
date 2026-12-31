@@ -1065,6 +1065,23 @@ if let claudePath = findClaude() {
 // MARK: - 5. The wiring, read from the sources
 
 section("5. The wiring (read from the shipping sources)")
+let helperWiring = source("SipAI/Models/AgentRunner.swift")
+check("a claude turn says once that SipAI's approval helper did not start — only a turn that was handed it",
+      helperWiring.contains("if approverHanded, !approverAbsenceSaid,\n"
+          + "               AgentEventParser.approverDidNotStart(line: line, server: MCPBridge.approverServerName) {"))
+// A turn sent under Chat only is handed no helper, and its init lists no
+// such server: asked about by how the turn LOOKS, a `!` command typed in a
+// Chat only session — no Chat only turn, and sent with Chat only's
+// arguments — would say its helper did not start.
+check("…which is where the helper's arguments are added, and nowhere else: a ! command in a Chat only session is handed none",
+      helperWiring.contains("if let bridge = bridge, !options.chatOnly {\n"
+          + "            args.append(contentsOf: bridge.argsForClaude())\n"
+          + "            approverHanded = true\n")
+        && helperWiring.components(separatedBy: "approverHanded = true").count == 2
+        && helperWiring.contains("approverAbsenceSaid = false\n        approverHanded = false\n"))
+check("…and the notice opens the answer like claude's own notices: compact view never folds it into the line",
+      helperWiring.contains("let notice = AgentEventParser.approverNotStartedNotice(agentName: agentDisplayName)\n"
+          + "                taskNotices.append(StreamEvent(kind: .userMessage(text: notice), isSystemNotice: true))\n"))
 let view = source("SipAI/Views/Chat/AgentSessionView.swift")
 let bridgeSource = source("SipAI/Models/MCPBridge.swift")
 let app = source("SipAI/SipAIApp.swift")

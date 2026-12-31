@@ -34,14 +34,20 @@ swiftc -O -o "$out/bgharness" \
   "$here/../KimiCode/Stubs.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexEventParsing.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
   "$here/main.swift"

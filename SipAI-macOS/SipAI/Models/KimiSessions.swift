@@ -25,16 +25,20 @@
 //     bubble under every prompt and a candidate for the derived title
 //     and for `lastUserMessageDate`, which the sidebar prints and
 //     sorts on. `isInjectedContext` drops it in `message(from:)`.
-//   * Kimi stores no title of its own for a session it ran, so titles
-//     are derived from turn 1 and `titleIsFallback` is true for those.
-//     The exceptions are a rename (`AgentSessionRename`) and a fork —
-//     kimi's own and SipAI's (`KimiSessionFork`) both write `title`
-//     into `state.json`. `state.json` also carries `cwd`, which is what
-//     keeps kimi sessions out of `$HOME`.
-//   * A session is found only in the bucket its working folder hashes
-//     to, and a kimi that writes `runtime.set_binding` also refuses a
-//     session whose record names another bucket. A branch therefore stays
-//     in its source's bucket.
+//   * `state.json`'s `title` names a session only when the user gave it
+//     (`AgentSessionRename` writes one too), kimi's model wrote it, or
+//     the session is a fork — kimi's own or SipAI's (`KimiSessionFork`).
+//     Any other is kimi's copy of a message, word for word and cut at 200
+//     characters: listed under it, a scheduled run reads SipAI's marker
+//     and a message with a text file reads the file. Such a session is
+//     named from its first message (`readState`'s `standsIn`).
+//     `state.json` also carries `cwd`, which is what keeps kimi sessions
+//     out of `$HOME`.
+//   * A session is found only in the bucket its project hashes to — its
+//     working folder, or, for a newer kimi, the repository (worktrees
+//     included) that folder lies in — and a kimi that writes
+//     `runtime.set_binding` also refuses a session whose record names
+//     another bucket. A branch therefore stays in its source's bucket.
 //
 // Store layout:
 //
@@ -42,8 +46,9 @@
 //   ├── config.toml
 //   ├── session_index.jsonl
 //   └── sessions/
-//       └── <workDirKey>/                 one folder per working directory:
-//           │                             wd_<leaf>_<sha256(path)[0..<12]>
+//       └── <workDirKey>/                 one folder per project — a working
+//           │                             directory, or the repository it lies
+//           │                             in: wd_<leaf>_<sha256(path)[0..<12]>
 //           └── <sessionId>/
 //               ├── state.json            cwd, timestamps, title when set
 //               ├── notify/state.json
@@ -217,7 +222,8 @@ enum KimiSessionScanner {
             // bucket's own working directory is derived from them —
             // see `bucketCwd` below.
             var rows: [(dir: URL, id: String,
-                        state: (title: String?, cwd: URL?, createdAt: Date?))] = []
+                        state: (title: String?, standsIn: Bool,
+                                cwd: URL?, createdAt: Date?))] = []
             for dir in entries {
                 var entryIsDir: ObjCBool = false
                 guard fm.fileExists(atPath: dir.path, isDirectory: &entryIsDir),
@@ -227,18 +233,19 @@ enum KimiSessionScanner {
                 rows.append((dir, id, readState(of: dir)))
             }
 
-            // Every session in a bucket shares one working directory —
-            // that is what the bucket IS — so one session that records
-            // its cwd answers for all of them. That matters because a
-            // session with no cwd resolves to `$HOME` when it is
-            // resumed (`AgentSessionView.SessionMode.existing`), which
-            // is the silent wrong-folder failure CLAUDE.md warns about:
-            // the session opens, sends, and edits files somewhere the
-            // user never chose. Evidence order is state.json, then
-            // kimi's index, then a decode of the bucket name — the same
-            // cwd-first, decode-last rule the claude scanner follows,
-            // because the encoding is lossy and can only ever be a
-            // guess.
+            // A bucket is a project: one working directory, or — for a
+            // newer kimi — a repository whose subfolders share it, each
+            // session's state.json naming its own cwd. So one session
+            // that records its cwd answers only for a sibling that records
+            // none (an older kimi's, whose bucket was one folder). That
+            // matters because a session with no cwd resolves to `$HOME`
+            // when it is resumed (`AgentSessionView.SessionMode.existing`),
+            // which is a silent wrong-folder failure: the session opens,
+            // sends, and edits files somewhere the user never chose.
+            // Evidence order is state.json, then kimi's index, then a
+            // decode of the bucket name — the same cwd-first, decode-last
+            // rule the claude scanner follows, because the encoding is
+            // lossy and can only ever be a guess.
             let bucketCwd = Self.bucketCwd(
                 bucket: bucket,
                 states: rows.map(\.state.cwd),
@@ -284,12 +291,12 @@ enum KimiSessionScanner {
                 if taskName == nil,
                    AgentSessionScanner.isScratchLocation(cwd) { continue }
 
-                let derived = head.map { derivedTitle(from: $0) } ?? nil
+                let derived = head.flatMap { AgentSessionScanner.title(fromPrompt: $0) }
                 let indexed = index[id]?.title
-                let title = indexed
-                    ?? state.title
-                    ?? derived
-                    ?? neutralTitle(for: cwd)
+                // A stand-in is a copy of a message: it speaks only where
+                // the first message itself cannot be read.
+                let stored = state.standsIn && head != nil ? nil : state.title
+                let title = indexed ?? stored ?? derived ?? neutralTitle(for: cwd)
 
                 var session = AgentSession(
                     id: id,
@@ -310,7 +317,7 @@ enum KimiSessionScanner {
                 )
                 if session.scheduledTaskName != nil { session.origin = .scheduled }
                 session.titleIsFallback =
-                    (indexed == nil && state.title == nil && derived == nil)
+                    (indexed == nil && stored == nil && derived == nil)
                 session.isEmptyShell = emptyShell
                 sessions.append(session)
             }
@@ -387,7 +394,7 @@ enum KimiSessionScanner {
     /// all: the id is not one that existed before the spawn (`known`); the
     /// directory is younger than the send (`since`, with a few seconds of
     /// slack for clock and stat granularity); its working directory — its
-    /// own, or its BUCKET's, since a bucket is a working directory — is
+    /// own, or else its BUCKET's (a session that names none) — is
     /// ours or unknown; and its first user message is exactly the text
     /// this run sent (`prompt`). The last is what tells two runs in one
     /// folder apart — a scheduled run firing while the user starts a
@@ -468,13 +475,17 @@ enum KimiSessionScanner {
     /// looked up under several plausible spellings and a missing one
     /// simply stays nil. Tolerance rather than a guessed schema: a nil
     /// here costs a nicer title or a folder group, never the session.
+    ///
+    /// `standsIn`: the title is no name, only kimi's copy of a message —
+    /// what kimi itself calls `replaceable`. It is handed back cleaned, as
+    /// a fork's is, whose name kimi makes from its parent's title.
     private static func readState(of dir: URL)
-    -> (title: String?, cwd: URL?, createdAt: Date?) {
+    -> (title: String?, standsIn: Bool, cwd: URL?, createdAt: Date?) {
         let url = dir.appendingPathComponent("state.json")
         guard let data = try? Data(contentsOf: url),
               let root = (try? JSONSerialization.jsonObject(with: data))
                 as? [String: Any]
-        else { return (nil, nil, nil) }
+        else { return (nil, false, nil, nil) }
         // Some writers nest the interesting half under a wrapper key.
         var obj = root
         for key in ["session", "meta", "metadata", "state"] {
@@ -492,7 +503,14 @@ enum KimiSessionScanner {
             }
             return nil
         }
-        let title = string(["title", "name", "summary", "sessionTitle"])
+        var title = string(["title", "name", "summary", "sessionTitle"])
+        // Kimi reads the two flags in this order, and a title with neither
+        // as a replaceable one.
+        let isName = obj["isCustomTitle"] as? Bool == true
+            || ["custom", "generated"].contains(obj["titleKind"] as? String)
+        if !isName, let copied = title {
+            title = AgentSessionScanner.title(fromPrompt: AttachmentInline.strippingCut(copied))
+        }
         let cwdPath = string(["cwd", "workDir", "work_dir", "workingDirectory",
                               "working_directory", "directory", "root",
                               "projectPath", "project_path"])
@@ -508,7 +526,7 @@ enum KimiSessionScanner {
                 break
             }
         }
-        return (title, cwd, created)
+        return (title, !isName && obj["forkedFrom"] as? String == nil, cwd, created)
     }
 
     /// `{session_id: (title, cwd)}` from kimi's own index, when it has
@@ -584,17 +602,6 @@ enum KimiSessionScanner {
     }
 
     // MARK: - Titles
-
-    private static func derivedTitle(from text: String) -> String? {
-        let body = AgentSessionScanner.cleanUserText(text)
-        let collapsed = body
-            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
-            .joined(separator: " ")
-        guard !collapsed.isEmpty else { return nil }
-        return collapsed.count > 50
-            ? String(collapsed.prefix(47)) + "..."
-            : collapsed
-    }
 
     private static func neutralTitle(for cwd: URL?) -> String {
         if let folder = cwd?.lastPathComponent, !folder.isEmpty,
@@ -735,31 +742,39 @@ enum KimiSessionScanner {
             shellRow: shellRow)
     }
 
-    /// Whether a `context.apply_compaction` record says every message
-    /// the user sent before it is still in the conversation, WHOLE.
+    /// How many of the messages the user sent before a summary are still in
+    /// the conversation, WHOLE, by the `context.apply_compaction` record of
+    /// it: the oldest `first` of them and the newest `last`.
     ///
     /// Kimi's summary keeps the user's own messages verbatim — a skill
     /// they started is one, holding the skill's whole text (origin
     /// `skill_activation`, trigger `user-slash`) — within a budget of its
-    /// own: 20,000 tokens of them (read in its bundle). Past that it
-    /// keeps the oldest 2,000 tokens and the newest 18,000, cutting the
-    /// message at each edge and dropping what lies between, and the
-    /// record then counts the head it kept (`keptHeadUserMessageCount`,
-    /// written only then). A record with no `keptUserMessageCount` is the
-    /// older shape, which kept nothing from before its cut. A skill the
-    /// MODEL loaded itself is dropped either way.
+    /// own: 20,000 tokens of them. Past that it keeps the very first
+    /// message whatever its size, the ones after it that fit in 2,000
+    /// tokens and the newest that fit in what is left, each of them whole,
+    /// and leaves out what lies between. The record then counts the ones
+    /// kept at the front (`keptHeadUserMessageCount`, written only then)
+    /// beside all it kept (`keptUserMessageCount`) — in this process, in
+    /// the next one, and through a later summary, which chooses again
+    /// among what this one kept and what came after. A skill the MODEL
+    /// loaded itself is dropped either way.
     ///
-    /// So a skill loaded with the first message survives a summary whole
-    /// in a short conversation — in the NEXT process too, through `kimi
-    /// acp` and through the headless run — and comes back without its end
-    /// once the user's messages pass the budget. Anything this cannot read
-    /// as "kept whole" is not: sent again, a skill is at worst there
-    /// twice; left, it is gone with the chip saying it is loaded.
-    static func compactionKeepsUserMessages(_ record: [String: Any]) -> Bool {
-        guard record["keptUserMessageCount"] is NSNumber,
-              (record["legacyTail"] as? Bool) != true,
-              !(record["keptHeadUserMessageCount"] is NSNumber) else { return false }
-        return true
+    /// None is claimed that the record does not vouch for. With no
+    /// `keptUserMessageCount` it is the older shape, which kept nothing
+    /// from before its cut; a trimmed one that names no way of keeping
+    /// them (`retentionStrategy`) is an older kimi's, which cut the message
+    /// at each edge; and where the oldest messages did not reach the
+    /// summary (`droppedCount`), the front is not one run. Sent again, a
+    /// skill is at worst there twice; left, it is gone with the chip
+    /// saying it is loaded.
+    static func keptUserMessages(_ record: [String: Any]) -> (first: Int, last: Int) {
+        let count = { (key: String) in (record[key] as? NSNumber)?.intValue }
+        guard let kept = count("keptUserMessageCount"), (record["legacyTail"] as? Bool) != true else {
+            return (0, 0)
+        }
+        guard let first = count("keptHeadUserMessageCount") else { return (0, .max) }
+        guard (record["retentionStrategy"] as? String) == "head-tail-v1" else { return (0, 0) }
+        return ((count("droppedCount") ?? 0) > 0 ? 0 : first, max(0, kept - first))
     }
 
     /// A message kimi sent ITSELF, as the user, when a background task
@@ -1016,10 +1031,10 @@ enum KimiSessionScanner {
     /// back after an ACP turn), dating the row by that — but inventing
     /// one would be worse still.
     static func lastUserMessageDate(of wire: URL) -> Date? {
-        // Escalating window, same as both other scanners: one
-        // tool-heavy turn can push the turn's opening record well past
-        // a small tail, and only a file that comes up empty pays for
-        // the wider read.
+        // Escalating window, as the codex scanner's: one tool-heavy
+        // turn can push the turn's opening record well past a small
+        // tail, and only a file that comes up empty pays for the wider
+        // read.
         let attributes = try? FileManager.default
             .attributesOfItem(atPath: wire.path)
         let size = (attributes?[.size] as? NSNumber)?.uint64Value
@@ -1122,29 +1137,48 @@ enum KimiSessionScanner {
 
     /// The newest turn the wire's tail records (see `RecordedTurn`),
     /// through the markers above: open after a `turn.prompt` with no
-    /// `turn.ended` (or `prompt.completed`) behind it — including the
-    /// turn a finished background task opens with a prompt of its own.
-    /// Its start is the prompt record's `time`, its length kimi's own
-    /// `durationMs`. Nil when the tail holds no marker.
+    /// `turn.ended` (or `prompt.completed`) behind it. Its start is the
+    /// prompt record's `time`; the length is that of the newest turn that
+    /// has ended — kimi's own `durationMs`. Nil when the tail holds no
+    /// marker.
+    ///
+    /// The turn kimi opens by itself on a finished background task's
+    /// notification (a `turn.prompt` whose `origin.kind` is `task`) is the
+    /// user's turn going on, as the live clock counts it: it starts where
+    /// the user's newest turn started, and its end is timed from there.
     ///
     /// Only lines naming a marker are parsed, for the reason the codex
     /// reader gives.
     static func latestTurn(of wire: URL, budget: Int = 1024 * 1024) -> RecordedTurn? {
-        // Escalating window, for the reason the codex reader gives.
+        // Escalating window, for the reason the codex reader gives — and
+        // for a task's report whose user turn began before the window:
+        // read from inside it, the report rests on its own seconds alone.
         let size = ((try? FileManager.default.attributesOfItem(atPath: wire.path))?[.size]
                     as? NSNumber)?.uint64Value
         let wide = 8 * 1024 * 1024
+        var cutShort: RecordedTurn? = nil
         for window in (budget < wide ? [budget, wide] : [budget]) {
-            if let found = latestTurnScan(of: wire, budget: window) { return found }
+            if let found = latestTurnScan(of: wire, budget: window) {
+                guard found.reportBeganEarlier else { return found.turn }
+                cutShort = found.turn
+            }
             if let size, size <= UInt64(window) { break }
         }
-        return nil
+        return cutShort
     }
 
-    private static func latestTurnScan(of wire: URL, budget: Int) -> RecordedTurn? {
+    /// `reportBeganEarlier`: the newest end read is a task's report whose
+    /// user turn began before the window, so it is timed by its own length.
+    private static func latestTurnScan(of wire: URL, budget: Int)
+    -> (turn: RecordedTurn, reportBeganEarlier: Bool)? {
         guard let text = AgentSessionScanner.boundedTail(of: wire, budget: budget)
         else { return nil }
         var latest: RecordedTurn? = nil
+        // When the user's own newest turn began, whether or not its prompt
+        // carries an id (an earlier Kimi Code wrote none).
+        var userTurnStart: Date? = nil
+        var reportingTask = false
+        var reportBeganEarlier = false
         text.enumerateLines { line, _ in
             guard line.contains("turn.prompt") || line.contains("turn.ended")
                     || line.contains("prompt.completed"),
@@ -1152,19 +1186,41 @@ enum KimiSessionScanner {
                   let obj = (try? JSONSerialization.jsonObject(with: data))
                     as? [String: Any]
             else { return }
-            if turnPromptId(obj) != nil {
-                latest = RecordedTurn(open: true, startedAt: flexibleDate(obj["time"]),
-                                      seconds: nil)
-            } else if turnEnded(obj) || promptCompletedId(obj) != nil {
+            if (obj["type"] as? String) == "turn.prompt" {
+                let time = flexibleDate(obj["time"])
+                reportingTask = ((obj["origin"] as? [String: Any])?["kind"] as? String) == "task"
+                if !reportingTask { userTurnStart = time }
+                // Only a prompt that carries an id opens a turn here, the
+                // rule a watcher's markers follow (`turnPromptId`). The
+                // finished turn's length stays while this one runs.
+                if turnPromptId(obj) != nil {
+                    let start = reportingTask ? userTurnStart ?? time : time
+                    latest = RecordedTurn(open: true, startedAt: start, seconds: latest?.seconds)
+                }
+            } else if turnEnded(obj) {
                 var turn = latest ?? RecordedTurn(open: false, startedAt: nil, seconds: nil)
                 turn.open = false
-                if let ms = (obj["durationMs"] as? NSNumber)?.doubleValue, ms > 0 {
+                // This turn's own length, never the one carried from the
+                // turn before it: kimi's `durationMs`, or — for a task's
+                // report — from the user's message to the report's end.
+                turn.seconds = nil
+                reportBeganEarlier = reportingTask && userTurnStart == nil
+                if reportingTask, let start = userTurnStart, let end = flexibleDate(obj["time"]),
+                   end > start {
+                    turn.startedAt = start
+                    turn.seconds = end.timeIntervalSince(start)
+                } else if let ms = (obj["durationMs"] as? NSNumber)?.doubleValue, ms > 0 {
                     turn.seconds = ms / 1000
                 }
+                reportingTask = false
+                latest = turn
+            } else if promptCompletedId(obj) != nil {
+                var turn = latest ?? RecordedTurn(open: false, startedAt: nil, seconds: nil)
+                turn.open = false
                 latest = turn
             }
         }
-        return latest
+        return latest.map { ($0, reportBeganEarlier) }
     }
 
     // MARK: - Retries
@@ -1210,7 +1266,10 @@ enum KimiSessionScanner {
     /// "error" — neither is a step landing. Cleared on them, the line
     /// would show only between attempts and blink out for each one.
     struct RetryWatch {
-        private(set) var notice: String?
+        /// Set by the records, or by a retry kimi told of elsewhere — over
+        /// ACP, where it keeps none in the record (`KimiAcp
+        /// .retryNotice(update:)`); the records that follow let either go.
+        var notice: String?
 
         init() {}
 
@@ -1269,7 +1328,7 @@ enum KimiSessionScanner {
         private(set) var turnsEnded = 0
         /// Detached tasks started since the reading began and not yet
         /// over, in the order they started, with kimi's own deadline for
-        /// each (`startedAt` + `timeoutMs`).
+        /// each (`startedAt` + `timeoutMs`; none for one that has no limit).
         private(set) var open: [(entry: BackgroundTaskEntry, deadline: Date)] = []
         /// Tasks read to have ended whose own turn has not opened yet, with
         /// when each was read.
@@ -1310,10 +1369,12 @@ enum KimiSessionScanner {
                 let started = (info["startedAt"] as? NSNumber).map {
                     Date(timeIntervalSince1970: $0.doubleValue / 1000)
                 } ?? now
-                let timeout = ((info["timeoutMs"] as? NSNumber)?.doubleValue ?? 600_000) / 1000
+                // 0 is kimi's word for no limit: such a task runs until it
+                // ends or is stopped, and so does the wait for it.
+                let timeout = (info["timeoutMs"] as? NSNumber)?.doubleValue ?? 600_000
                 open.append((BackgroundTaskEntry(id: id, kind: info["kind"] as? String ?? "",
                                                  description: info["description"] as? String ?? ""),
-                             started.addingTimeInterval(timeout)))
+                             timeout > 0 ? started.addingTimeInterval(timeout / 1000) : .distantFuture))
             case "task.terminated":
                 guard let info = obj["info"] as? [String: Any],
                       let id = info["taskId"] as? String,
@@ -1742,7 +1803,7 @@ enum KimiSessionScanner {
                 var row = AgentSessionHistoryItem(
                     kind: .compaction(preTokens: positive(obj["tokensBefore"]),
                                       postTokens: positive(obj["tokensAfter"])))
-                row.compactionKeepsUserMessages = KimiSessionScanner.compactionKeepsUserMessages(obj)
+                row.keptUserMessages = KimiSessionScanner.keptUserMessages(obj)
                 var out = [row]
                 if let summary = (obj["summary"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -1866,6 +1927,10 @@ enum KimiSessionScanner {
             }
             items.append(contentsOf: produced)
         }
+        if size <= budget, let first = items.firstIndex(where: {
+            if case .userText = $0.kind { return !$0.isSystemNotice && !$0.shellCommand }
+            return false
+        }) { items[first].opensSession = true }
 
         // Same turn-based cap as the other two readers.
         let userIndices = items.enumerated().compactMap { i, it -> Int? in
@@ -1939,13 +2004,15 @@ enum KimiTaskNotice {
 /// Kimi writes a binding record when a session is opened and replays the
 /// LAST one whenever the session is opened again: `environment.set_binding`,
 /// or `runtime.set_binding` in a kimi that predates it, which a kimi writing
-/// the newer record passes over. An ACP turn (`KimiAcpTurn`) binds its
-/// session to `acp:<session id>` and nothing kimi does afterwards — closing
-/// the session over ACP included — binds it back, so every later run of the
-/// session — SipAI's next headless turn, kimi's own terminal, a branch cut
-/// after that turn opened — would lack its file and command tools. Here
-/// beside the reader, because the ACP turn's end and the branch writer
-/// (`KimiSessionFork`) both need the one rule.
+/// the newer record passes over. An older kimi's ACP turn (`KimiAcpTurn`)
+/// binds its session to `acp:<session id>` and nothing that kimi does
+/// afterwards — closing the session over ACP included — binds it back, so
+/// every later run of the session — SipAI's next headless turn, kimi's own
+/// terminal, a branch cut after that turn opened — would lack its file and
+/// command tools. A newer kimi leaves the session on its own runtime, and
+/// binds one an older kimi left on ACP's back by itself: nothing is then
+/// handed back here. Beside the reader, because the ACP turn's end and the
+/// branch writer (`KimiSessionFork`) both need the one rule.
 enum KimiRuntimeBinding {
     private static let environmentRecord = "environment.set_binding"
     private static let runtimeRecord = "runtime.set_binding"
@@ -2088,9 +2155,9 @@ enum KimiRuntimeBinding {
 /// the session open — its terminal, its desktop app, an editor, `kimi acp`
 /// — idle included, and removed when that kimi exits. Another headless kimi
 /// is refused while it is held (`session.occupied`: nothing runs, nothing is
-/// recorded), but a turn over kimi's front end is not: it runs and writes
-/// beside the holder. So a turn of SipAI's reads the lock first
-/// (`AgentRunner.runOnce`) and starts neither kind while another live
+/// recorded). So is a turn over a newer kimi's front end; an older one runs
+/// it, and writes beside the holder. So a turn of SipAI's reads the lock
+/// first (`AgentRunner.runOnce`) and starts neither kind while another live
 /// process holds it.
 enum KimiSessionLock {
     struct Holder: Equatable {
@@ -2121,24 +2188,31 @@ enum KimiSessionLock {
                       clientName: client?.isEmpty == false ? client : nil)
     }
 
-    /// Kimi's own test of a holder: one recorded on another host is taken
-    /// as alive (nothing here can tell), one on this host is alive while its
-    /// process runs and was started since the Mac last booted. Judged any
-    /// other way, SipAI would start a turn kimi refuses, or hold one kimi
-    /// would let through.
+    /// Whether a lock keeps kimi out, by kimi's own test. One recorded
+    /// under another host name does not: kimi takes the session over — and
+    /// a Mac's name changes with the network it is on, so such a lock is
+    /// mostly this Mac's own, left by a kimi that was killed. One on this
+    /// host does while its process runs, if the lock was taken since the
+    /// Mac last booted and the process is not younger than the lock (its
+    /// number can be another program's by now). Judged any other way, SipAI
+    /// would start a turn kimi refuses, or hold one kimi would let through.
     static func isAlive(_ holder: Holder, hostname: String, bootTime: Date,
-                        processAlive: (Int32) -> Bool) -> Bool {
-        if !holder.hostname.isEmpty, holder.hostname != hostname { return true }
-        guard processAlive(holder.pid) else { return false }
-        return holder.startedAt >= bootTime.timeIntervalSince1970 * 1000
+                        processStart: (Int32) -> Date?) -> Bool {
+        guard holder.hostname.isEmpty || holder.hostname == hostname,
+              let started = processStart(holder.pid) else { return false }
+        let taken = Date(timeIntervalSince1970: holder.startedAt / 1000).addingTimeInterval(clockTolerance)
+        return taken >= bootTime && started <= taken
     }
+
+    /// How far two clocks may disagree, as kimi allows.
+    private static let clockTolerance: TimeInterval = 5
 
     /// The holder of `sessionId` when another live process holds it — what
     /// keeps a turn of SipAI's from starting.
     static func heldElsewhere(sessionId: String,
                               home: URL = KimiSessionScanner.home) -> Holder? {
         guard let holder = holder(sessionId: sessionId, home: home), holder.pid != getpid(),
-              isAlive(holder, hostname: hostname(), bootTime: bootTime(), processAlive: processAlive)
+              isAlive(holder, hostname: hostname(), bootTime: bootTime(), processStart: processStart)
         else { return nil }
         return holder
     }
@@ -2171,17 +2245,20 @@ enum KimiSessionLock {
         return Date(timeIntervalSince1970: Double(boot.tv_sec) + Double(boot.tv_usec) / 1_000_000)
     }
 
-    /// Running, and not a zombie: kimi's own test (`kill -0`, then `ps`'s
-    /// state). A process whose state cannot be read is taken as running.
-    private static func processAlive(_ pid: Int32) -> Bool {
-        if kill(pid, 0) != 0, errno != EPERM { return false }
+    /// When a process that runs, and is no zombie, was started; nil for any
+    /// other: kimi's own test (`kill -0`, then `ps`'s state and age). A
+    /// process whose state cannot be read is taken as running all along.
+    private static func processStart(_ pid: Int32) -> Date? {
+        if kill(pid, 0) != 0, errno != EPERM { return nil }
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         let rc = mib.withUnsafeMutableBufferPointer { mibPtr in
             sysctl(mibPtr.baseAddress, UInt32(mibPtr.count), &info, &size, nil, 0)
         }
-        guard rc == 0, size > 0 else { return true }
-        return Int32(info.kp_proc.p_stat) != SZOMB
+        guard rc == 0, size > 0 else { return .distantPast }
+        guard Int32(info.kp_proc.p_stat) != SZOMB else { return nil }
+        let started = info.kp_proc.p_starttime
+        return Date(timeIntervalSince1970: Double(started.tv_sec) + Double(started.tv_usec) / 1_000_000)
     }
 }

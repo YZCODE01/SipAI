@@ -38,10 +38,20 @@ func jsonLine(_ object: [String: Any]) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-/// A folder of its own under the temporary directory, by its real path:
-/// codex and kimi each record the folder they ran in resolved.
-func scratchFolder(_ name: String) -> URL {
+/// This run's folder in the temp folder, where every other is made. Removed
+/// at exit: `exit` runs no `defer`.
+let runFolder: URL = {
     let url = URL(fileURLWithPath: NSTemporaryDirectory())
+        .appendingPathComponent("toolrows-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    atexit { try? FileManager.default.removeItem(at: runFolder) }
+    return url
+}()
+
+/// A folder of its own in the run's, by its real path: codex and kimi each
+/// record the folder they ran in resolved.
+func scratchFolder(_ name: String) -> URL {
+    let url = runFolder
         .appendingPathComponent("toolrows-\(name)-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     guard let resolved = realpath(url.path, nil) else { return url }

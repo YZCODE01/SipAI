@@ -47,7 +47,8 @@ app.setActivationPolicy(.regular)
 let dir = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("SipAIChatFileDrop-\(UUID().uuidString)")
 try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: dir) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: dir) }
 let dropped = dir.appendingPathComponent("quarterly notes.txt")
 try! "hello".write(to: dropped, atomically: true, encoding: .utf8)
 

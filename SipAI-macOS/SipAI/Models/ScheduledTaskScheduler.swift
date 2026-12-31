@@ -531,6 +531,18 @@ final class ScheduledTaskScheduler: ObservableObject {
             saveState()
             return
         }
+        // The account the task names, never another: a folder SipAI no
+        // longer records (its account removed in Settings) fails the run
+        // rather than running it, and billing it, on the tool's own.
+        if def.homeIndex >= 2, !AgentHomes.extra(taskAgent).contains(where: { $0.index == def.homeIndex }) {
+            let folder = AgentHome(agentKey: taskAgent, index: def.homeIndex).folder()?.lastPathComponent ?? ""
+            state.lastOutcome = "error"
+            state.lastError = String(localized: "The account this task runs on (~/\(folder)) is not set up in SipAI. Add it again in Settings → Agent Initialization, or pick another account for the task.",
+                                     comment: "Scheduled-run failure: the task names another account's folder that SipAI no longer records; placeholder is the folder's name, e.g. .codex-2")
+            states[def.name] = state
+            saveState()
+            return
+        }
 
         // The task's mode runs as picked, and only where the installed CLI
         // runs it: what decides it, not read yet (the first moments of a
@@ -669,6 +681,8 @@ final class ScheduledTaskScheduler: ObservableObject {
         var draft = ClaudeSessionDraft(cwd: cwd, name: def.description,
                                        agentKey: taskAgent)
         draft.skillPicks = (def.skills.isEmpty || def.chatOnly) ? nil : def.skills
+        // The task's own account, never the composer's last pick.
+        draft.homeIndex = def.homeIndex
         // Listed under its task, by the name the scanners will give it,
         // from the moment the run has a session id — not from the scan
         // that first reads the marker below off disk.
@@ -684,6 +698,13 @@ final class ScheduledTaskScheduler: ObservableObject {
             serviceTier: def.serviceTier, nonStop: def.nonStop,
             chatOnly: def.chatOnly)
         options.skillTriggers = triggers
+        // Claude's fast mode is asked for on the model the run runs: a task
+        // on Default, or on a family's word, can run one that no longer has
+        // it, where the task's own word says nothing of it.
+        if taskAgent == "claude_code", options.fastMode, let config = agents.config {
+            let configured = ClaudeModelCatalog.configuredDefaultModel(cwd: cwd)
+            options = config.claudeSendOptions(options, configuredDefault: configured)
+        }
 
         // The marker is what makes the run findable: both scanners read
         // `<scheduled-task name="…">` out of the first user record and

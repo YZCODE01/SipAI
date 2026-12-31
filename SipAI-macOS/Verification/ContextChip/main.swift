@@ -24,7 +24,8 @@ let fixtures = args.count > 2 ? args[2] : "./fixtures"
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("contextchip-\(UUID().uuidString)", isDirectory: true)
 try! FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 func write(_ name: String, _ lines: [String]) -> URL {
     let url = tmp.appendingPathComponent(name)
@@ -101,8 +102,30 @@ check("kimi: the record's model rides out",
 print("")
 print("Window — the claude binary table, and the shared resolver")
 
+/// Whether the program at `path` holds its own source, where the table is
+/// an object literal: one compiled ahead of time keeps the table's words
+/// and none of its punctuation.
+func holdsSource(_ path: String) -> Bool {
+    guard let handle = FileHandle(forReadingAtPath: path) else { return false }
+    defer { try? handle.close() }
+    let needle = Data("supports_1m_suffix:".utf8)
+    var carry = Data()
+    while true {
+        let chunk = handle.readData(ofLength: 8 * 1024 * 1024)
+        if chunk.isEmpty { return false }
+        let window = carry + chunk
+        if window.range(of: needle) != nil { return true }
+        carry = Data(window.suffix(needle.count))
+    }
+}
+
 let claudeBinary = ProcessInfo.processInfo.environment["SIPAI_CLAUDE_BINARY"] ?? ""
-if FileManager.default.fileExists(atPath: claudeBinary) {
+if FileManager.default.fileExists(atPath: claudeBinary), !holdsSource(claudeBinary) {
+    print("  note the installed claude holds no window table that can be read — it states a window during a turn")
+    check("…and nothing is read out of it",
+          ClaudeModelCatalog.windowTable(at: claudeBinary).isEmpty
+          && ClaudeModelCatalog.contextWindow(forModelId: "claude-opus-5-5", binary: claudeBinary) == nil)
+} else if FileManager.default.fileExists(atPath: claudeBinary) {
     let table = ClaudeModelCatalog.windowTable(at: claudeBinary)
     check("binary table parses", table.count >= 4, "\(table.count) entries")
     func win(_ id: String) -> Int? {
@@ -130,6 +153,27 @@ if FileManager.default.fileExists(atPath: claudeBinary) {
     print("  SKIP binary table — set SIPAI_CLAUDE_BINARY to a claude executable")
 }
 
+// The table's reader over a synthetic table in the source form, whichever
+// claude is installed: one that holds no source leaves the rule above
+// with nothing to read, and an older claude still holds the table.
+let tableShape = fixtures + "/../../ComposerModelChip/fixtures/claude-catalog-shape.js"
+if FileManager.default.fileExists(atPath: tableShape) {
+    let table = ClaudeModelCatalog.windowTable(at: tableShape)
+    func shaped(_ id: String) -> Int? {
+        ClaudeModelCatalog.contextWindow(forModelId: id, binary: tableShape)
+    }
+    check("a table in source form is read: `1e6` as 1,000,000, never 1, and the 200k line too",
+          table.count >= 4 && table.values.contains { $0.window == 1_000_000 }
+          && !table.values.contains { $0.window == 1 } && table.values.contains { $0.window == 200_000 },
+          "\(table.count) entries, windows \(Set(table.values.map(\.window)).sorted())")
+    let suffixed = table.first { $0.value.window == 200_000 && $0.value.supports1MSuffix }?.key
+    check("…and `[1m]` on a 200k base is 1,000,000 where its entry says so, the plain id 200,000",
+          suffixed.map { shaped($0 + "[1m]") == 1_000_000 && shaped($0) == 200_000 } ?? false,
+          suffixed ?? "no such entry")
+} else {
+    print("  SKIP the synthetic table — \(tableShape) is not there")
+}
+
 // The resolver: selection first, then the number's model, then nil.
 func resolve(agent: String, alias: String?, fullId: String?, numerator: String?,
              recorded: Int, aliasMap: [String: String] = [:],
@@ -139,6 +183,7 @@ func resolve(agent: String, alias: String?, fullId: String?, numerator: String?,
         agentKey: agent, selectedAlias: alias, selectedFullId: fullId,
         numeratorModel: numerator, recordedWindow: recorded,
         aliasToId: { aliasMap[$0] },
+        compactionWindow: { _ in nil },
         binaryWindow: { binary[$0] },
         learnedWindow: { learned[$0] },
         catalogWindow: { sel in

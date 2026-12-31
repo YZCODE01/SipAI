@@ -1,14 +1,17 @@
 #!/bin/bash
-# The three install routes for real, under a throwaway HOME, then each
+# The four install routes for real, under a throwaway HOME, then each
 # delete plan — the measurement behind Settings → Agent Initialization's Install
-# and Delete. Downloads ~500 MB. Nothing outside $HOME_T is touched:
-# Anthropic's and Moonshot's installers put everything under $HOME,
-# and the codex route is SipAI's own layout under $HOME too.
+# and Delete. Downloads ~600 MB. Nothing outside $HOME_T is touched:
+# Anthropic's, Moonshot's and Google's installers put everything under
+# $HOME, and the codex route is SipAI's own layout under $HOME too. The
+# Antigravity CLI runs in a sandbox as well: a sign-in of the user's own
+# is in the Keychain, which a throwaway HOME does not move.
 #
 #   bash install-live.sh [source-root]
 set -u
 src="${1:-$(cd "$(dirname "$0")/../.." && pwd)}"
 HOME_T="$(mktemp -d /tmp/sipai-guide-home.XXXXXX)"
+ACCOUNT_HOME="$HOME"
 export HOME="$HOME_T"
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin"
 pass=0; fail=0
@@ -141,6 +144,45 @@ if curl -fsSL --max-time 600 -o "$HOME_T/pkg/$asset" "$base/$asset" && curl -fsS
   [ ! -e "$HOME_T/.local/bin/codex" ] && [ ! -e "$root" ] && ok "delete plan leaves no codex" || bad "delete plan"
 else
   bad "package downloaded"
+fi
+
+# ---- the Antigravity CLI: Google's installer, its PATH rule, then the delete plan
+echo
+echo "agy — antigravity.google/cli/install.sh"
+AGY_BOX="(version 1)(allow default)
+(deny file-write* (subpath \"$ACCOUNT_HOME\"))
+(deny file-read* (subpath \"$ACCOUNT_HOME/.gemini\"))
+(deny process-exec* (literal \"/usr/bin/security\"))
+(deny process-exec* (literal \"/usr/bin/open\"))
+(deny process-exec* (literal \"/usr/bin/osascript\"))"
+in_box() { /usr/bin/sandbox-exec -p "$AGY_BOX" "$@"; }
+if curl -fsSL --max-time 30 https://antigravity.google/cli/install.sh -o "$HOME_T/agy-install.sh"; then
+  ok "installer downloaded ($(wc -c < "$HOME_T/agy-install.sh" | tr -d ' ') bytes)"
+  A="$HOME_T/agy-home"; mkdir -p "$A"
+  ( cd "$A" && HOME="$A" SHELL=/bin/zsh PATH="$GUIDE_PATH" in_box /bin/bash "$HOME_T/agy-install.sh" > "$HOME_T/agy-install.log" 2>&1 < /dev/null )
+  code=$?
+  if [ -x "$A/.local/bin/agy" ]; then
+    ok "installed to \$HOME/.local/bin/agy (exit $code, $(( $(stat -f %z "$A/.local/bin/agy") / 1000000 )) MB)"
+    ver="$(cd "$A" && HOME="$A" in_box "$A/.local/bin/agy" --version 2>/dev/null < /dev/null | head -1)"
+    [ -n "$ver" ] && ok "answers --version: $ver" || bad "answers --version" "$(tail -3 "$HOME_T/agy-install.log" | tr '\n' ' ')"
+    # Its last step writes the PATH line into startup files that exist, and
+    # makes none: why SipAI adds its own line on a Mac with no ~/.zshrc.
+    if grep -qs ".local/bin" "$A/.zshrc" "$A/.zprofile" "$A/.bash_profile"; then
+      bad "with no startup file the installer writes no PATH line" "it does now — SipAI's own line may no longer be needed"
+    else
+      ok "with no startup file the installer writes no PATH line (SipAI adds one)"
+    fi
+    echo "# the user's own" > "$A/.zshrc"
+    ( cd "$A" && HOME="$A" SHELL=/bin/zsh PATH="$GUIDE_PATH" in_box "$A/.local/bin/agy" install > /dev/null 2>&1 < /dev/null )
+    grep -qs ".local/bin" "$A/.zshrc" && ok "with a .zshrc it writes the line there, spelled so SipAI adds no second one" || bad "with a .zshrc it writes the line there"
+    # the delete plan: the program alone
+    rm -f "$A/.local/bin/agy"
+    [ -z "$(ls "$A/.local/bin")" ] && ok "delete plan leaves no agy" || bad "delete plan" "$(ls "$A/.local/bin")"
+  else
+    bad "installed to \$HOME/.local/bin/agy" "exit $code: $(tail -5 "$HOME_T/agy-install.log" | tr '\n' ' ')"
+  fi
+else
+  bad "installer downloaded"
 fi
 
 echo

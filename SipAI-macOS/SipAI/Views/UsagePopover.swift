@@ -19,6 +19,11 @@ import SwiftUI
 struct UsagePopover: View {
     @EnvironmentObject var config: ConfigManager
     @ObservedObject private var monitor = UsageMonitor.shared
+    /// An agent on two or more accounts draws each under its name
+    /// (`UsageAccounts`): its accounts, and their labels.
+    @ObservedObject private var kimiCatalog = KimiCatalog.shared
+    @ObservedObject private var accountEmails = AgentAccountEmails.shared
+    @ObservedObject private var homeAccounts = AgentHomeAccounts.shared
     @Environment(\.sipFontScale) private var fontScale
     @FocusState private var focused: Bool
 
@@ -54,6 +59,7 @@ struct UsagePopover: View {
         .onAppear {
             focused = true
             monitor.refresh()
+            kimiCatalog.ensureLoaded()
         }
     }
 
@@ -91,9 +97,11 @@ struct UsagePopover: View {
                 .padding(.vertical, 14)
         } else {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(monitor.cards, id: \.agentKey) { card in
-                    PlanUsageCardView(card: card, refreshing: monitor.refreshing,
-                                      onUseResets: openUsageSection)
+                ForEach(monitor.cards) { card in
+                    let accounts = AgentAccountDetails.shared.usageAccounts(
+                        agentKey: card.agentKey, config: config, home: card.home)
+                    PlanUsageCardView(
+                        card: card, refreshing: monitor.refreshing, onUseResets: openUsageSection, accounts: accounts)
                 }
             }
             .padding(.horizontal, 14)
@@ -230,6 +238,10 @@ struct PlanUsageCardView: View {
     /// Settings → Usage, where the reset is used: a glance is the wrong
     /// place for something that cannot be undone.
     var onUseResets: (() -> Void)? = nil
+    /// The window's card for an agent on two or more accounts: the
+    /// figures under the account they are for, and every other account
+    /// under its own name. Settings → Usage lays the accounts out itself.
+    var accounts: UsageAccounts? = nil
     @EnvironmentObject var config: ConfigManager
     @Environment(\.sipFontScale) private var fontScale
     @Environment(\.sipLineSpacingFactor) private var lineSpacingFactor
@@ -252,6 +264,9 @@ struct PlanUsageCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: vGap(6)) {
             if style == .window { header }
+            if style == .window, let plan = accounts?.plan {
+                accountLine(name: plan.name, detail: Self.planLabel(for: card))
+            }
             if let failure = card.failure {
                 HStack(alignment: .top, spacing: 5) {
                     Image(systemName: "exclamationmark.triangle")
@@ -290,7 +305,54 @@ struct PlanUsageCardView: View {
                                size: textSize, action: onUseResets)
                 }
             }
+            if style == .window, let others = accounts?.others {
+                ForEach(others) { other in
+                    VStack(alignment: .leading, spacing: vGap(2)) {
+                        accountLine(name: other.name, detail: other.kind)
+                        Text(verbatim: Self.otherAccountSentence(other))
+                            .sipFont(textSize)
+                            .foregroundColor(SipDesign.textHint)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
         }
+    }
+
+    /// An account's name and what it is, over the figures that are its own.
+    private func accountLine(name: String, detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(verbatim: name)
+                .sipFont(textSize, weight: .medium)
+                .foregroundColor(SipDesign.textPrimary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Text(verbatim: "·")
+                .sipFont(textSize)
+                .foregroundColor(SipDesign.textHint)
+            Text(verbatim: detail)
+                .sipFont(textSize)
+                .foregroundColor(SipDesign.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+    }
+
+    /// "2 accounts": the title's detail for an agent on two or more.
+    static func accountCount(_ count: Int) -> String {
+        String(localized: "\(count) accounts",
+               comment: "Plan usage: how many accounts an agent is signed in on, always two or more")
+    }
+
+    /// Under an account that reports no figures: a key billed per token,
+    /// or a Kimi Code key that draws on its membership's limits.
+    static func otherAccountSentence(_ account: UsageAccounts.Account) -> String {
+        if account.drawsOnMembership {
+            return String(localized: "Draws on the limits of the membership that issued this key.",
+                          comment: "Plan usage: under a Kimi Code Console key account, which reports no figures of its own")
+        }
+        return String(localized: "Billed per token: no plan limits to show.",
+                      comment: "Plan-usage window: under an API-key account, which reports no figures")
     }
 
     private var header: some View {
@@ -302,7 +364,7 @@ struct PlanUsageCardView: View {
             Text(verbatim: "·")
                 .sipFont(12)
                 .foregroundColor(SipDesign.textHint)
-            Text(verbatim: Self.planLabel(for: card))
+            Text(verbatim: accounts.map { Self.accountCount($0.count) } ?? Self.planLabel(for: card))
                 .sipFont(12)
                 .foregroundColor(SipDesign.textSecondary)
             Spacer()
@@ -336,14 +398,22 @@ struct PlanUsageCardView: View {
                                 .foregroundColor(SipDesign.textHint)
                                 .gridColumnAlignment(.trailing)
                         }
-                        // Under the bar, as kimi's own /usage draws it.
-                        if let split = row.split {
+                        // Under the bar: kimi's split, as kimi's own /usage
+                        // draws it, and claude's day of the week — beside
+                        // the reset there is no room for it. The line keeps
+                        // to the bar's column, beside a cell of no size: the
+                        // grid sizes its columns from every cell in them, so
+                        // a cell that could stretch under the label, or
+                        // words spanning the columns, would take the surplus
+                        // width from the bars and cut every reset short.
+                        if let under = row.split.map(Self.splitText) ?? row.note.map(PlanUsageRowNote.text) {
                             GridRow {
-                                Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                                Text(verbatim: Self.splitText(split))
+                                Color.clear.frame(width: 0, height: 0)
+                                Text(verbatim: under)
                                     .sipFont(smallSize)
                                     .foregroundColor(SipDesign.textHint)
-                                    .gridCellColumns(3)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }
@@ -471,6 +541,10 @@ struct PlanUsageCardView: View {
 
     static func value(for row: PlanUsageRow) -> String {
         if let percent = row.percent { return "\(percent)%" }
+        if let left = row.remainingPercent {
+            return String(localized: "\(left)% left",
+                          comment: "Plan-usage row: the share of a limit still left (Antigravity CLI); a percentage")
+        }
         if let used = row.used, let limit = row.limit {
             return ofText(used.formatted(), limit.formatted())
         }
@@ -530,10 +604,19 @@ struct PlanUsageCardView: View {
             let limitText = (Double(limit) / 100).formatted(.currency(code: currency))
             return String(localized: "Extra Usage: used this month \(usedText) · monthly limit \(limitText) · balance \(balanceText)",
                           comment: "Plan-usage note: Kimi's Extra Usage wallet; placeholders are the amount used this month, the monthly limit and the balance. \"Extra Usage\" is Kimi's own name for it")
+        case .remainingCredits(let credits):
+            return creditsText(credits)
         case .noUsageData:
             return String(localized: "No usage data available.",
-                          comment: "Plan-usage card: Kimi Code answered, with nothing to show — kimi's own words")
+                          comment: "Plan-usage card: the tool answered, with nothing to show — Kimi Code's own words")
         }
+    }
+
+    /// The Antigravity CLI's credits left, in its own words ("Remaining
+    /// credits").
+    static func creditsText(_ credits: Int) -> String {
+        String(localized: "Remaining credits: \(credits)",
+               comment: "Plan-usage note: the Antigravity CLI's credits left, in its own words; placeholder is a number")
     }
 
     /// Kimi's monthly split, in kimi's own words ("kimi 30% · code 15%").

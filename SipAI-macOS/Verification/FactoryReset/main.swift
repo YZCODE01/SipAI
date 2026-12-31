@@ -194,10 +194,21 @@ MainActor.assumeIsolated {
           CallLog.index(of: "badge.forgetSeen") != nil)
     check("…and the updates closed beside the logo",
           CallLog.index(of: "notices.forgetClosed") != nil)
+    // What the Antigravity CLI last answered it offers is kept in
+    // UserDefaults and read into memory: the chips would go on offering
+    // the erased answer's models until a relaunch.
+    check("the Antigravity CLI's last answer in memory is dropped",
+          CallLog.index(of: "antigravity.forget") != nil)
     // The web cache lives outside the data folder, and an earlier SipAI
     // kept provider requests there — keys and chat text included.
     check("the web cache is emptied with the rest of the wipe",
           CallLog.index(of: "webCache.clear").map { i in
+              CallLog.index(of: "config.reload").map { i < $0 } ?? false } == true,
+          "\(CallLog.entries)")
+    // SipAI's own plugin in the Antigravity CLI's configuration is SipAI's,
+    // though it sits outside the data folder.
+    check("the plugin SipAI added to the Antigravity CLI for Chat only is removed with the rest of the wipe",
+          CallLog.index(of: "antigravity.chatOnlyPlugin.remove").map { i in
               CallLog.index(of: "config.reload").map { i < $0 } ?? false } == true,
           "\(CallLog.entries)")
     for key in ["cliUpdateChecksEnabled", "cliAutoUpdateEnabled", "updateBadgeSeen",
@@ -281,6 +292,8 @@ MainActor.assumeIsolated {
             notifiedOnFailure += 1
         }
 
+    AntigravityChatOnly.removeSucceeds = false
+    defer { AntigravityChatOnly.removeSucceeds = true }
     let failed2 = FactoryReset.perform(config: ConfigManager(),
                                        projects: ProjectManager(),
                                        chats: ChatManager(),
@@ -291,8 +304,8 @@ MainActor.assumeIsolated {
 
     // Silence here is the dangerous outcome: the user is told their API
     // keys are gone while the file holding them is still on disk.
-    check("names both entries it could not remove",
-          Set(failed2) == ["scheduled-tasks/debug", "new-project"], "\(failed2)")
+    check("names every entry it could not remove, SipAI's plugin in the Antigravity CLI among them",
+          Set(failed2) == ["scheduled-tasks/debug", "new-project", AntigravityChatOnly.pluginFolder.path], "\(failed2)")
     check("a stuck task is named as a place, not a bare word",
           failed2.contains("scheduled-tasks/debug"), "\(failed2)")
     check("kept going past the failure", !exists("config.json"))

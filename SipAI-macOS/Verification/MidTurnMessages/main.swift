@@ -54,8 +54,15 @@ func body(_ text: String, _ signature: String) -> String {
 func line(_ object: [String: Any]) -> String {
     String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
 }
+/// This run's folder in the temp folder, where every other is made. Removed
+/// at exit: `exit` runs no `defer`, and a tool still shutting down can write
+/// back a folder a section has already removed.
+let runFolder = URL(fileURLWithPath: NSTemporaryDirectory())
+    .appendingPathComponent("midturn-\(UUID().uuidString.prefix(8))", isDirectory: true)
+try? FileManager.default.createDirectory(at: runFolder, withIntermediateDirectories: true)
+atexit { try? FileManager.default.removeItem(at: runFolder) }
 func scratch(_ name: String) -> URL {
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+    let dir = runFolder
         .appendingPathComponent("midturn-\(name)-\(UUID().uuidString.prefix(8))")
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir

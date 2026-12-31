@@ -24,6 +24,11 @@ enum APIError: LocalizedError {
     /// Refused before the request, because the alternative is a billed
     /// turn in which the model was shown nothing.
     case pdfNotReadable(String, String)
+    /// Claude declined the request, with Anthropic's own explanation (or
+    /// the policy area it names) when there is one. Not a failure of the
+    /// connection or of the reading: an ordinary answer that ends on
+    /// `refusal`, and whatever it held by then is not one.
+    case declined(String?)
 
     var errorDescription: String? {
         switch self {
@@ -47,6 +52,11 @@ enum APIError: LocalizedError {
             return String(
                 localized: "\(name) has no text layer, and \(model) cannot read PDFs directly. Use a Claude model or an OpenAI Responses model, or attach the pages as images.",
                 comment: "Error when a scanned PDF is sent to a provider that takes no native PDF")
+        case .declined(let why):
+            let words = String(
+                localized: "Claude was unable to process this request. Consider rephrasing or modifying the request.",
+                comment: "Error: a Claude model declined a chat message; Anthropic's explanation may follow")
+            return why.map { words + "\n\n" + $0 } ?? words
         }
     }
 }
@@ -139,8 +149,11 @@ final class APIClient {
                 ?? Self.fallbackProvider(for: model.providerKey)
         else { throw APIError.noProvider(model.providerKey) }
 
+        // The add flow takes an endpoint with no key by the same rule; sent
+        // by another, such a model could be added and never used.
         let localProviderKeys: Set<String> = ["ollama", "lmstudio", "vllm", "sglang"]
         let isLocal = localProviderKeys.contains(provider.key)
+            || BuiltinProviderCatalog.endpointNeedsNoKey(provider.baseURL)
         let rawKey = config.apiKey(for: provider.key) ?? ""
         guard !rawKey.isEmpty || isLocal else {
             throw APIError.missingApiKey(provider.name)
@@ -441,6 +454,7 @@ final class APIClient {
                 throw APIError.transport(message)
             }
             return try Self.anthropicReply(text: acc.text, stopReason: acc.finishReason,
+                                           declined: acc.declined,
                                            usage: acc.usage)
         } catch APIError.http(let code, let errBody)
             where code == 400 && errBody.contains("stream") {
@@ -461,6 +475,7 @@ final class APIClient {
             .compactMap { $0["text"] as? String }
             .joined()
         return try anthropicReply(text: text, stopReason: json["stop_reason"] as? String,
+                                  declined: whyDeclined(json["stop_details"]),
                                   usage: parseUsage(json))
     }
 
@@ -469,15 +484,24 @@ final class APIClient {
     /// truncated" — a cap set to the model's own maximum is exactly the
     /// request that can end that way). No text then is a cut-off reply
     /// — the model spent the whole of it thinking — and a failure
-    /// otherwise, named by its stop reason (`refusal`, say), never an
-    /// empty bubble that says nothing.
-    nonisolated private static func anthropicReply(text: String, stopReason: String?,
+    /// otherwise, named by its stop reason, never an empty bubble that
+    /// says nothing. A reply Claude declined is none at all, however much
+    /// of it had been written (Anthropic: "discard any partial output").
+    nonisolated private static func anthropicReply(text: String, stopReason: String?, declined: String?,
                                                    usage: TokenUsage?) throws -> (String, Bool, TokenUsage?) {
+        if stopReason == "refusal" { throw APIError.declined(declined) }
         let truncated = stopReason == "max_tokens" || stopReason == "model_context_window_exceeded"
         if text.isEmpty && !truncated {
             throw APIError.decode("Anthropic: the reply has no text (stop reason: \(stopReason ?? "none"))")
         }
         return (text, truncated, usage)
+    }
+
+    /// Why Claude declined, off a reply's `stop_details`: Anthropic's
+    /// explanation, else the policy area, either of which it may leave out.
+    nonisolated private static func whyDeclined(_ details: Any?) -> String? {
+        let details = details as? [String: Any]
+        return [details?["explanation"], details?["category"]].compactMap { $0 as? String }.first { !$0.isEmpty }
     }
 
     /// Each model's own `max_tokens` ceiling, by base URL and model, for
@@ -697,6 +721,8 @@ final class APIClient {
         /// "model_context_window_exceeded" (Anthropic, whose stop reason
         /// is kept as sent) mark a reply cut short.
         var finishReason: String?
+        /// Why Claude declined the request, when it did and said so.
+        var declined: String?
         var usage: TokenUsage?
         /// A failure the stream itself reported. Checked by the caller
         /// before the text is trusted.
@@ -787,8 +813,10 @@ final class APIClient {
                 acc.text += piece
             }
         case "message_delta":
-            if let stop = (json["delta"] as? [String: Any])?["stop_reason"] as? String {
+            let delta = json["delta"] as? [String: Any]
+            if let stop = delta?["stop_reason"] as? String {
                 acc.finishReason = stop
+                acc.declined = whyDeclined(delta?["stop_details"])
             }
             if let output = (json["usage"] as? [String: Any])?["output_tokens"] as? Int {
                 acc.usage = TokenUsage(input: acc.usage?.input ?? 0, output: output)

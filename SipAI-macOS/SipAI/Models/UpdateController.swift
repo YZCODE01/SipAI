@@ -360,8 +360,8 @@ final class UpdateController: NSObject, ObservableObject {
     /// else the scanned title. A runner whose session has no id yet is
     /// a draft's first turn, and a title that is merely the id (the
     /// codex scanner's fallback shape) names nothing — both read as a
-    /// new session. `titleIsFallback` is NOT consulted: kimi's derived
-    /// titles carry it too, and the sidebar shows them.
+    /// new session. `titleIsFallback` is NOT consulted: such a title
+    /// names the session's folder, and the sidebar shows it.
     private func runningSessionNames() -> [String] {
         let unnamed = String(localized: "a new session",
                              comment: "Update-hold sheet: a running turn whose session has no name yet")

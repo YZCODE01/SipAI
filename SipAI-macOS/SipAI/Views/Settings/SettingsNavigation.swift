@@ -244,8 +244,9 @@ struct SettingsSidebarList: View {
                 Text("Cancel", comment: "Dismiss the factory reset confirmation")
             }
         } message: {
-            Text("Chats, chat groups, notes, models, API keys, scheduled tasks, and every setting are wiped, and the app returns to first-run setup. Agent turns running right now are stopped. Left alone, because they live outside the app: the agent CLIs' own sessions — including transcripts of scheduled runs that already happened — and anything inside your dedicated folder. This cannot be undone.",
-                 comment: "Body of the factory reset confirmation")
+            // String expression: the agent label is user-set.
+            Text(String(localized: "Chats, chat groups, notes, models, API keys, scheduled tasks, and every setting are wiped, and the app returns to first-run setup. The Chat only plugin SipAI added to \(config.agentLabel(for: "agy", defaultName: AgentManager.registry.first { $0.key == "agy" }?.name ?? "agy")), if you added it, is removed. Agent turns running right now are stopped. Left alone, because they live outside the app: the agent CLIs' own sessions — including transcripts of scheduled runs that already happened — and anything inside your dedicated folder. This cannot be undone.",
+                        comment: "Body of the factory reset confirmation; placeholder is the Antigravity CLI label"))
         }
         .alert(
             String(localized: "Reset was incomplete",

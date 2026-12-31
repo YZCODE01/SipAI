@@ -41,6 +41,7 @@ enum AgentManager {
 }
 
 enum AgentRunner {
+    nonisolated static func kimiEnvironment() -> [String: String] { buildEnvironment() }
     nonisolated static func buildEnvironment() -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         for key in env.keys where key.hasPrefix("DYLD_") { env[key] = nil }
@@ -49,6 +50,14 @@ enum AgentRunner {
         env["PATH"] = (extra + [env["PATH"] ?? ""]).joined(separator: ":")
         return env
     }
+}
+
+/// The Antigravity CLI's sign-in probe is a process of its own
+/// (AntigravityAccount.swift, not compiled here); its rule is pinned by
+/// `Verification/AntigravityCode`.
+enum AntigravityAccount {
+    @MainActor
+    static func probe(binary: String, scratchDirectory: URL) async -> PlanAccountKind { .unknown }
 }
 
 enum ShellEnvironment {

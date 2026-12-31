@@ -1,7 +1,9 @@
 // Drives the REAL Agent Guide rules — extracted verbatim from
 // AgentGuide.swift by run.sh — against the cases the plan pinned, then
 // READS the shipping sources for the wiring a headless run cannot
-// reach. Behind SIPAI_AGENTGUIDE_LIVE=1 it also drives the real codex
+// reach. Where kimi is installed, its own local server says in throwaway
+// homes which site a signed-out kimi starts on (section 5c). Behind
+// SIPAI_AGENTGUIDE_LIVE=1 it also drives the real codex
 // app-server session and kimi's real local server under throwaway
 // homes (token-free, nothing of the user's touched) and asks the real
 // claude who it is signed in as.
@@ -55,19 +57,109 @@ check("carry with nothing to carry stays unknown", AgentPresence.carry(previous:
 // MARK: 2. The ADD row
 
 section("2. The ADD row's label")
+/// Agents SipAI can install and sign in, as the three are.
+func owed(_ presences: [AgentPresence]) -> AgentAddRow.Label? {
+    AgentAddRow.label(presences.map { AgentAddRow.Entry(presence: $0, canInstall: true, canSignIn: true) })
+}
 check("nothing owed when every agent is listed",
-      AgentAddRow.label(presences: [.listed, .listed, .listed]) == nil)
+      owed([.listed, .listed, .listed]) == nil)
 check("nothing owed when the only non-listed agent is hidden",
-      AgentAddRow.label(presences: [.listed, .hiddenByUser, .listed]) == nil)
-check("ADD AGENTS when none is usable", AgentAddRow.label(presences: [.notInstalled, .notInstalled, .notInstalled]) == .addAgents)
+      owed([.listed, .hiddenByUser, .listed]) == nil)
+check("ADD AGENTS when none is usable", owed([.notInstalled, .notInstalled, .notInstalled]) == .addAgents)
 check("ADD AGENTS when none is usable and one is signed out",
-      AgentAddRow.label(presences: [.notInstalled, .notSignedIn, .notInstalled]) == .addAgents)
-check("ADD MORE AGENTS when some are listed", AgentAddRow.label(presences: [.listed, .notInstalled, .listed]) == .addMoreAgents)
+      owed([.notInstalled, .notSignedIn, .notInstalled]) == .addAgents)
+check("ADD MORE AGENTS when some are listed", owed([.listed, .notInstalled, .listed]) == .addMoreAgents)
 check("ADD MORE AGENTS when a listed agent stands beside a signed-out one",
-      AgentAddRow.label(presences: [.listed, .notSignedIn, .listed]) == .addMoreAgents)
-check("a hidden agent counts as usable", AgentAddRow.label(presences: [.hiddenByUser, .notInstalled, .hiddenByUser]) == .addMoreAgents)
+      owed([.listed, .notSignedIn, .listed]) == .addMoreAgents)
+check("a hidden agent counts as usable", owed([.hiddenByUser, .notInstalled, .hiddenByUser]) == .addMoreAgents)
 check("nothing is drawn while any agent is pending",
-      AgentAddRow.label(presences: [.pending, .notInstalled, .notInstalled]) == nil)
+      owed([.pending, .notInstalled, .notInstalled]) == nil)
+// An agent SipAI can neither install nor sign in owes no row: its card
+// offers nothing, and the row would stand for good over a page where
+// nothing can be done.
+let noRoute = { (presence: AgentPresence) in
+    AgentAddRow.Entry(presence: presence, canInstall: false, canSignIn: false)
+}
+let three = [AgentPresence.listed, .listed, .listed].map {
+    AgentAddRow.Entry(presence: $0, canInstall: true, canSignIn: true)
+}
+check("the three listed and an agent SipAI cannot install missing: no row",
+      AgentAddRow.label(three + [noRoute(.notInstalled)]) == nil)
+check("…nor one SipAI cannot sign in, signed out",
+      AgentAddRow.label(three + [noRoute(.notSignedIn)]) == nil)
+check("…while another agent SipAI can install still owes it",
+      AgentAddRow.label([three[0], three[1],
+                         AgentAddRow.Entry(presence: .notInstalled, canInstall: true, canSignIn: true),
+                         noRoute(.notInstalled)]) == .addMoreAgents)
+check("…and one still being asked holds the row back as any pending agent does",
+      AgentAddRow.label(three + [noRoute(.pending)]) == nil)
+check("…and listed, it counts as usable",
+      AgentAddRow.label([AgentAddRow.Entry(presence: .notInstalled, canInstall: true, canSignIn: true),
+                         noRoute(.listed)]) == .addMoreAgents)
+// The Antigravity CLI has both routes now: missing or signed out, it owes
+// the row like the other three.
+let agyRow = { (presence: AgentPresence) in
+    AgentAddRow.Entry(presence: presence,
+                      canInstall: AgentInstallRoute.route(agentKey: "agy") != nil,
+                      canSignIn: !AgentSignIn.routes(agentKey: "agy").isEmpty)
+}
+check("the three listed and agy not installed: ADD MORE AGENTS — SipAI can install it",
+      AgentAddRow.label(three + [agyRow(.notInstalled)]) == .addMoreAgents)
+check("…and signed out: ADD MORE AGENTS — SipAI can sign it in",
+      AgentAddRow.label(three + [agyRow(.notSignedIn)]) == .addMoreAgents)
+
+// MARK: 2b. An agent no file speaks for
+
+section("2b. An agent no file speaks for: asked once a launch, still being read until it answers")
+// The Antigravity CLI keeps its sign-in in the macOS Keychain and writes no
+// file that says so: only its own answer (`AntigravityAccount`) lists it.
+let verdictsDir = NSTemporaryDirectory() + "sipai-agentguide-\(UUID().uuidString)"
+try? FileManager.default.createDirectory(atPath: verdictsDir, withIntermediateDirectories: true)
+PlanAccountVerdictStore.defaults = UserDefaults(suiteName: verdictsDir + "/verdicts")! // harness: a fresh path always opens
+check("agy's files say nothing either way",
+      PlanAccountDetector.read(agentKey: "agy").verdict == .unknown
+      && PlanAccountDetector.answersOnlyThroughProbe(agentKey: "agy"))
+check("…while the three are read off their files, as before",
+      !["claude_code", "codex", "kimi"].contains { PlanAccountDetector.answersOnlyThroughProbe(agentKey: $0) })
+check("usage is drawn for every agent whose usage SipAI can read — agy's own print mode among them — and no other",
+      ["claude_code", "codex", "kimi", "agy"].allSatisfy { UsageMonitor.drawsUsage(agentKey: $0) }
+      && !UsageMonitor.drawsUsage(agentKey: "other"))
+MainActor.assumeIsolated {
+    let agy = AgentInfo(key: "agy", name: "Antigravity CLI", cmd: "agy", storeDir: ".gemini/antigravity-cli")
+    let monitor = UsageMonitor()
+    monitor.readAccountsNow(installed: [agy])
+    check("at launch, before agy has been asked, its account is still being read — pending, never signed out",
+          monitor.accounts["agy"] == nil && monitor.owesAccountAsk(agentKey: "agy"))
+    monitor.noteAskedForAccount(agentKey: "agy")
+    check("asked, with no answer it can read: unknown — not signed in — and not asked again this launch",
+          monitor.accounts["agy"] == .unknown && !monitor.owesAccountAsk(agentKey: "agy"))
+    monitor.noteProbeVerdict(agentKey: "agy", kind: .plan(name: nil),
+                             fingerprint: PlanAccountDetector.fingerprint(agentKey: "agy"))
+    check("its own answer lists it", monitor.accounts["agy"] == .plan(name: nil))
+    check("…and raises the usage coin and its card: agy's own /usage is read",
+          monitor.showsIcon && monitor.cards.map(\.agentKey) == ["agy"])
+    // agy's presence answer says "signed in", never on which account; the key
+    // its usage read found is not taken away by the next such answer.
+    let agyPrint = PlanAccountDetector.fingerprint(agentKey: "agy")
+    monitor.noteProbeVerdict(agentKey: "agy", kind: .apiKey, fingerprint: agyPrint)
+    monitor.noteProbeVerdict(agentKey: "agy", kind: .plan(name: nil), fingerprint: agyPrint)
+    check("a key agy's usage read found stands against its next bare \"signed in\" — no coin over a key",
+          monitor.accounts["agy"] == .apiKey && !monitor.showsIcon && monitor.cards.isEmpty)
+    monitor.noteProbeVerdict(agentKey: "agy", kind: .signedOut, fingerprint: agyPrint)
+    check("…and gives way to agy's sign-out", monitor.accounts["agy"] == .signedOut)
+    monitor.noteProbeVerdict(agentKey: "agy", kind: .plan(name: nil), fingerprint: agyPrint)
+    let relaunched = UsageMonitor()
+    relaunched.readAccountsNow(installed: [agy])
+    check("after a relaunch the answer stands at once, and agy is asked again",
+          relaunched.accounts["agy"] == .plan(name: nil) && relaunched.owesAccountAsk(agentKey: "agy"))
+    relaunched.noteBinaryChanged(agentKey: "agy")
+    check("a new agy binary drops the answer and owes the ask again",
+          relaunched.accounts["agy"] == nil && relaunched.owesAccountAsk(agentKey: "agy"))
+    relaunched.forgetVerdicts()
+    check("a factory reset owes the ask again", relaunched.owesAccountAsk(agentKey: "agy"))
+}
+PlanAccountVerdictStore.defaults = .standard
+try? FileManager.default.removeItem(atPath: verdictsDir)
 
 // MARK: 3. Parsers
 
@@ -252,6 +344,18 @@ check("claude npm under a user prefix", detect("claude_code", home + "/.npm-glob
 check("claude brew cask", detect("claude_code", "/opt/homebrew/bin/claude", "/opt/homebrew/Caskroom/claude-code/2.1.267/claude")
       == .brew(prefix: "/opt/homebrew", cask: "claude-code"))
 check("claude elsewhere is unknown", detect("claude_code", "/usr/local/bin/claude", "/usr/local/bin/claude") == .unknown(path: "/usr/local/bin/claude"))
+// Google's script puts one flat file at ~/.local/bin/agy.
+// The folder is shared with other tools, so it is the program's native
+// place, never a tree of its own to remove.
+check("agy from Google's script: ~/.local/bin/agy",
+      detect("agy", home + "/.local/bin/agy", home + "/.local/bin/agy") == .native(directory: home + "/.local/bin"))
+check("agy anywhere else (the script's --dir, a copy) is unknown — no Delete",
+      detect("agy", "/usr/local/bin/agy", "/usr/local/bin/agy") == .unknown(path: "/usr/local/bin/agy")
+      && detect("agy", home + "/bin/agy", home + "/bin/agy") == .unknown(path: home + "/bin/agy"))
+check("…and a file of another name in ~/.local/bin is not agy's",
+      detect("agy", home + "/.local/bin/agy", home + "/.local/bin/agy-wrapper") == .unknown(path: home + "/.local/bin/agy-wrapper"))
+check("nobody manages agy's install but agy: no Homebrew row",
+      AgentInstallSource.native(directory: home + "/.local/bin").managedBy(agentKey: "agy") == nil)
 check("codex SipAI-owned", detect("codex", home + "/.local/bin/codex", home + "/.local/share/sipai/codex/0.155.1/bin/codex")
       == .sipai(directory: home + "/.local/share/sipai/codex"))
 check("codex npm (this Mac's layout)", detect("codex", "/opt/homebrew/bin/codex", "/opt/homebrew/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex")
@@ -329,6 +433,36 @@ check("a formula runs uninstall without --cask — and without --zap or --force"
       AgentDeletePlan.make(agentKey: "kimi", source: .brewFormula(prefix: "/opt/homebrew", formula: "kimi-code"), home: home)
       == [.run(binary: "/opt/homebrew/bin/brew", arguments: ["uninstall", "kimi-code"])])
 check("unknown has no plan", AgentDeletePlan.make(agentKey: "codex", source: .unknown(path: "/x"), home: home) == nil)
+// agy's own update renames the program it replaces to agy.<n>.old beside
+// the new one (223 MB, measured) until its NEXT update removes it.
+check("agy removes the program, agy's own update leftovers beside it and SipAI's Chat only plugin — never the folder, never ~/.gemini",
+      AgentDeletePlan.make(agentKey: "agy", source: .native(directory: home + "/.local/bin"), home: home)
+      == [.remove(path: home + "/.local/bin/agy"),
+          .removeUpdateLeftovers(directory: home + "/.local/bin", binaryName: "agy"),
+          .removeChatOnlyPlugin])
+check("an update leftover is the program's name, a number, .old — and nothing else",
+      AgentUpdateLeftovers.isLeftover("agy.1795190248089274000.old", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("agy.old", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("agy..old", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("agy.12a4.old", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("agy.123.old.bak", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("agy", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("claude.123.old", of: "agy")
+      && !AgentUpdateLeftovers.isLeftover("xagy.123.old", of: "agy"))
+do {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agy-leftovers-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    for name in ["agy", "agy.1795190248089274000.old", "agy.17.old", "claude", "notes.old"] {
+        FileManager.default.createFile(atPath: folder.appendingPathComponent(name).path, contents: Data("x".utf8))
+    }
+    try? FileManager.default.createDirectory(at: folder.appendingPathComponent("agy.99.old"), withIntermediateDirectories: true)
+    try? FileManager.default.createSymbolicLink(atPath: folder.appendingPathComponent("agy.42.old").path,
+                                                withDestinationPath: "/etc/hosts")
+    let found = AgentUpdateLeftovers.paths(in: folder.path, binaryName: "agy").map { ($0 as NSString).lastPathComponent }
+    check("the leftovers found in a folder are the regular files that match — never a folder, never a link",
+          found.sorted() == ["agy.17.old", "agy.1795190248089274000.old"], "\(found)")
+    try? FileManager.default.removeItem(at: folder)
+}
 let everyPlan = [claudeNative!,
                  AgentDeletePlan.make(agentKey: "codex", source: .sipai(directory: home + "/.local/share/sipai/codex"), home: home)!,
                  AgentDeletePlan.make(agentKey: "kimi", source: .native(directory: home + "/.kimi-code"), home: home)!]
@@ -343,20 +477,36 @@ check("no plan removes a session store",
 // can tell how it was installed can be deleted signed in, hidden or
 // signed out. Signed out, Delete comes before Sign In.
 check("signed out and deletable: Delete, then Sign In",
-      AgentCardButtons.buttons(presence: .notSignedIn, canInstall: true, canDelete: true) == [.delete, .signIn])
+      AgentCardButtons.buttons(presence: .notSignedIn, canInstall: true, canDelete: true, canSignIn: true)
+        == [.delete, .signIn])
 check("signed out, installed some way SipAI cannot tell: Sign In alone",
-      AgentCardButtons.buttons(presence: .notSignedIn, canInstall: true, canDelete: false) == [.signIn])
+      AgentCardButtons.buttons(presence: .notSignedIn, canInstall: true, canDelete: false, canSignIn: true)
+        == [.signIn])
+check("signed out with no sign-in route: no Sign In — it would open a sheet with no way to sign in",
+      AgentCardButtons.buttons(presence: .notSignedIn, canInstall: false, canDelete: false, canSignIn: false) == []
+      && AgentCardButtons.buttons(presence: .notSignedIn, canInstall: false, canDelete: true, canSignIn: false)
+        == [.delete])
 check("signed in or hidden: Delete alone (Sign out is the status line's link)",
-      AgentCardButtons.buttons(presence: .listed, canInstall: true, canDelete: true) == [.delete]
-      && AgentCardButtons.buttons(presence: .hiddenByUser, canInstall: true, canDelete: true) == [.delete]
-      && AgentCardButtons.buttons(presence: .listed, canInstall: true, canDelete: false) == [])
+      AgentCardButtons.buttons(presence: .listed, canInstall: true, canDelete: true, canSignIn: true) == [.delete]
+      && AgentCardButtons.buttons(presence: .hiddenByUser, canInstall: true, canDelete: true, canSignIn: true)
+        == [.delete]
+      && AgentCardButtons.buttons(presence: .listed, canInstall: true, canDelete: false, canSignIn: true) == [])
 check("not installed: Install where SipAI has a route, nothing where it has none",
-      AgentCardButtons.buttons(presence: .notInstalled, canInstall: true, canDelete: false) == [.install]
-      && AgentCardButtons.buttons(presence: .notInstalled, canInstall: false, canDelete: false) == [])
+      AgentCardButtons.buttons(presence: .notInstalled, canInstall: true, canDelete: false, canSignIn: true)
+        == [.install]
+      && AgentCardButtons.buttons(presence: .notInstalled, canInstall: false, canDelete: false, canSignIn: true)
+        == [])
 check("before the first account read: no buttons",
-      AgentCardButtons.buttons(presence: .pending, canInstall: true, canDelete: true) == [])
+      AgentCardButtons.buttons(presence: .pending, canInstall: true, canDelete: true, canSignIn: true) == [])
+check("the Antigravity CLI's card: Install while it is missing, Sign In while it is signed out",
+      AgentCardButtons.buttons(presence: .notInstalled, canInstall: AgentInstallRoute.route(agentKey: "agy") != nil,
+                               canDelete: false, canSignIn: !AgentSignIn.routes(agentKey: "agy").isEmpty) == [.install]
+      && AgentCardButtons.buttons(presence: .notSignedIn, canInstall: true, canDelete: true,
+                                  canSignIn: !AgentSignIn.routes(agentKey: "agy").isEmpty) == [.delete, .signIn])
 
 section("4c. Install routes")
+check("agy: Google's installer script (it writes the PATH lines itself, measured)",
+      AgentInstallRoute.route(agentKey: "agy") == .script(URL(string: "https://antigravity.google/cli/install.sh")!))
 check("claude: Anthropic's installer", AgentInstallRoute.route(agentKey: "claude_code") == .script(URL(string: "https://claude.ai/install.sh")!))
 // One kimi installer, whatever the site: Moonshot's two scripts differ only
 // in their download host and both channels publish the same manifest (the
@@ -397,6 +547,9 @@ check("codex: ChatGPT or a key", AgentSignIn.routes(agentKey: "codex").map(\.met
 check("kimi: membership per region, or a key",
       AgentSignIn.routes(agentKey: "kimi", kimiRegion: "global")[0].host == "www.kimi.ai"
       && AgentSignIn.routes(agentKey: "kimi")[0].host == "www.kimi.com")
+check("agy: its one browser sign-in, Continue with Google, and no key (a key over ACP lasts one process)",
+      AgentSignIn.routes(agentKey: "agy").map(\.method) == [.subscription]
+      && AgentSignIn.routes(agentKey: "agy").allSatisfy { $0.host == "accounts.google.com" && $0.opensBrowser })
 check("claude's argv per route", AgentSignIn.claudeArguments(method: .subscription) == ["auth", "login"]
       && AgentSignIn.claudeArguments(method: .console) == ["auth", "login", "--console"])
 check("the measured codex authUrl matches its host",
@@ -442,6 +595,79 @@ check("every key provider's API base is on its own site",
           return p.site == .mainlandCN ? (host.hasSuffix(".cn") || host.hasSuffix("kimi.com"))
                                        : (host.hasSuffix(".ai"))
       })
+
+// MARK: 5c. The site a signed-out kimi names
+
+// The installed kimi's own local server in throwaway homes, asked through the
+// probe the Guide runs — no sign-in, no vendor server. With no login and no
+// installer's marker kimi goes by the time zone and language of the Mac, so
+// each case states both: left to the Mac, a check here holds in one country
+// and fails in the next.
+section("5c. The site a signed-out kimi names, which the sign-in sheet presets (the installed kimi)")
+
+/// What the Guide's probe reads off `kimi` in `home`, on a Mac with this time
+/// zone and language. This process's own environment is put back after it.
+func signedOutAnswer(of kimi: String, home: URL, zone: String, language: String) async -> AgentAccountProbe.Answer {
+    let stated: [String: String?] = [
+        "KIMI_CODE_HOME": home.path, "TZ": zone, "LC_ALL": language,
+        // Set in the shell that runs this, each would decide the site alone.
+        "KIMI_CODE_OAUTH_HOST": nil, "KIMI_OAUTH_HOST": nil, "KIMI_CODE_BASE_URL": nil,
+        "KIMI_CODE_REGION_MARKER": nil,
+        "KIMI_DISABLE_TELEMETRY": "1", "KIMI_CODE_NO_AUTO_UPDATE": "1",
+    ]
+    let before = ProcessInfo.processInfo.environment
+    func set(_ name: String, _ value: String?) {
+        if let value { setenv(name, value, 1) } else { unsetenv(name) }
+    }
+    for (name, value) in stated { set(name, value) }
+    defer { for name in stated.keys { set(name, before[name]) } }
+    return await AgentAccountProbe.answer(agentKey: "kimi", binary: kimi, scratchDirectory: home)
+}
+
+if let kimi = AgentManager.binaryPath(for: "kimi") {
+    let homes = FileManager.default.temporaryDirectory
+        .appendingPathComponent("sipai-guide-kimi-site-\(UUID().uuidString)", isDirectory: true)
+    let (china, elsewhere) = (homes.appendingPathComponent("china"), homes.appendingPathComponent("elsewhere"))
+    for home in [china, elsewhere] {
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    }
+    /// The marker Moonshot's installers write: the site each came from.
+    func installed(from site: KimiSite, in home: URL) {
+        try? "\(site.rawValue)\n".write(to: home.appendingPathComponent("region"), atomically: true, encoding: .utf8)
+    }
+    let semaphore = DispatchSemaphore(value: 0)
+    Task {
+        defer { semaphore.signal() }
+        let version = CLIVersion.parse(await AgentCLIProbe.run(
+            binary: kimi, arguments: ["--version"], ceiling: 20, outputCap: 4096, onSpawn: { _ in }).output)
+        // Kimi goes by the Mac since 2.4.0; one before it has kimi.com alone.
+        let goesByTheMac = version.flatMap { version in
+            CLIVersion.parse("2.4.0").map { version >= $0 }
+        } ?? true
+        let elsewhereSite = (goesByTheMac ? KimiSite.global : .mainlandCN).rawValue
+        let inChina = await signedOutAnswer(of: kimi, home: china, zone: "Asia/Shanghai", language: "zh_CN.UTF-8")
+        check("signed out in mainland China, kimi names kimi.com, and nobody as signed in",
+              inChina.kimiRegion == KimiSite.mainlandCN.rawValue && inChina.kind == .signedOut, "\(inChina)")
+        let abroad = await signedOutAnswer(of: kimi, home: elsewhere, zone: "Europe/Paris", language: "en_US.UTF-8")
+        check("…elsewhere, kimi.ai (kimi.com for a kimi older than 2.4)",
+              abroad.kimiRegion == elsewhereSite && abroad.kind == .signedOut, "kimi \(version?.text ?? "?"): \(abroad)")
+        let moved = await signedOutAnswer(of: kimi, home: elsewhere, zone: "Asia/Shanghai", language: "zh_CN.UTF-8")
+        check("…and it keeps a clear answer: the same Mac, taken to China, is told the same",
+              moved.kimiRegion == elsewhereSite, "\(moved)")
+        installed(from: .global, in: china)
+        let fromAI = await signedOutAnswer(of: kimi, home: china, zone: "Asia/Shanghai", language: "zh_CN.UTF-8")
+        check("…the site it was installed from before either: kimi.ai's installer, in China",
+              fromAI.kimiRegion == KimiSite.global.rawValue, "\(fromAI)")
+        installed(from: .mainlandCN, in: elsewhere)
+        let fromCom = await signedOutAnswer(of: kimi, home: elsewhere, zone: "Europe/Paris", language: "en_US.UTF-8")
+        check("…and kimi.com's — the one SipAI installs with — elsewhere",
+              fromCom.kimiRegion == KimiSite.mainlandCN.rawValue, "\(fromCom)")
+    }
+    semaphore.wait()
+    try? FileManager.default.removeItem(at: homes)
+} else {
+    print("  SKIP kimi is not installed")
+}
 
 // MARK: 6. Codex package
 
@@ -618,9 +844,14 @@ check("no update notice routes to Agent Initialization",
 let sidebar = source("SipAI/Views/Sidebar/LeftSidebar.swift")
 check("the sidebar appends each agent section on presence alone",
       sidebar.contains("agents.presence(for: \"claude_code\").isListed") && sidebar.contains("agents.presence(for: \"codex\").isListed")
-      && sidebar.contains("agents.presence(for: \"kimi\").isListed") && !sidebar.contains("isAgentAvailable"))
+      && sidebar.contains("agents.presence(for: \"kimi\").isListed")
+      && sidebar.contains("agents.presence(for: \"agy\").isListed") && !sidebar.contains("isAgentAvailable"))
 check("the ADD row is the rule's label, uppercased in code, last in the column",
-      sidebar.contains("AgentAddRow.label(presences:") && sidebar.contains(".textCase(.uppercase)")
+      sidebar.contains("AgentAddRow.label(AgentManager.registry.map { agent in")
+      && sidebar.contains("let canInstall = AgentInstallRoute.route(agentKey: agent.key) != nil")
+      && sidebar.contains("let canSignIn = !AgentSignIn.routes(agentKey: agent.key).isEmpty")
+      && sidebar.contains("canInstall: canInstall, canSignIn: canSignIn)")
+      && sidebar.contains(".textCase(.uppercase)")
       && sidebar.contains("                addAgentsRow\n            }\n        }\n        .frame(maxHeight: .infinity)"))
 check("the ADD row opens Agent Initialization", sidebar.contains("SettingsView.Tab.agents.rawValue"))
 let allSources = ["SipAI/Models", "SipAI/Views", "SipAI/Utilities", "SipAI/SipAIApp.swift"].flatMap { rel -> [String] in
@@ -680,7 +911,9 @@ check("guideAppeared is local only — no release request from the Guide",
 check("Delete and Sign out wait for a running turn; Install and Sign In do not",
       pane.contains(".disabled(isBusy || hasRunningTurn)") && pane.contains("Text(\"Install\", comment:") && pane.contains("Text(\"Sign In\", comment:"))
 check("the card draws the buttons the rule names, in its order, from one property named for the row",
-      pane.contains("AgentCardButtons.buttons(presence: presence,") && pane.contains("ForEach(buttons, id: \\.self)")
+      pane.contains("AgentCardButtons.buttons(\n                presence: presence, canInstall: canInstall,")
+      && pane.contains("ForEach(buttons, id: \\.self)")
+      && pane.contains("let canSignIn = !AgentSignIn.routes(agentKey: key).isEmpty")
       && pane.contains("private var cardButtons: some View") && !pane.contains("primaryButton"))
 check("a signed-out tool's delete confirmation keeps no sign-in it never had",
       pane.contains("Its sessions and settings stay in \\(store)") && pane.contains("Its sessions, settings and sign-in stay in \\(store)"))
@@ -690,6 +923,64 @@ check("codex's authUrl and kimi's verification URL are host-checked before they 
 check("the pasted kimi key is scrubbed from any failure tail", guide.contains("AgentSignIn.scrubbed(result.output, secret: apiKey)"))
 check("the codex package is verified before it is extracted", guide.contains("guard actual == expected else"))
 check("the delete plan is executed, never improvised", guide.contains("for step in plan {"))
+// The Antigravity CLI's own front end signs it in and out: ACP
+// `authenticate` with agy's own method id (agy opens its own sign-in page,
+// on this Mac, which goes on to Google's — measured), after the notice;
+// Cancel ends that conversation; `logout` signs it out.
+check("agy signs in through its own front end, after the browser notice, and Cancel ends it",
+      guide.contains("await AntigravityAccount.signIn(\n"
+                     + "                binary: binary, methodId: AntigravityAccount.googleMethodId,")
+      && guide.contains("BrowserStep(agentKey: key, host: AgentSignIn.antigravityHost,\n"
+                        + "                                   url: nil, userCode: nil, viaOwnPage: true)")
+      && guide.contains("case \"agy\": agyChild = nil")
+      && guide.contains("agyChild?.terminate()"))
+check("…and signs out through it",
+      guide.contains("await AntigravityAccount.signOut(binary: binary, directory: scratch)"))
+check("agy's update leftovers are found when the plan runs, by the one rule",
+      guide.contains("case .removeUpdateLeftovers(let directory, let binaryName):")
+      && guide.contains("AgentUpdateLeftovers.paths(in: directory, binaryName: binaryName)"))
+check("…and SipAI's Chat only plugin goes through the one rule that removes only SipAI's own",
+      guide.contains("case .removeChatOnlyPlugin:") && guide.contains("AntigravityChatOnly.remove()"))
+check("the card describes agy's one sign-in in agy's words, and says it rather than asking",
+      pane.contains("case (\"agy\", .subscription):") && !pane.contains(".enterprise")
+      && pane.contains("if AgentSignIn.routes(agentKey: key).count == 1, let only = routes.first {"))
+// The notice before agy opens the browser names where it leads, and agy —
+// not SipAI — opens its own page first, on this Mac (`Verification/
+// AntigravityCode` 8 reads both off the real agy).
+check("the notice says agy opens its own page first, and names the host it leads to",
+      guide.contains("static let antigravityHost = \"accounts.google.com\"")
+      && pane.contains("Text(step.viaOwnPage"))
+check("…and so does the card behind the notice: agy's own sign-in page, and no host",
+      guide.contains("let host = step.viaOwnPage ? nil : step.host\n"
+                     + "        progress[step.agentKey] = Progress(phase: .awaitingBrowserConfirmation, detail: host)")
+      && pane.contains("guard let host = progress.detail else {\n"
+                       + "                return String(localized: \"Ready to open \\(label)'s own sign-in page…\","))
+// agy's `logout` answered: it is signed out. Its answer to the question
+// asked after it is believed only while the Mac has a network path
+// (`AntigravityAccount.believed`), so offline the card would go on saying
+// "Signed in" over a tool that has just signed out.
+check("an agy sign-out agy acknowledged is recorded at once, before it is asked again",
+      { guard let start = guide.range(of: "private func performSignOut(agentKey key: String) async {") else { return false }
+        let body = guide[start.lowerBound...].prefix(3600)
+        guard let out = body.range(of: "await AntigravityAccount.signOut(binary: binary, directory: scratch)"),
+              let recorded = body.range(of: "record(verdict: .signedOut, agentKey: key)"),
+              let asked = body.range(of: "await probeAfterAction(agentKey: key, binary: binary)") else { return false }
+        return out.lowerBound < recorded.lowerBound && recorded.lowerBound < asked.lowerBound }())
+// The install confirmation says what runs, from where and what it changes.
+// An agent SipAI can install with no sentence there gets a title over
+// "Nothing else on your Mac is changed." — and Google's installer adds a
+// line to two shell files.
+let installSentenceBody: String = {
+    guard let start = pane.range(of: "private var installSentence: String {") else { return "" }
+    return String(pane[start.lowerBound...].prefix(2600))
+}()
+check("every agent SipAI can install has its install confirmation sentence",
+      ["claude_code", "codex", "kimi", "agy"].allSatisfy {
+          AgentInstallRoute.route(agentKey: $0) != nil && installSentenceBody.contains("case \"\($0)\":")
+      })
+check("…agy's: whose installer, from where, where to, and that it adds the folder to PATH",
+      installSentenceBody.contains("\"SipAI downloads Google's installer from antigravity.google and runs it. "
+                                   + "It installs to ~/.local/bin and adds that folder to your shell's PATH. About 320 MB.\""))
 // The owned-codex update is started from the Updates ROW, so it must be
 // reported there: the slot is held as an update (spinner + Cancel on
 // the row), the verdict goes back through the monitor's finish, and
@@ -722,10 +1013,10 @@ check("the slot runs the cancel hook it was handed, and forgets it when the acti
       monitorSource.contains("func adoptExternalCancellation(agentKey key: String, _ cancel: @escaping () -> Void)")
       && monitorSource.contains("if let hook = state[key]?.cancelHook {\n            state[key]?.cancelHook = nil\n            hook()")
       && monitorSource.components(separatedBy: "cancelHook = nil").count >= 4)
-check("kimi's install hands the installer its PATH rule; claude's and codex's get SipAI's rc line",
+check("kimi's install hands the installer its PATH rule; claude's, codex's and agy's get SipAI's rc line where it is missing",
       guide.contains("environment = AgentInstallRoute.kimiInstallerEnvironment(")
       && guide.contains("environment: environment, key: key)")
-      && guide.contains("if key == \"codex\" || key == \"claude_code\" { await appendRCLineIfNeeded(key: key) }"))
+      && guide.contains("if [\"claude_code\", \"codex\", \"agy\"].contains(key) { await appendRCLineIfNeeded(key: key) }"))
 check("beginExternalUpdate raises the row's spinner and publishes; finishExternalUpdate is the CLI updater's own verdict",
       monitorSource.contains("state[key]?.updating = true\n        state[key]?.failureTail = nil\n        publish()\n        return true")
       && monitorSource.contains("finishUpdate(key: key, verdict: verdict, tail: tail, exitCode: nil)"))
@@ -792,8 +1083,14 @@ check("kimi's sign-in sheet asks the site BEFORE the method",
 check("…preset from kimi's own region answer, never a hard-coded site",
       pane.contains("selectKimiSite(KimiSite(region: actions.kimiRegion))")
       && !codeOnly(pane).contains("\"mainland-cn\""))
-check("…Continue waits for a site", signInSheetBody.contains("|| (key == \"kimi\" && kimiSite == nil)"))
-check("…and the key's provider list is the chosen site's", signInSheetBody.contains("ForEach(site.keyProviders)"))
+// The site is asked on every kimi sign-in but one: a key added beside a
+// membership, whose site is settled, where the key picker names each platform.
+check("…Continue waits for a site",
+      signInSheetBody.contains("|| (asksKimiSite && kimiSite == nil)")
+      && pane.contains("key == \"kimi\" && (!addingAccount || accountOffers.contains(.membership))"))
+check("…and the key's provider list is the chosen site's",
+      signInSheetBody.contains("ForEach(sheetKeyProviders)")
+      && pane.contains("? (site?.keyProviders ?? [])"))
 check("the sign-in route takes the site explicitly — no default site",
       guide.contains("apiKey: String = \"\", region: String,\n") && !guide.contains("region: String = \"mainland-cn\""))
 check("kimi's probe asks its region in the same server session",
@@ -846,6 +1143,7 @@ for key in ["Agent Initialization", "Add agents", "Add more agents", "About chat
             "Kimi Code membership — opens %@ and shows a code to confirm there.",
             "Kimi Code membership — opens the site you pick and shows a code to confirm there.",
             "SipAI downloads Moonshot's installer from code.kimi.com and runs it. It installs to ~/.kimi-code/bin and adds that folder to your shell's PATH.",
+            "SipAI downloads Google's installer from antigravity.google and runs it. It installs to ~/.local/bin and adds that folder to your shell's PATH. About 320 MB.",
             "Membership (%@)", "API key (%@)",
             "Membership · %@ (%@)", "Membership · %@", "Kimi Code key (%@)",
             "A Kimi Code Console key belongs to your membership. Choose Kimi Code membership above.",
@@ -974,21 +1272,11 @@ if ProcessInfo.processInfo.environment["SIPAI_AGENTGUIDE_LIVE"] == "1" {
                 if case .success(let body) = cancel {
                     check("DELETE with no content-type cancels", KimiServerAnswer.data(in: body) != nil, String(decoding: body, as: UTF8.self))
                 } else { check("DELETE answers", false, "\(cancel)") }
-                let region = await session.request(method: "GET", path: "/api/v1/oauth/region")
-                if case .success(let body) = region {
-                    check("with no login and no marker, kimi's region is its default, mainland-cn",
-                          KimiServerAnswer.region(body: body) == "mainland-cn", String(decoding: body, as: UTF8.self))
-                } else { check("the region answers", false, "\(region)") }
                 await session.shutdown()
                 check("the server is gone after shutdown", true)
             }
-            // The global site: the marker Moonshot's code.kimi.ai installer
-            // writes is what kimi answers before any login, and a login
-            // started for `global` hands back kimi.ai's device page.
-            try? "global\n".write(to: kimiHome.appendingPathComponent("region"), atomically: true, encoding: .utf8)
-            let probeAnswer = await AgentAccountProbe.answer(agentKey: "kimi", binary: kimi, scratchDirectory: kimiHome)
-            check("the Guide's probe reads kimi's region beside who it is signed in as",
-                  probeAnswer.kimiRegion == "global" && probeAnswer.kind == .signedOut, "\(probeAnswer)")
+            // The other site: a login started for `global` hands back
+            // kimi.ai's device page.
             switch await KimiWebServerCall.Session.start(binary: kimi, scratchDirectory: kimiHome) {
             case .failed(let why):
                 check("kimi's server starts again", false, why)

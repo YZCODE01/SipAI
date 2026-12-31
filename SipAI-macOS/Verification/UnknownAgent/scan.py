@@ -13,9 +13,9 @@ import re
 import sys
 
 CLAUDE = re.compile(r'"claude_code"|SkillAgent\.claude\b')
-OTHER = re.compile(r'"codex"|"kimi"|SkillAgent\.codex\b|SkillAgent\.kimi\b')
+OTHER = re.compile(r'"codex"|"kimi"|"agy"|SkillAgent\.codex\b|SkillAgent\.kimi\b')
 
-# Switches over an agent whose cases name Codex or Kimi Code but not Claude
+# Switches over an agent whose cases name another agent but not Claude
 # Code, kept on purpose: their default arm says nothing that is Claude
 # Code's. (file, the enclosing declaration's name) → why.
 SWITCH_KEPT = {

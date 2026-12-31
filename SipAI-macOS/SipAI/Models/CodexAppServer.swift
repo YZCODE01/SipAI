@@ -1,8 +1,8 @@
 // CodexAppServer.swift
 // The rules a codex turn through codex's own front end runs by — Default
-// (codex's own default setting), Plan, and the three fixed modes (Read
-// Only, Workspace Write, Full Access). Such a turn goes through
-// `codex app-server`,
+// (codex's own default setting), Ask for approval, Plan, and the three
+// fixed modes (Read Only, Workspace Write, Full Access). Such a turn goes
+// through `codex app-server`,
 // the JSON-RPC front end codex's own terminal and desktop app drive,
 // because that is where codex ASKS: before a command it would run outside
 // its sandbox (`item/commandExecution/requestApproval`), before an edit
@@ -26,8 +26,9 @@
 // What this file decides, each rule measured against the real app-server:
 //
 //  * what a turn states, every time: its permissions — codex's own
-//    default for the folder (asked of codex, `Permissions`), or a fixed
-//    mode's own (`fixedPermissions`) — the model, the effort,
+//    default for the folder (asked of codex, `Permissions`), a fixed
+//    mode's own (`fixedPermissions`), or Ask for approval's
+//    (`askForApproval`) — the model, the effort,
 //    the speed, and the collaboration mode. The approval policy, the
 //    model, the effort and the speed are the THREAD's once a turn names
 //    them, in later processes too, and `effort: null` does not clear one
@@ -74,8 +75,8 @@ enum CodexAppServer {
         ]
     }
 
-    /// The two collaboration modes a turn runs in: codex's Default (the
-    /// chip's Default row, and every fixed mode) and Plan.
+    /// The two collaboration modes a turn runs in: codex's Default (every
+    /// row of the chip but Plan) and Plan.
     enum Mode: Equatable {
         case defaultMode, plan
 
@@ -83,12 +84,12 @@ enum CodexAppServer {
         var collaborationModeName: String { self == .plan ? "plan" : "default" }
     }
 
-    /// The collaboration mode a turn runs in through the app-server:
-    /// Default for the chip's Default (nil) and the fixed modes, Plan for
-    /// Plan; nil for every other value, which never comes here.
+    /// The collaboration mode a turn runs in through the app-server: Plan
+    /// for Plan, Default for the chip's Default (nil), Ask for approval and
+    /// the fixed modes; nil for every other value, which never comes here.
     static func mode(for permissionMode: String?) -> Mode? {
         switch permissionMode {
-        case nil: return .defaultMode
+        case nil, AgentAskingMode.codexAskForApproval: return .defaultMode
         case AgentAskingMode.codexPlan: return .plan
         case let mode where AgentAskingMode.isCodexFixed(mode): return .defaultMode
         default: return nil
@@ -99,13 +100,32 @@ enum CodexAppServer {
     /// own sandbox as the legacy mode name — what `codex exec`'s argv for
     /// the mode enforces (`CodexCapabilities.modePresets`), and over a
     /// permission profile of the user's own, as the chip names the
-    /// sandbox. nil for Default and Plan, which state codex's own default
-    /// for the folder.
+    /// sandbox. nil for every other mode: its thread is opened with codex's
+    /// own default for the folder.
     static func fixedPermissions(for permissionMode: String?) -> Permissions? {
         guard let permissionMode, AgentAskingMode.isCodexFixed(permissionMode),
               let sandbox = CodexCapabilities.sandboxMode(for: permissionMode) else { return nil }
         return Permissions(approvalPolicy: "never", approvalsReviewer: nil, profile: nil,
                            sandbox: sandbox)
+    }
+
+    /// Codex's own "Ask for approval", as its terminal sets it on a session:
+    /// codex asks when it needs to, the USER answers, and the sandbox is its
+    /// workspace profile, whatever the user's config names or the folder's
+    /// trust. For that mode, and for Plan picked from it
+    /// (`AgentLaunchOptions.planAsksUser`); nil for every other turn.
+    ///
+    /// Stated on the turn, over the permissions its thread was opened with
+    /// (`turnStartParams`): stated as the thread is opened, it loses the
+    /// folders the user's own config lets codex write in, which codex's
+    /// terminal keeps. And it is there that codex refuses it, in its own
+    /// words, where an organization's rules do not allow it.
+    static func askForApproval(_ options: AgentLaunchOptions) -> Permissions? {
+        guard options.permissionMode == AgentAskingMode.codexAskForApproval
+                || (options.permissionMode == AgentAskingMode.codexPlan && options.planAsksUser)
+        else { return nil }
+        return Permissions(approvalPolicy: "on-request", approvalsReviewer: "user",
+                           profile: ":workspace", sandbox: nil)
     }
 
     /// Codex's own default permissions for a folder, as codex states them:
@@ -168,16 +188,19 @@ enum CodexAppServer {
         }
     }
 
-    /// A new thread: the folder is the PHYSICAL path
-    /// (`CodexConfigRead.physicalPath`), as a turn spawned in it sees its
-    /// own working directory. With nothing stated, its answer is codex's
-    /// own default for the folder: the permissions
-    /// (`permissions(fromOpened:)`) and the model, effort and speed
-    /// (`defaults(fromOpened:)`). A fixed mode's thread is started
-    /// stating the mode's permissions (`fixedPermissions`); codex then
-    /// records the folder as trusted for Workspace Write and Full Access,
-    /// as it does for `codex exec`'s first turn in them (measured), and
-    /// the answer's model, effort and speed are still the folder's.
+    /// A new thread. Its folder is the one the process runs in, and is NOT
+    /// named: codex marks a folder a new thread names as trusted as soon as
+    /// the thread may write there — in a fixed mode's sandbox, or in one the
+    /// user's own config gives Default. Trust is the user's answer to give
+    /// codex: in a trusted folder it loads the project's own
+    /// `.codex/config.toml` and starts the MCP servers that names, commands
+    /// a cloned repository brought with it. `codex exec` marks none either.
+    ///
+    /// With nothing stated, the answer is codex's own default for the
+    /// folder: the permissions (`permissions(fromOpened:)`) and the model,
+    /// effort and speed (`defaults(fromOpened:)`). A fixed mode's thread is
+    /// started stating the mode's permissions (`fixedPermissions`), and the
+    /// answer's model, effort and speed are still the folder's.
     ///
     /// `serviceTier`: the faster speed the turn will ask for, named here
     /// too, because opening the session is where codex checks a speed
@@ -188,9 +211,9 @@ enum CodexAppServer {
     /// for a turn that names no speed. Never on the turnless thread a
     /// resumed turn asks for codex's defaults: its answer is the folder's
     /// own speed.
-    static func threadStartParams(cwd: String, stating permissions: Permissions? = nil,
+    static func threadStartParams(stating permissions: Permissions? = nil,
                                   serviceTier: String? = nil) -> [String: Any] {
-        var params: [String: Any] = ["cwd": cwd]
+        var params: [String: Any] = [:]
         if let permissions {
             params["approvalPolicy"] = permissions.approvalPolicy
             if let sandbox = permissions.sandbox { params["sandbox"] = sandbox }
@@ -297,10 +320,14 @@ enum CodexAppServer {
     /// Default turn says `default` — because plan mode is the thread's once a
     /// Plan turn names it. It needs a model: the turn's, else the one the
     /// thread runs (`threadModel`, from `thread/start` / `thread/resume`).
+    /// `permissions` are what the thread was opened with; `askingUser` is
+    /// stated over them, its profile too (`askForApproval`).
     static func turnStartParams(threadId: String, text: String, cwd: String,
                                 mode: Mode, settings: TurnSettings,
-                                permissions: Permissions,
+                                permissions opened: Permissions,
+                                askingUser: Permissions? = nil,
                                 threadModel: String?) -> [String: Any] {
+        let permissions = askingUser ?? opened
         var params: [String: Any] = [
             "threadId": threadId,
             "input": [["type": "text", "text": text]],
@@ -309,6 +336,7 @@ enum CodexAppServer {
             "serviceTier": settings.serviceTier.map { $0 as Any } ?? NSNull(),
         ]
         if let reviewer = permissions.approvalsReviewer { params["approvalsReviewer"] = reviewer }
+        if let profile = askingUser?.profile { params["permissions"] = profile }
         if let model = settings.model { params["model"] = model }
         if let effort = settings.effort { params["effort"] = effort }
         if let model = settings.model ?? threadModel {
@@ -425,24 +453,32 @@ enum CodexAppServer {
 
     /// The answers on "Implement this plan?": codex's own, with the mode
     /// the plan is carried out in named on each, as Claude Code's plan
-    /// dialog names it — Default (codex's own default setting) and
+    /// dialog names it — Default (codex's own default setting), Ask for
+    /// approval where the installed codex has it (`asksOffered`) and
     /// Workspace Write; Full Access only for a session that was in it
     /// before it planned (`modeBeforePlan`), the rule Claude Code keeps for
     /// Bypass. Read Only is no mode to carry a plan out in.
-    static func planFollowUpChoices(modeBeforePlan: String?) -> [CardChoice] {
+    ///
+    /// Return starts on Default — but on Ask for approval for a session that
+    /// was in it: in Default codex's own reviewer may answer in the user's
+    /// place, and no keystroke should hand it that.
+    static func planFollowUpChoices(modeBeforePlan: String?, asksOffered: Bool) -> [CardChoice] {
+        let asks = AgentAskingMode.codexAskForApproval
         var modes: [(spelling: String, title: String)] = [
             (AgentAskingMode.adoptDefault,
              String(localized: "Default",
                     comment: "Plan card: the mode an approved plan continues in — the agent's own default setting")),
-            ("workspace-write", CodexCapabilities.title(for: "workspace-write")),
         ]
+        if asksOffered { modes.append((asks, AgentAskingMode.title(for: asks))) }
+        modes.append(("workspace-write", CodexCapabilities.title(for: "workspace-write")))
         if modeBeforePlan == "full-access" {
             modes.append(("full-access", CodexCapabilities.title(for: "full-access")))
         }
-        let implement = modes.enumerated().map { index, mode in
+        let first = asksOffered && modeBeforePlan == asks ? asks : AgentAskingMode.adoptDefault
+        let implement = modes.map { mode in
             CardChoice(id: PlanContinue.id(answer: implementAnswer, mode: mode.spelling),
                        label: Words.implementIn(mode.title),
-                       role: index == 0 ? .accept : .other,
+                       role: mode.spelling == first ? .accept : .other,
                        adoptsMode: mode.spelling)
         }
         return implement + [CardChoice(id: "stay", label: Words.stayInPlan, role: .decline)]
@@ -897,6 +933,10 @@ enum CodexAppServer {
             return ["id": id, "type": CodexToolInput.imageViewName, "path": item["path"] as? String ?? ""]
         case "contextCompaction":
             return ["id": id, "type": "context_compaction"]
+        case "sleep":
+            // The model sleeping in Persistent mode (`clock.sleep`): a row
+            // of its own, as the session file's record reopens it.
+            return ["id": id, "type": "sleep", "duration_ms": (item["durationMs"] as? NSNumber)?.intValue ?? 0]
         default:
             return nil
         }

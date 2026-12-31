@@ -101,15 +101,16 @@ enum AgentGroupState: String {
 // MARK: - Tiers
 
 /// Where a row stands in the sidebar's order before its time is asked:
-/// running first, then a finished run nobody has opened yet, then
-/// everything else. Newest first within a tier. The chat list and every
-/// agent section order rows this way in every grouping mode, and Folder
-/// and Custom order their GROUPS this way too (`AgentSessionGrouping
-/// .buckets`, `arranged`).
+/// running first — a run waiting on the user among them — then a finished
+/// run nobody has opened yet, then everything else. Newest first within a
+/// tier. The chat list and every agent section order rows this way in
+/// every grouping mode, and Folder and Custom order their GROUPS this way
+/// too (`AgentSessionGrouping.buckets`, `arranged`).
 ///
-/// The tier decides PLACEMENT only. The dot a row draws says what is
-/// true now — a pulse while it runs, a steady dot while its finished
-/// run is unopened — and never reads the held tier below.
+/// The tier decides PLACEMENT only. The sign a row draws says what is
+/// true now — a raised hand while a card waits on the user, a pulse while
+/// it runs, a steady dot while its finished run is unopened — and never
+/// reads the held tier below.
 enum SidebarTier: Int, Comparable {
     case running = 0
     case unread = 1

@@ -108,6 +108,7 @@ if ! swiftc -O -target arm64-apple-macos15.0 -o "$out/scheduleonce" \
   "$here/Stubs.swift" \
   "$app/Utilities/DesignSystem.swift" \
   "$app/Models/ScheduledTaskDefinition.swift" \
+  "$app/Models/AgentHomes.swift" \
   "$app/Models/AgentSessionGrouping.swift" \
   "$out/Scheduler.swift" \
   "$out/Task.swift" \

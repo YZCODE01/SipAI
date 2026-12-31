@@ -12,11 +12,13 @@
 #    claude's own indicator and kimi's status bar divide by. Adding the
 #    call's reply back in puts this chip a few percent above the
 #    terminal the user can hold beside it, and nothing errors.
-#  * The WINDOW. Claude's comes from a table inside its own binary
-#    (`1e6` is JS source; reading the digits alone answers 1, and a
-#    one-token window makes every session read 100%), codex's from
-#    `models_cache.json`, kimi's from `config.toml`. A window is never
-#    guessed: with none known the chip shows a token count instead.
+#  * The WINDOW. Claude's comes from what claude states during a turn
+#    (`ClaudeContextWindow`) and from a table inside its own binary,
+#    where that holds one (`1e6` is JS source; reading the digits alone
+#    answers 1, and a one-token window makes every session read 100%),
+#    codex's from `models_cache.json`, kimi's from `config.toml`. A
+#    window is never guessed: with none known the chip shows a token
+#    count instead.
 #  * COMPACTION. The chip legitimately falls by most of its value, and
 #    the row is the only thing on screen explaining it. Claude's
 #    summary is a user-role record it did not write — unlabelled, it
@@ -37,9 +39,8 @@ src="${1:-$here/../..}"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
-if [ -z "$SIPAI_CLAUDE_BINARY" ]; then
-  latest="$(ls -d "$HOME"/.local/share/claude/versions/* 2>/dev/null | sort -V | tail -1 || true)"
-  if [ -x "$latest" ]; then export SIPAI_CLAUDE_BINARY="$latest"; fi
+if [ -z "$SIPAI_CLAUDE_BINARY" ] && [ -f "$HOME/.local/bin/claude" ]; then
+  export SIPAI_CLAUDE_BINARY="$HOME/.local/bin/claude"
 fi
 
 # Pointed at a checkout from before this feature, the subjects simply
@@ -50,15 +51,19 @@ if ! swiftc -O -o "$out/contextchip" \
   "$here/Stubs.swift" "$here/main.swift" \
   "$src/SipAI/Models/AttachmentInline.swift" \
   "$src/SipAI/Models/SkillModel.swift" \
+  "$src/SipAI/Models/SkillModel+Antigravity.swift" \
   "$src/SipAI/Models/ShellCommands.swift" \
   "$src/SipAI/Models/AgentSession.swift" \
+  "$src/SipAI/Models/AgentSessionScanner+Turns.swift" \
   "$src/SipAI/Models/AgentEventParsing.swift" \
   "$src/SipAI/Models/CodexSessions.swift" \
+  "$src/SipAI/Models/CodexSessions+Homes.swift" \
   "$src/SipAI/Models/CodexRecordedTools.swift" \
   "$src/SipAI/Models/CodexEventParsing.swift" \
   "$src/SipAI/Models/KimiSessions.swift" \
   "$src/SipAI/Models/KimiEventParsing.swift" \
   "$src/SipAI/Models/AgentLaunchOptions.swift" \
+  "$src/SipAI/Models/AgentAccounts.swift" \
   "$src/SipAI/Models/KimiToolPolicy.swift" \
   "$src/SipAI/Models/ConfigManager.swift" \
   "$src/SipAI/Models/ProviderCatalog.swift" 2>"$out/build.log"; then

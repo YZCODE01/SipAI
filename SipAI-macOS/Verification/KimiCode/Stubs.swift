@@ -16,6 +16,9 @@ import Foundation
 
 /// The runner's live event type. `KimiEventParser` builds these.
 struct StreamEvent: Identifiable {
+    /// The claude record the event was drawn from (the real one's
+    /// `recordUuid`), which the parser stamps on a record's events.
+    var recordUuid: String? = nil
     /// The real one marks a `!` command's row; the readers pass it.
     var shellCommand: Bool = false
     let id: UUID
@@ -50,9 +53,9 @@ struct StreamEvent: Identifiable {
     var chatOnlyTurn: Bool = false
     /// The skills a user row loaded, which the tailer hands through too.
     var loadedSkills: [String] = []
-    /// And, on a compaction row, the agent's own word that the user's
-    /// earlier messages are still in the conversation whole.
-    var compactionKeepsUserMessages: Bool = false
+    /// And, on a compaction row, how many of the user's earlier messages
+    /// the agent still holds whole.
+    var keptUserMessages: (first: Int, last: Int) = (0, 0)
 
     init(kind: StreamEventKind, contextTokens: Int? = nil,
          isSystemNotice: Bool = false, sentIntoTurn: Bool = false, belongsToAnswer: Bool = false,
@@ -64,13 +67,13 @@ struct StreamEvent: Identifiable {
          attachedFiles: [String] = [],
          chatOnlyTurn: Bool = false,
          loadedSkills: [String] = [],
-         compactionKeepsUserMessages: Bool = false,
+         keptUserMessages: (first: Int, last: Int) = (0, 0),
          shellCommand: Bool = false) {
         self.shellCommand = shellCommand
         self.attachedFiles = attachedFiles
         self.chatOnlyTurn = chatOnlyTurn
         self.loadedSkills = loadedSkills
-        self.compactionKeepsUserMessages = compactionKeepsUserMessages
+        self.keptUserMessages = keptUserMessages
         self.isSystemNotice = isSystemNotice
         self.sentIntoTurn = sentIntoTurn
         self.belongsToAnswer = belongsToAnswer
@@ -187,4 +190,12 @@ enum CodexConfigWrite {
 extension CodexConfigRead {
     static func run(binary: String, cwd: String) async
     -> (config: [String: Any]?, requirements: [String: Any]?) { (nil, nil) }
+}
+
+extension StreamEvent {
+    /// The real one's copy of an event onto the claude record it came from.
+    init(copying event: StreamEvent, recordUuid: String?) {
+        self = event
+        self.recordUuid = recordUuid
+    }
 }

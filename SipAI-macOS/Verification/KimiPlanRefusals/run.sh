@@ -11,10 +11,12 @@
 #  * MOONSHOT'S ANSWER. A plan that lacks a model is answered 403 "Your
 #    current subscription does not have access to <id>." and kimi keeps
 #    it, verbatim, in the session's own record (`turn.ended reason:
-#    failed`, `error.code provider.auth_error`, `details.statusCode` 403),
-#    with each `llm.request` of the turn naming the model and the alias it
-#    ran under. Read wrong, the menu never says why every message fails —
-#    or marks a model that merely lost its connection.
+#    failed`, `error.code provider.auth_error`, `details.statusCode` 403).
+#    The alias it ran under is the session's own (`profile.bind`,
+#    `config.update`), the ones that answered are on `usage.record`; an
+#    older kimi named both on an `llm.request` per call. Read wrong, the
+#    menu never says why every message fails — or marks a model that
+#    merely lost its connection.
 #  * THE ACCOUNT. A mark is the account's: another kind of sign-in shows
 #    none, and the mark goes the next time the model answers (plans
 #    change, so the row stays pickable).

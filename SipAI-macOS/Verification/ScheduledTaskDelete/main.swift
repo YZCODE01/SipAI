@@ -119,7 +119,8 @@ let sandbox = URL(fileURLWithPath: NSTemporaryDirectory())
 let home = sandbox.appendingPathComponent("home", isDirectory: true)
 let root = home.appendingPathComponent(".claude/scheduled-tasks", isDirectory: true)
 try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-defer { try? fm.removeItem(at: sandbox) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? fm.removeItem(at: sandbox) }
 
 let plain = ["daily-report", "weekly_summary", "Task 2", "报告", "a.b"]
 check("a plain name is the root's own child",

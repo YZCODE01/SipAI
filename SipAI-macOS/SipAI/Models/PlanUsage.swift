@@ -12,15 +12,17 @@
 //  * The CLI answers, SipAI never holds a token. Claude answers its own
 //    `/usage` command under `-p`; codex answers JSON-RPC calls over its
 //    app-server; kimi answers over the `/oauth/usage` and `/oauth/region`
-//    routes of its own local web server. Each runs as the CLI's own
-//    process with the CLI's own login. Nothing here reads a keychain
+//    routes of its own local web server; agy answers its own `/usage` and
+//    `/credits` in print mode (AntigravityUsage.swift). Each runs as the
+//    CLI's own process with the CLI's own login. Nothing here reads a keychain
 //    item, a `credentials/` file or an auth token, and nothing calls a
 //    vendor endpoint directly.
 //  * Whether an agent is on a plan at all is decided in two layers.
 //    A FILE layer (a few stats and a small read, no spawn) answers at
 //    launch, on the 5 s detection tick and after a CLI update, from
 //    files SipAI already reads: claude's `~/.claude.json`, codex's
-//    `auth.json`, kimi's `config.toml` beside its token file. A PROBE
+//    `auth.json`, kimi's `config.toml` beside its token file (agy writes
+//    no such file, so only its probe answers). A PROBE
 //    layer answers definitively on every window open (and on a visit to
 //    Settings → Usage, once the figures are a minute old) and is
 //    persisted with a fingerprint of the files it was measured over, so
@@ -132,10 +134,17 @@ struct PlanUsageRow: Equatable {
     /// Kimi's monthly limit only: how much of it Kimi and Kimi Code each
     /// used, drawn on a line under the row as kimi's own `/usage` draws it.
     var split: PlanUsageSplit? = nil
+    /// What the CLI says of the row between its share and its reset, in its
+    /// words (claude: "day 5 of 7"). Drawn under the row (`PlanUsageRowNote`).
+    var note: String? = nil
     /// The CLI's own grade of the row, where it states one (claude's
     /// server sends a `severity` per row and says a client never grades
     /// a row itself). nil leaves the bar to SipAI's own rule.
     var severity: PlanUsageSeverity? = nil
+    /// 0…100 when the CLI states the share LEFT instead of the share used
+    /// (agy). The row says it as agy does; the bar still fills with what is
+    /// used, as every other card's does.
+    var remainingPercent: Int? = nil
 
     /// How full the bar is, 0…1, or nil when nothing can be drawn.
     var fraction: Double? {
@@ -143,6 +152,7 @@ struct PlanUsageRow: Equatable {
         if let used, let limit, limit > 0 {
             return min(1, max(0, Double(used) / Double(limit)))
         }
+        if let remainingPercent { return min(1, max(0, 1 - Double(remainingPercent) / 100)) }
         return nil
     }
 }
@@ -169,8 +179,10 @@ enum PlanUsageNote: Equatable {
     /// own `/usage` shows: used this month, the monthly limit (nil when
     /// none is set), the balance.
     case extraUsage(usedCents: Int, limitCents: Int?, balanceCents: Int, currency: String)
-    /// Kimi answered and its answer holds nothing to draw — said in
-    /// kimi's words rather than left as an empty card.
+    /// The Antigravity CLI's credits left, as its own `/credits` states them.
+    case remainingCredits(Int)
+    /// The tool answered and its answer holds nothing to draw — said in
+    /// words rather than left as an empty card.
     case noUsageData
 }
 
@@ -178,6 +190,9 @@ enum PlanUsageNote: Equatable {
 struct PlanUsageCard: Equatable {
     let agentKey: String
     let defaultName: String
+    /// The account folder the figures are for (`AgentHome.index`): 1 is the
+    /// tool's own; Claude Code's and Codex's other accounts each have a card.
+    var home: Int = 1
     var planName: String?
     var rows: [PlanUsageRow] = []
     var notes: [PlanUsageNote] = []
@@ -189,8 +204,8 @@ struct PlanUsageCard: Equatable {
     var updatedAt: Date?
     /// Figures from an earlier read, shown dimmed while a refresh runs.
     var stale: Bool = false
-    /// Claude Code's own "What's contributing to your limits usage?"
-    /// block, whole — its words about the sessions on the Mac it runs on.
+    /// Claude Code's own "What's contributing to your usage?" block,
+    /// whole — its words about the sessions on the Mac it runs on.
     /// Settings → Usage lays it out (`ClaudeContributing`) and never
     /// rewords it.
     var contributing: String? = nil
@@ -199,6 +214,9 @@ struct PlanUsageCard: Equatable {
     /// Kimi's site, as kimi's own local server names it (`/oauth/region`):
     /// which of its two sites the membership's console is on.
     var kimiRegion: String? = nil
+    /// What agy's answer says beyond its rows: its explanation of the limits,
+    /// each group's models, its credits and its page for more.
+    var antigravity: AntigravityUsageDetail? = nil
 
     var hasFigures: Bool { !rows.isEmpty || !notes.isEmpty || rawText != nil }
 }
@@ -207,12 +225,15 @@ struct PlanUsageCard: Equatable {
 
 /// `claude -p /usage` answers as TEXT, and the text's shape is the
 /// account-kind verdict: a subscription opens with "You are currently
-/// using your subscription…" and lists `<label>: <n>% used · resets
-/// <when>` lines; an API key prints the `/cost` table of the empty
-/// probe session ("Total cost: $0.0000 …"), because no account figure
-/// exists for an API key. Labels are parsed, never matched — the
-/// per-family line is "Current week (Fable)" on one account and
-/// "(Opus)" or "(Sonnet only)" on another.
+/// using your subscription…" and lists `<label>: <n>% used · <words> ·
+/// resets <when>` lines, the words in the middle optional ("day 5 of 7");
+/// an API key prints the cost table of the empty probe session
+/// ("Estimated cost: $0.0000 …"), because no account figure exists for an
+/// API key. Labels are parsed, never matched — the per-family line is
+/// "Current week (Fable)" on one account and "(Opus)" or "(Sonnet only)"
+/// on another. Nor is the middle matched: a row whose words there are not
+/// known would drop out of the card, and nothing would say a limit is
+/// missing.
 enum ClaudeUsageText {
     enum Kind: Equatable { case plan, apiKey, unknown }
 
@@ -222,10 +243,13 @@ enum ClaudeUsageText {
     }
 
     static let planSentence = "using your subscription"
-    static let apiKeyTable = "Total cost:"
+    /// The cost table's first line, under each heading claude has given it.
+    static let apiKeyTables = ["Estimated cost:", "Total cost:"]
 
+    /// label · percent · whatever follows, which `parse` splits into its
+    /// segments.
     private static let rowPattern = try! NSRegularExpression(
-        pattern: #"^(.+?):\s+(\d{1,3})% used(?:\s*[·•]\s*resets\s+(.+?))?\s*$"#,
+        pattern: #"^(.+?):\s+(\d{1,3})% used(?:\s*[·•]\s*(.+?))?\s*$"#,
         options: [])
 
     nonisolated static func parse(_ text: String,
@@ -238,7 +262,7 @@ enum ClaudeUsageText {
             if kind == .unknown {
                 if line.localizedCaseInsensitiveContains(planSentence) {
                     kind = .plan
-                } else if line.contains(apiKeyTable) {
+                } else if apiKeyTables.contains(where: line.hasPrefix) {
                     kind = .apiKey
                 }
             }
@@ -248,14 +272,15 @@ enum ClaudeUsageText {
                   let percentRange = Range(m.range(at: 2), in: line),
                   let percent = Int(line[percentRange]), percent <= 100
             else { continue }
-            var reset: String? = nil
-            if let resetRange = Range(m.range(at: 3), in: line) {
-                reset = stripZone(String(line[resetRange]), currentZone: currentZone)
-            }
-            rows.append(PlanUsageRow(label: String(line[labelRange]),
-                                     window: nil, percent: percent,
-                                     used: nil, limit: nil,
-                                     resetText: reset, resetDate: nil))
+            let rest = Range(m.range(at: 3), in: line).map { String(line[$0]) } ?? ""
+            let segments = rest.split(whereSeparator: { $0 == "·" || $0 == "•" })
+                .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let reset = segments.first { $0.hasPrefix("resets ") }
+            let words = segments.filter { !$0.hasPrefix("resets ") }
+            rows.append(PlanUsageRow(
+                label: String(line[labelRange]), window: nil, percent: percent, used: nil, limit: nil,
+                resetText: reset.map { stripZone(String($0.dropFirst("resets ".count)), currentZone: currentZone) },
+                resetDate: nil, note: words.isEmpty ? nil : words.joined(separator: " · ")))
         }
         // `<n>% used` rows exist for a subscription and nothing else,
         // so they decide the kind when the opening sentence did not —
@@ -337,7 +362,8 @@ enum ClaudeUsageText {
         }
     }
 
-    /// Claude Code's "What's contributing to your limits usage?" block,
+    /// Claude Code's "What's contributing to your usage?" block (an older
+    /// claude: "… to your limits usage?", so it is found by its opening),
     /// from its heading to the end of the answer — claude's words about
     /// the sessions on the Mac it runs on, kept whole. nil when the answer has
     /// none (an API key, an older claude).
@@ -354,14 +380,15 @@ enum ClaudeUsageText {
     }
 }
 
-/// Claude Code's "What's contributing to your limits usage?" block, read
-/// for its layout alone — every word in it stays claude's. Claude prints
-/// it from one template: the heading, its note, then a paragraph per
-/// period, "Last 24h · 438 requests · 4 sessions" over indented lines
-/// that are either "94% of your usage was at >150k context" or "Top
-/// subagents: Explore 36%, Plan 4%, +2 more". A block in any other shape
-/// answers nil, and the page shows claude's text as it came — a reworded
-/// line must never be dropped from the page.
+/// Claude Code's "What's contributing to your usage?" block, read for its
+/// layout alone — every word in it stays claude's. Claude prints it from
+/// one template: the heading, its note, then a paragraph per period, "Last
+/// 24h · 438 requests · 4 sessions" over indented lines that are either
+/// "94%  Start fresh when you switch tasks · run /clear" (an older claude:
+/// "94% of your usage was at >150k context") or "Top subagents: Explore
+/// 36%, Plan 4%, +2 more". A block in any other shape answers nil, and the
+/// page shows claude's text as it came — a reworded line must never be
+/// dropped from the page.
 struct ClaudeContributing: Equatable {
     struct Period: Equatable {
         var title: String
@@ -371,8 +398,8 @@ struct ClaudeContributing: Equatable {
     }
 
     enum Row: Equatable {
-        /// "94% of your usage was at >150k context": the percent, and the
-        /// rest of claude's sentence.
+        /// "94%  Start fresh when you switch tasks · run /clear": the
+        /// percent, and the rest of claude's line.
         case share(percent: Int, text: String)
         /// "Top subagents: Explore 36%, Plan 4%, +2 more".
         case top(title: String, items: [Item], more: String?)
@@ -1428,7 +1455,7 @@ enum KimiUsageAnswer {
 /// `opensSafely`.
 ///
 ///  * Claude Code names claude.ai/settings/usage for a plan and
-///    platform.claude.com/settings/billing for an API key. Through a
+///    platform.claude.com/spending/billing for an API key. Through a
 ///    cloud provider (Bedrock, Vertex, Foundry) the cloud bills it, and
 ///    there is no Anthropic page to send anyone to — nor for a key claude
 ///    sends to another host (`ANTHROPIC_BASE_URL`: a gateway, or another
@@ -1457,6 +1484,7 @@ enum PlanUsagePages {
         "claude_code": ["claude.ai", "platform.claude.com"],
         "codex": ["chatgpt.com", "platform.openai.com"],
         "kimi": ["www.kimi.com", "www.kimi.ai", "platform.kimi.com", "platform.kimi.ai"],
+        "agy": ["aistudio.google.com", "antigravity.google"],
     ]
 
     nonisolated static func page(agentKey: String, onPlan: Bool,
@@ -1470,7 +1498,7 @@ enum PlanUsagePages {
             if onPlan {
                 address = "https://claude.ai/settings/usage"
             } else if claudeCloudProvider == nil, sendsToAnthropic(baseURL: claudeBaseURL) {
-                address = "https://platform.claude.com/settings/billing"
+                address = "https://platform.claude.com/spending/billing"
             } else {
                 address = nil
             }
@@ -1492,6 +1520,10 @@ enum PlanUsagePages {
                 default: address = nil
                 }
             }
+        case "agy":
+            // A Gemini API key's usage is where agy's own refusal sends it;
+            // agy names no usage page for a plan.
+            address = onPlan ? nil : "https://aistudio.google.com/usage"
         default:
             address = nil
         }
@@ -1705,19 +1737,25 @@ enum PlanAccountDetector {
         return nil
     }
 
-    /// Any `[providers.*]` table carrying a non-empty `api_key`.
+    /// Any `[providers.*]` or `[provider_registries.*]` table kimi can run on
+    /// without a login of its own: a non-empty `api_key`, or `api_key_env`,
+    /// the environment variable that holds one — whether it is set is not
+    /// asked; kimi says so itself, naming it, when a turn needs it — or a
+    /// cloud's provider, which takes no key (Amazon Bedrock, Vertex AI).
     nonisolated static func kimiHasAPIKeyProvider(configText: String) -> Bool {
         var inProvider = false
         for rawLine in configText.components(separatedBy: .newlines) {
             let line = stripComment(rawLine.trimmingCharacters(in: .whitespaces))
             if line.hasPrefix("[") {
-                inProvider = line.hasPrefix("[providers.")
+                inProvider = line.hasPrefix("[providers.") || line.hasPrefix("[provider_registries.")
                 continue
             }
-            if inProvider, let key = TomlScalar.string(line, key: "api_key"),
+            guard inProvider else { continue }
+            if let key = TomlScalar.string(line, key: "api_key") ?? TomlScalar.string(line, key: "api_key_env"),
                !key.trimmingCharacters(in: .whitespaces).isEmpty {
                 return true
             }
+            if let type = TomlScalar.string(line, key: "type"), type == "bedrock" || type == "vertexai" { return true }
         }
         return false
     }
@@ -1740,9 +1778,9 @@ enum PlanAccountDetector {
         return [dir.appendingPathComponent("settings.json"),
                 dir.appendingPathComponent("settings.local.json")]
     }
-    /// `~/.codex` — `CODEX_HOME` is not honoured on any read side of
-    /// this app, and this one keeps that spelling rather than starting
-    /// a second convention.
+    /// `~/.codex` — the spelling codex's sessions, catalog and sign-in are
+    /// read under; only the skills scan honours `CODEX_HOME`
+    /// (`SkillEnvironment`).
     nonisolated static var codexAuthFile: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".codex/auth.json")
@@ -1787,9 +1825,23 @@ enum PlanAccountDetector {
             }
             return Reading(verdict: kimiKind(configText: text, tokenFileExists: exists),
                            fingerprint: kimiFingerprint(configText: text, tokenFileExists: exists))
+        case "agy":
+            // No file of agy's says whether it is signed in: the Keychain
+            // holds the sign-in. Only agy's own answer says
+            // (`answersOnlyThroughProbe`), and it stands until agy is asked
+            // again — nothing here moves under it.
+            return Reading(verdict: .unknown, fingerprint: "agy:asked")
         default:
             return Reading(verdict: .unknown, fingerprint: "")
         }
+    }
+
+    /// An agent whose sign-in only the tool itself can answer: no file
+    /// says so, and the answer is a process of its own
+    /// (`AgentAccountProbe`), asked once a launch and when Settings →
+    /// Agent Initialization opens, never on the five-second tick.
+    nonisolated static func answersOnlyThroughProbe(agentKey: String) -> Bool {
+        agentKey == "agy"
     }
 
     nonisolated static func fileVerdict(agentKey: String) -> PlanAccountKind {
@@ -1960,15 +2012,23 @@ enum ClaudeUsageProbe {
          "--strict-mcp-config", "--mcp-config", #"{"mcpServers":{}}"#]
     }
 
-    nonisolated static func run(binary: String, scratchDirectory: URL) async -> Outcome {
+    /// `home` names another account's folder (`AgentHome.environment`):
+    /// claude answers for that account, and files the probe's transcript
+    /// in that folder's `projects/`.
+    nonisolated static func run(binary: String, scratchDirectory: URL,
+                                home: [String: String] = [:]) async -> Outcome {
         let sessionId = UUID().uuidString.lowercased()
         let result = await AgentCLIProbe.run(binary: binary,
                                              arguments: arguments(sessionId: sessionId),
                                              ceiling: ceiling,
                                              outputCap: 256 * 1024,
+                                             extraEnvironment: home,
                                              currentDirectory: scratchDirectory.path,
                                              onSpawn: { _ in })
-        removeTranscript(sessionId: sessionId)
+        removeTranscript(sessionId: sessionId,
+                         projects: home["CLAUDE_CONFIG_DIR"].map {
+                             URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("projects", isDirectory: true)
+                         })
         let extracted = extractResult(from: result.output)
         if let text = extracted.text, !extracted.isError {
             return Outcome(text: text, errorText: nil, report: extractReport(from: result.output))
@@ -2015,9 +2075,9 @@ enum ClaudeUsageProbe {
     /// is claude's munge of the cwd, which is lossy, so the file is
     /// found by name one level under every project directory rather
     /// than by re-implementing the munge.
-    nonisolated static func removeTranscript(sessionId: String) {
+    nonisolated static func removeTranscript(sessionId: String, projects folder: URL? = nil) {
         let fm = FileManager.default
-        let projects = fm.homeDirectoryForCurrentUser
+        let projects = folder ?? fm.homeDirectoryForCurrentUser
             .appendingPathComponent(".claude/projects", isDirectory: true)
         guard let dirs = try? fm.contentsOfDirectory(at: projects,
                                                      includingPropertiesForKeys: nil,
@@ -2053,11 +2113,13 @@ enum CodexUsageProbe {
         var available: Bool
     }
 
-    nonisolated static func run(binary: String) async -> Outcome {
+    /// `home` names another account's folder (`AgentHome.environment`).
+    nonisolated static func run(binary: String, home: [String: String] = [:]) async -> Outcome {
         let answers = await CodexAppServerCall.run(
             binary: binary,
             requests: [accountRequest, rateLimitsRequest],
-            awaiting: [accountId, rateLimitsId])
+            awaiting: [accountId, rateLimitsId],
+            home: home)
         return Outcome(account: answers[accountId],
                        rateLimits: answers[rateLimitsId],
                        available: !answers.isEmpty)
@@ -2083,9 +2145,9 @@ enum KimiWebServerCall {
 
     enum Outcome: Equatable {
         /// The usage answer, and what kimi named in the same visit: the
-        /// site, and the membership's name (`KimiMembership`) — nil when
-        /// it named none.
-        case answered(Data, region: String?, planName: String?)
+        /// site, the membership's name and its e-mail (`KimiMembership`) —
+        /// nil when it named none.
+        case answered(Data, region: String?, planName: String?, email: String?)
         case unavailable(String)
     }
 
@@ -2168,7 +2230,7 @@ enum KimiWebServerCall {
         /// Spawn and read the bearer.
         nonisolated static func start(binary: String, scratchDirectory: URL) async -> StartOutcome {
             await ShellEnvironment.prepare()
-            let environment = AgentRunner.buildEnvironment()
+            let environment = AgentRunner.kimiEnvironment()
             return await withCheckedContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     guard occupancy.wait(timeout: .now() + occupancyWait) == .success else {
@@ -2373,6 +2435,7 @@ enum KimiWebServerCall {
         // and no second start.
         var region: String? = nil
         var planName: String? = nil
+        var email: String? = nil
         if case .success = answer {
             if case .success(let body) = request(port: session.port, path: regionPath, method: "GET",
                                                  bearer: session.bearerForDrive) {
@@ -2381,11 +2444,12 @@ enum KimiWebServerCall {
             if case .success(let body) = request(port: session.port, path: userInfoPath, method: "GET",
                                                  bearer: session.bearerForDrive) {
                 planName = KimiMembership.levelName(userInfoBody: body)
+                email = KimiMembership.email(userInfoBody: body)
             }
         }
         session.finishSynchronously()
         switch answer {
-        case .success(let data): return .answered(data, region: region, planName: planName)
+        case .success(let data): return .answered(data, region: region, planName: planName, email: email)
         case .failure(let error): return .unavailable(error.localizedDescription)
         }
     }
@@ -2526,7 +2590,7 @@ final class UsageMonitor: ObservableObject {
     /// read them starts nothing.
     nonisolated static let sectionReuse: TimeInterval = 60
 
-    private var installed: [AgentInfo] = []
+    private(set) var installed: [AgentInfo] = []
     /// The agents the icon and the cards may DESCRIBE — the listed
     /// ones. Distinct from `installed`, which every VERDICT read still
     /// covers: the file-layer read is what decides whether an agent is
@@ -2540,8 +2604,16 @@ final class UsageMonitor: ObservableObject {
     /// A sign-out reading held for one more pass, by the fingerprint it
     /// was read under — see `refreshAccounts`.
     private var pendingSignOut: [String: String] = [:]
+    /// The agents asked who they are signed in as since launch, whatever
+    /// they answered. An agent that answers only when asked
+    /// (`PlanAccountDetector.answersOnlyThroughProbe`) is still being read
+    /// until then, and is asked once a launch.
+    private var askedThisLaunch: Set<String> = []
     private var probeVerdicts: [String: PlanAccountVerdictStore.Entry]
     private var figures: [String: PlanUsageCard] = [:]
+    /// Claude Code's and Codex's other accounts' figures, by `AgentHome.id`
+    /// (`probeHomes`): each account its own card, never added to another.
+    var homeFigures: [String: PlanUsageCard] = [:]
     private var accountsPass: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     /// A refresh asked for while one runs (after a reset was used): run
@@ -2639,6 +2711,10 @@ final class UsageMonitor: ObservableObject {
     /// and survives a relaunch. `.unknown` records nothing.
     func noteProbeVerdict(agentKey: String, kind: PlanAccountKind, fingerprint: String) {
         guard kind != .unknown else { return }
+        var kind = kind
+        if PlanAccountDetector.answersOnlyThroughProbe(agentKey: agentKey) {
+            kind = AntigravityUsage.presence(kind, over: probeVerdicts[agentKey]?.kind)
+        }
         probeVerdicts[agentKey] = PlanAccountVerdictStore.Entry(kind: kind,
                                                                 fingerprint: fingerprint)
         PlanAccountVerdictStore.save(probeVerdicts)
@@ -2651,35 +2727,71 @@ final class UsageMonitor: ObservableObject {
         recompute()
     }
 
+    /// The tool was asked who it is signed in as — whatever it answered,
+    /// an unanswered ask included. Until then an agent that answers only
+    /// when asked is still being read.
+    func noteAskedForAccount(agentKey: String) {
+        guard askedThisLaunch.insert(agentKey).inserted else { return }
+        recompute()
+    }
+
+    /// Whether `agentKey` is owed its once-a-launch ask: an agent no file
+    /// speaks for, not asked since launch (or since its binary changed, or
+    /// a factory reset).
+    func owesAccountAsk(agentKey: String) -> Bool {
+        PlanAccountDetector.answersOnlyThroughProbe(agentKey: agentKey)
+            && !askedThisLaunch.contains(agentKey)
+    }
+
+    /// Whether SipAI draws `agentKey`'s plan usage — the toolbar coin and
+    /// a card. Only an agent whose usage it can read: claude's `/usage`,
+    /// codex's app-server, kimi's local server, agy's print mode. Another
+    /// agent on a plan would put the coin up over an empty card.
+    nonisolated static func drawsUsage(agentKey: String) -> Bool {
+        switch agentKey {
+        case "claude_code", "codex", "kimi", "agy": return true
+        default: return false
+        }
+    }
+
     /// Combine the layers and publish.
     private func recompute() {
         var next: [String: PlanAccountKind] = [:]
         for agent in installed {
             guard let fingerprint = fileFingerprints[agent.key],
                   let file = fileVerdicts[agent.key] else { continue }
+            // No file speaks for it, and agy has not been asked yet: its
+            // account is still being read, which is `.pending` to presence
+            // — never "signed out" for the seconds the ask takes.
+            if PlanAccountDetector.answersOnlyThroughProbe(agentKey: agent.key),
+               probeVerdicts[agent.key] == nil, !askedThisLaunch.contains(agent.key) { continue }
             next[agent.key] = PlanAccountDetector.effective(
                 file: file, probe: probeVerdicts[agent.key], fingerprint: fingerprint)
         }
         if next != accounts { accounts = next }
-        // The icon and the cards describe shown agents only.
-        let icon = next.contains { key, kind in kind.isPlan && isShown(key) }
-        if icon != showsIcon { showsIcon = icon }
         rebuildCards()
     }
 
-    private func isShown(_ key: String) -> Bool {
+    func isShown(_ key: String) -> Bool {
         shown?.contains(key) ?? true
     }
 
-    private func rebuildCards() {
+    func rebuildCards() {
         var next: [PlanUsageCard] = []
-        for agent in installed where isShown(agent.key) {
+        for agent in installed where isShown(agent.key) && Self.drawsUsage(agentKey: agent.key) {
+            // Another account's figures follow the tool's own, each its card.
+            defer { next.append(contentsOf: homeCards(for: agent)) }
             guard let kind = accounts[agent.key], kind.isPlan else { continue }
             var card = figures[agent.key]
                 ?? PlanUsageCard(agentKey: agent.key, defaultName: agent.name)
             card.planName = kind.planName
             next.append(card)
         }
+        // The icon and the cards describe shown agents only, whose usage
+        // SipAI can read: the icon shows while there is a card to open it
+        // for — a plan in the tool's own folder, or in another account's.
+        let icon = !next.isEmpty
+        if icon != showsIcon { showsIcon = icon }
         if next != cards { cards = next }
     }
 
@@ -2690,6 +2802,8 @@ final class UsageMonitor: ObservableObject {
         probeVerdicts[agentKey] = nil
         PlanAccountVerdictStore.save(probeVerdicts)
         figures[agentKey] = nil
+        // An agent no file speaks for is asked again.
+        askedThisLaunch.remove(agentKey)
         recompute()
     }
 
@@ -2697,6 +2811,7 @@ final class UsageMonitor: ObservableObject {
     /// in-memory copy too.
     func forgetVerdicts() {
         probeVerdicts = [:]
+        askedThisLaunch = []
         figures = [:]
         codexHistory = nil
         codexHistoryAt = nil
@@ -2734,8 +2849,12 @@ final class UsageMonitor: ObservableObject {
         }
         rebuildCards()
         let targets = installed.filter { agent in
-            guard isShown(agent.key), let kind = accounts[agent.key] else { return false }
+            guard isShown(agent.key), Self.drawsUsage(agentKey: agent.key),
+                  let kind = accounts[agent.key] else { return false }
+            // agy's usage read is the only one of its answers that tells a
+            // plan from a key, so an agy kept as a key is asked again.
             return kind.isPlan || kind == .unknown
+                || PlanAccountDetector.answersOnlyThroughProbe(agentKey: agent.key) && kind == .apiKey
         }
         refreshTask = Task { [weak self] in
             let scratch = await Task.detached(priority: .utility) {
@@ -2754,9 +2873,10 @@ final class UsageMonitor: ObservableObject {
                     }
                 }
             }
+            let readHomes = await self?.probeHomes(scratch: scratch) ?? false
             guard let self else { return }
             self.refreshing = false
-            if !probed.isEmpty {
+            if !probed.isEmpty || readHomes {
                 self.updatedAt = Date()
                 // Figures a failed read kept stay dimmed under its
                 // message; everything that answered is current.
@@ -2920,10 +3040,16 @@ final class UsageMonitor: ObservableObject {
             let outcome = await KimiWebServerCall.fetchUsage(binary: binary,
                                                              scratchDirectory: scratch)
             switch outcome {
-            case .answered(let body, let region, let planName):
+            case .answered(let body, let region, let planName, let email):
                 let report = KimiUsageAnswer.parse(body: body)
                 switch report.kind {
                 case .ok:
+                    // The membership's e-mail labels its account beside
+                    // others (`AgentAccounts.label`); memory only. One kimi
+                    // did not give this time is kept, as the name is.
+                    if let email {
+                        AgentAccountEmails.shared.note(email: email, for: AgentAccounts.kimiMembershipId)
+                    }
                     // A name kimi did not give this time is the one it
                     // gave before: an account read that failed must not
                     // take the card's name away.
@@ -2941,6 +3067,27 @@ final class UsageMonitor: ObservableObject {
                 }
             case .unavailable(let why):
                 card.failure = why
+                card = keepingFigures(card)
+            }
+        case "agy":
+            // The installed version, then agy's own answer to whether it is
+            // signed in, then the figures: a print run with no sign-in opens
+            // the browser for Google's.
+            let key = agent.key
+            let installed = await Task.detached(priority: .utility) {
+                let fingerprint = AgentCLIProbe.fingerprint(agentKey: key)
+                return await AgentCLIProbe.installedVersion(agentKey: key, fingerprint: fingerprint)
+            }.value
+            let reading = await AntigravityUsage.read(
+                binary: binary, scratchDirectory: scratch,
+                installed: installed.version, startFailure: installed.startFailure,
+                signedIn: { await AntigravityAccount.probe(binary: binary, scratchDirectory: scratch) })
+            verdict = reading.kind
+            card.rows = reading.rows
+            card.notes = reading.notes
+            card.antigravity = reading.detail
+            if let failure = reading.failure {
+                card.failure = failure
                 card = keepingFigures(card)
             }
         default:
@@ -2961,7 +3108,7 @@ final class UsageMonitor: ObservableObject {
         land(card, verdict: verdict, fingerprint: fingerprint)
     }
 
-    private static var didNotAnswer: String {
+    static var didNotAnswer: String {
         String(localized: "The command-line tool did not answer.",
                comment: "Plan-usage card: the agent's own process produced no answer")
     }

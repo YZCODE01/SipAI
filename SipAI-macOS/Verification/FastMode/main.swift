@@ -105,8 +105,10 @@ let table = catalog([
           firstPartyId: "claude-opus-4-7", capabilities: ["effort", "max_effort"]),
     CatEntry(catalogId: "claude-fable-5-1", family: "fable", displayName: "Fable 5.1",
           firstPartyId: "claude-fable-5-1", capabilities: ["effort"]),
+    CatEntry(catalogId: "claude-opus-5", family: "opus", displayName: "Opus 5",
+          firstPartyId: "claude-opus-5", capabilities: nil),
     CatEntry(catalogId: "claude-opus-4-8", family: "opus", displayName: "Opus 4.8",
-          firstPartyId: "claude-opus-4-8", capabilities: nil),
+          firstPartyId: "claude-opus-4-8", capabilities: ["effort", "fast_mode"]),
 ])
 func takes(_ id: String?, _ cat: ClaudeModelCatalog.BinaryCatalog? = table) -> Bool? {
     ClaudeModelCatalog.fastModeSupported(forId: id, catalog: cat)
@@ -116,8 +118,11 @@ check("an Opus whose entry does not list it does not — not every Opus",
       takes("claude-opus-4-7") == false)
 check("a non-Opus entry without the flag does not", takes("claude-fable-5-1") == false)
 check("a [1m] spelling is its base model", takes("claude-opus-5-5[1m]") == true)
-check("an entry with no readable list falls back to claude's own rule (opus-4-8)",
-      takes("claude-opus-4-8") == true)
+check("an entry with no readable list falls back to claude's own rule (opus-5)",
+      takes("claude-opus-5") == true)
+check("Opus 4.8 does not, though claude still marks it: Anthropic has ended fast mode for it",
+      takes("claude-opus-4-8") == false && takes("claude-opus-4-8[1m]") == false
+      && takes("claude-opus-4-8", nil) == false)
 check("a model the table does not name: claude's fallback — Opus 5 takes it",
       takes("claude-opus-5-9") == true)
 check("… and Opus 4.6 does not", takes("claude-opus-4-6") == false)
@@ -138,21 +143,35 @@ let realHome = NSHomeDirectory()
 let realClaude = [realHome + "/.local/bin/claude", "/opt/homebrew/bin/claude",
                   "/usr/local/bin/claude"]
     .first { fm.isExecutableFile(atPath: $0) }
-let installedCatalog = realClaude.flatMap { ClaudeModelCatalog.binaryCatalog(at: $0) }
+
+/// The installed claude's models: the table in its program, or what it
+/// states when asked — under a junk key and a home of its own, with no
+/// request to a model.
+func modelsOfInstalledClaude(_ claude: String) -> ClaudeModelCatalog.BinaryCatalog? {
+    if let table = ClaudeModelCatalog.binaryCatalog(at: claude) { return table }
+    let linkDir = URL(fileURLWithPath: claude).deletingLastPathComponent().path
+    let environment = ["PATH": "\(linkDir):/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+                       "HOME": scratch.path, "CLAUDE_CONFIG_DIR": scratch.appendingPathComponent("asked").path,
+                       "ANTHROPIC_BASE_URL": "http://127.0.0.1:9", "ANTHROPIC_API_KEY": "sk-ant-harness-junk"]
+    return ClaudeStatedModels.learn(binary: claude, environment: environment,
+                                    also: ["claude-opus-5", "claude-opus-4-8", "claude-opus-4-7"]).catalog
+}
+
+let installedCatalog = realClaude.flatMap { modelsOfInstalledClaude($0) }
 if let cat = installedCatalog {
     let fast = cat.entries.filter { ($0.capabilities ?? []).contains("fast_mode") }
     note("the installed claude marks fast_mode on: "
          + (fast.isEmpty ? "nothing" : fast.map(\.displayName).joined(separator: ", ")))
-    check("the installed claude's table still spells fast_mode", cat.listsCapability("fast_mode"))
-    check("every entry it marks takes the switch",
-          fast.allSatisfy { takes($0.firstPartyId, cat) == true })
+    check("the installed claude still marks models for fast mode", cat.listsCapability("fast_mode"))
+    check("every entry it marks takes the switch, but the one Anthropic has ended it for",
+          fast.allSatisfy { takes($0.firstPartyId, cat) == !$0.firstPartyId.contains("opus-4-8") })
     let without = cat.entries.filter {
         $0.capabilities != nil && !($0.capabilities ?? []).contains("fast_mode")
     }
     check("every entry it leaves unmarked does not (incl. \(without.filter { $0.family == "opus" }.map(\.displayName).joined(separator: ", ")))",
           without.allSatisfy { takes($0.firstPartyId, cat) == false })
 } else {
-    note("no installed claude with a catalog — the live half of this section is skipped")
+    note("no installed claude that names its models — the live half of this section is skipped")
 }
 
 // ─────────────────────────────── 2. what claude's calls actually get
@@ -1943,9 +1962,9 @@ check("the app tells the catalog whether codex is signed in with ChatGPT",
       appSrc.contains("CodexCatalog.chatGPTSignIn = { UsageMonitor.shared.accounts[\"codex\"]?.isPlan == true }"))
 check("the driver names the message's speed opening the session, new and resumed",
       driverSrc.contains("permissions: permissions,\n                                                                  serviceTier: speedPin))")
-        && driverSrc.contains("threadStartParams(cwd: cwd, stating: fixed,\n                                                                             serviceTier: speedPin))"))
+        && driverSrc.contains("threadStartParams(stating: fixed, serviceTier: speedPin))"))
 check("… never on the turnless thread that asks codex for the folder's defaults",
-      driverSrc.contains("\"thread/start\", params: CodexAppServer.threadStartParams(cwd: cwd))"))
+      driverSrc.contains("\"thread/start\", params: CodexAppServer.threadStartParams())"))
 check("… and hands codex's answer to the runner",
       driverSrc.contains("let served = CodexSpeed.served(asked: pin, openAnswer: opened)")
         && driverSrc.contains("host.noteSpeed(asked: pin, served: served)"))

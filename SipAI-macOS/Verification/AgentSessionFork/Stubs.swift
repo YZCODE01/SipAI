@@ -34,6 +34,9 @@ enum ClaudeSessionStatusStore {
 }
 
 struct StreamEvent {
+    /// The claude record the event was drawn from (the real one's
+    /// `recordUuid`), which the parser stamps on a record's events.
+    var recordUuid: String? = nil
     /// The real one marks a `!` command's row; the readers pass it.
     var shellCommand: Bool = false
     let kind: StreamEventKind
@@ -150,4 +153,12 @@ enum AgentGroupMode: String { case none, folder, task }
 /// client is driven DIRECTLY by the test, with a binary it names.
 enum AgentManager {
     nonisolated static func binaryPath(for key: String) -> String? { nil }
+}
+
+extension StreamEvent {
+    /// The real one's copy of an event onto the claude record it came from.
+    init(copying event: StreamEvent, recordUuid: String?) {
+        self = event
+        self.recordUuid = recordUuid
+    }
 }

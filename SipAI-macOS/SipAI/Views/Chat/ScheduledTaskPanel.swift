@@ -69,6 +69,11 @@ struct ScheduledTaskPanel: View {
     @ObservedObject private var capabilities = ClaudeCapabilities.shared
     @ObservedObject private var codexCatalog = CodexCatalog.shared
     @ObservedObject private var kimiCatalog = KimiCatalog.shared
+    /// A Kimi model row names its account, whose label may be its e-mail.
+    @ObservedObject private var accountEmails = AgentAccountEmails.shared
+    /// Claude Code's and Codex's accounts, one per folder (`AgentHome`).
+    @ObservedObject private var homeAccounts = AgentHomeAccounts.shared
+    @ObservedObject private var agyCatalog = AntigravityCatalog.shared
     @ObservedObject private var skillCatalog = SkillCatalog.shared
     /// The installed CLIs' versions decide which modes the Mode picker
     /// offers, as they do the composer's.
@@ -117,6 +122,9 @@ struct ScheduledTaskPanel: View {
     /// has no code for would otherwise be offered claude's efforts and
     /// fast mode.
     private var isClaudeTask: Bool { taskAgentKey == "claude_code" }
+    /// An Antigravity CLI task's models, levels and modes are what agy last
+    /// answered it offers (`AntigravityCatalog`), as the composer's are.
+    private var isAgyTask: Bool { taskAgentKey == "agy" }
 
     /// The task's agent, as the registry keys it: its file's, or — for a
     /// task whose file is gone — its runs' (`ScheduledAgentTask.agent`).
@@ -716,12 +724,15 @@ struct ScheduledTaskPanel: View {
     /// level is chosen, and they must offer the same set.
     private var taskEffortLevels: [String] {
         if isKimiTask { return kimiCatalog.effortLevels(forModel: draft.model) }
+        if isAgyTask { return agyCatalog.state.levels(forPick: draft.model)?.map(\.value) ?? [] }
         if isCodexTask {
             // The model a run runs as — the pick, else the model codex's
             // config names in the task's folder — as the composer reads it.
             let slug = (draft.model?.isEmpty == false) ? draft.model
                 : codexCatalog.defaultModel(forFolder: Self.runFolder(draft))
-            return codexCatalog.effortLevels(forModel: slug)
+            let levels = codexCatalog.effortLevels(forModel: slug)
+            // Never Persistent in Chat only (`CodexPersistent`), as in the composer.
+            return draft.chatOnly ? CodexPersistent.chatOnlyLevels(levels) : levels
         }
         guard isClaudeTask else { return [] }
         return capabilities.effortLevels(forModelId: config.resolvedClaudeModelId(
@@ -740,27 +751,35 @@ struct ScheduledTaskPanel: View {
     /// unsaid; the mode is always said.
     private func runtimeText(_ def: ScheduledTaskDefinition) -> String {
         let codex = def.agent == "codex"
-        let kimi = def.agent == "kimi"
         let mode = AgentAskingMode.taskMode(agentKey: def.agent, fileMode: def.mode)
         var parts: [String] = []
         if let model = def.model, !model.isEmpty {
             // Frontmatter stores claude's picker ALIAS ("opus"), which
             // carries no version — the version comes from what the alias
             // resolves to, exactly as the composer's model chip names it.
-            // Codex's and kimi's ids are literal, named by their catalogs.
-            if codex {
+            // Codex's, kimi's and agy's ids are literal, named by their catalogs.
+            switch def.agent {
+            case "codex":
                 parts.append(codexCatalog.models.first { $0.slug == model }?.displayName ?? model)
-            } else if kimi {
+            case "kimi":
                 parts.append(kimiCatalog.displayName(forModel: model))
-            } else {
+            case "agy":
+                parts.append(agyCatalog.state.name(forModel: model) ?? model)
+            case "claude_code":
                 parts.append(config.rememberedModelName(forAlias: model))
+            default:
+                parts.append(model)
             }
         }
-        if let effort = def.effort, !effort.isEmpty {
+        // A Chat only run carries no Persistent effort (`CodexPersistent`),
+        // so the line does not name one a file still holds.
+        if let effort = def.effort, !effort.isEmpty,
+           !(codex && def.chatOnly && effort == CodexPersistent.effort) {
             // Through `AgentEffort.displayName` like every other surface
             // that prints a level — a raw "xhigh" here would sit next
-            // to the editor's own "XHigh".
-            parts.append(AgentEffort.displayName(effort))
+            // to the editor's own "XHigh" — and with Codex's mark on
+            // Persistent, as the composer's chip names it.
+            parts.append(CodexPersistent.chipName(effort, named: AgentEffort.displayName(effort)))
         }
         parts.append(AgentMenus.modeTitle(agentKey: def.agent, mode: mode,
                                           chatOnly: def.chatOnly,
@@ -890,6 +909,21 @@ struct ScheduledTaskPanel: View {
                             .sipFont(11, weight: .medium)
                     }
                     .buttonStyle(PanelActionButtonStyle())
+                }
+            }
+
+            // The account each run starts on, where the agent has two or
+            // more (`AgentHome`): its own, never the composer's last pick.
+            if AgentHome.takesFolders(agentKey: draft.agent),
+               homeAccounts.signedIn(draft.agent).count > 1 || draft.homeIndex >= 2 {
+                field(String(localized: "Account", comment: "Instant hover hint for the account picker")) {
+                    let rows = homeAccounts.signedIn(draft.agent).map { account in
+                        let name = AgentAccountDetails.shared.label(for: account, number: account.home, config: config)
+                        return AgentMenuRow(value: String(account.home), title: name, subtitle: nil)
+                    }
+                    let selection = Binding(get: { String(draft.homeIndex) }, set: { draft.homeIndex = Int($0) ?? 1 })
+                    menuPicker(rows: rows, selection: selection)
+                        .sipFont(12)
                 }
             }
 
@@ -1194,7 +1228,11 @@ struct ScheduledTaskPanel: View {
             },
             set: { value in
                 var options = AgentLaunchOptions()
+                // The effort rides the pick: Chat only clears Codex's
+                // Persistent, as it does on the composer's chips.
+                options.effort = draft.effort
                 ChatOnlyMode.select(value.isEmpty ? nil : value, into: &options)
+                draft.effort = options.effort
                 draft.chatOnly = options.chatOnly
                 // Chat only carries no mode.
                 draft.mode = options.chatOnly ? nil
@@ -1255,6 +1293,9 @@ struct ScheduledTaskPanel: View {
         if !current.isEmpty, !rows.contains(where: { $0.value == current && !$0.isHeader }) {
             rows.append(AgentMenuRow(value: current, title: current, subtitle: nil))
         }
+        if isKimiTask {
+            rows = AgentAccountDetails.shared.titledWithAccounts(rows, catalog: KimiCatalog.shared, config: config)
+        }
         return rows
     }
 
@@ -1313,7 +1354,8 @@ struct ScheduledTaskPanel: View {
     /// Under Fast mode: the composer's Non-stop switch as a checkbox, with
     /// the composer's own line under it. A run is Non-stop only when this
     /// is ticked. Drawn where the agent can ask a question in some mode
-    /// (claude always; codex and kimi where a mode that asks is offered),
+    /// (claude and the Antigravity CLI always; codex and kimi where a mode
+    /// that asks is offered),
     /// and greyed, unticked, in a mode that never asks — the pick is kept.
     @ViewBuilder
     private var nonStopControl: some View {
@@ -1322,7 +1364,7 @@ struct ScheduledTaskPanel: View {
             mode: AgentAskingMode.taskMode(agentKey: taskAgentKey, fileMode: draft.mode),
             chatOnly: draft.chatOnly, frontEndOffered: taskFrontEnd != .unavailable,
             kimiDefaultPermission: kimiCatalog.defaultPermissionMode)
-        let offered = taskAgentKey == "claude_code"
+        let offered = taskAgentKey == "claude_code" || taskAgentKey == "agy"
             || (taskAgentKey == "codex" && taskFrontEnd == .offered)
             || (AskingModeGate.offered(agentKey: taskAgentKey) ?? []).contains {
                 AgentAskingMode.asksQuestions(agentKey: taskAgentKey, mode: $0, chatOnly: false)

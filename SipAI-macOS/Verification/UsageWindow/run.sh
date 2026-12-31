@@ -40,6 +40,14 @@
 #    Sections 1c and 3b pin the readers; the render pass draws both in an
 #    offscreen window (a window server only; USAGE_RENDER=<dir> writes
 #    PNGs) and points at a square.
+#  * THE ROWS' GRID. A line under a row's bar — claude's day of the week,
+#    kimi's monthly split — is a row of the rows' own grid, and the grid
+#    sizes its columns from every cell in them: a cell there that can
+#    stretch under the label, or words that span columns, take the surplus
+#    width from the bars, and every reset is then cut short or wrapped
+#    with room to spare beside it. The render pass draws the real card
+#    with the line and without it, in the window and in Settings, and
+#    holds the rows to the same place.
 #  * THE RESET. Settings → Usage uses a codex limit reset through
 #    codex's own app-server, and a reset used cannot be undone — nor
 #    tried for real without spending one. Section 3c drives the REAL
@@ -57,7 +65,8 @@
 #   ./run.sh <source-root>       # another checkout
 #   SIPAI_USAGE_LIVE=1 ./run.sh  # + the three real probes, claude's report,
 #                                #   codex's history and protocol (token-free)
-#   USAGE_RENDER=<dir> ./run.sh  # + PNGs of claude's table and codex's year
+#   USAGE_RENDER=<dir> ./run.sh  # + PNGs of claude's table, codex's year and
+#                                #   the card's rows
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 src="${1:-$here/../..}"
@@ -81,7 +90,7 @@ launch="$src/SipAI/Models/AgentLaunchOptions.swift"
   awk -v pat="^enum TomlScalar[ :]" '$0 ~ pat, /^\}/' "$launch"
 } > "$out/Extracted.swift"
 
-for required in "enum CodexAppServerCall" "static func run(binary: String, requests:" \
+for required in "enum CodexAppServerCall" "binary: String, requests:" \
                 "currentDirectory: String? = nil" "enum TomlScalar"; do
   if ! grep -q "$required" "$out/Extracted.swift"; then
     echo "PRE-FIX: '$required' is not in the extracted declarations —"
@@ -90,6 +99,11 @@ for required in "enum CodexAppServerCall" "static func run(binary: String, reque
   fi
 done
 
+if [ ! -f "$src/SipAI/Models/AntigravityUsage.swift" ]; then
+  echo "PRE-FIX: $src/SipAI/Models/AntigravityUsage.swift does not exist —"
+  echo "  the Antigravity CLI's plan usage is not read."
+  exit 1
+fi
 if [ ! -f "$src/SipAI/Models/PlanUsage.swift" ]; then
   echo "PRE-FIX: $src/SipAI/Models/PlanUsage.swift does not exist."
   exit 1
@@ -104,8 +118,11 @@ fi
 
 if ! swiftc -O -o "$out/usage" \
   "$here/Stubs.swift" "$out/Extracted.swift" "$here/main.swift" \
-  "$src/SipAI/Models/PlanUsage.swift" "$src/SipAI/Models/KimiMembership.swift" \
-  "$src/SipAI/Models/CLIStartFailure.swift" 2>"$out/build.log"; then
+  "$src/SipAI/Models/PlanUsage.swift" "$src/SipAI/Models/PlanUsageRowNote.swift" "$src/SipAI/Models/KimiMembership.swift" \
+  "$src/SipAI/Models/AgentAccounts.swift" \
+  "$src/SipAI/Models/UsageMonitor+Homes.swift" "$src/SipAI/Models/AgentHomeAccounts.swift" \
+  "$src/SipAI/Models/AgentHomes.swift" \
+  "$src/SipAI/Models/CLIStartFailure.swift" "$src/SipAI/Models/AntigravityUsage.swift" 2>"$out/build.log"; then
   cat "$out/build.log" >&2
   exit 1
 fi
@@ -114,13 +131,17 @@ set +e
 status=$?
 set -e
 
-# The render pass draws the REAL views, extracted by text from
-# UsagePane.swift — each a column-0 `private struct` closed by a column-0
-# `}` — beside the real PlanUsage.swift and DesignSystem.swift. A bubble
-# under a made-up pointer goes through the shared gate (../SyntheticHover):
-# the pass runs with macOS reporting the cursor visible, so that pointer
-# reaches SwiftUI, and a SKIP is left for any other cause.
+# The render pass draws the REAL views, extracted by text — each a
+# column-0 struct closed by a column-0 `}` — beside the real
+# PlanUsage.swift and DesignSystem.swift: Settings → Usage's own (`private`
+# in UsagePane.swift), and the card the toolbar's window and that section
+# both draw, with its bar (UsagePopover.swift) and the accounts it is
+# handed (AgentAccountDetails.swift). A bubble under a made-up pointer goes
+# through the shared gate (../SyntheticHover): the pass runs with macOS
+# reporting the cursor visible, so that pointer reaches SwiftUI, and a SKIP
+# is left for any other cause.
 pane="$src/SipAI/Views/Settings/UsagePane.swift"
+popover="$src/SipAI/Views/UsagePopover.swift"
 {
   echo "import SwiftUI"
   echo "import AppKit"
@@ -130,6 +151,12 @@ pane="$src/SipAI/Views/Settings/UsagePane.swift"
       | sed 's/^private //'
     echo
   done
+  for decl in "struct PlanUsageCardView" "struct UsageBar"; do
+    awk -v pat="${decl}" 'index($0, pat) == 1 {f=1} f{print} f&&/^\}/{exit}' "$popover"
+    echo
+  done
+  awk -v pat="struct UsageAccounts" 'index($0, pat) == 1 {f=1} f{print} f&&/^\}/{exit}' \
+    "$src/SipAI/Models/AgentAccountDetails.swift"
 } > "$out/UsageViews.swift"
 for required in "struct ClaudeContributingView" "struct CodexHistoryFigures" \
                 "struct TokenActivityCalendar" "struct WidthDrivenHeight"; do
@@ -138,9 +165,20 @@ for required in "struct ClaudeContributingView" "struct CodexHistoryFigures" \
     exit 1
   fi
 done
+for required in "struct PlanUsageCardView" "struct UsageBar" "struct UsageAccounts"; do
+  if ! grep -q "^${required}" "$out/UsageViews.swift"; then
+    echo "PRE-FIX: the usage card's ${required} is not where the render pass reads it."
+    exit 1
+  fi
+done
 if ! swiftc -O -o "$out/render" \
   "$here/Stubs.swift" "$out/Extracted.swift" "$src/SipAI/Models/PlanUsage.swift" \
+  "$src/SipAI/Models/PlanUsageRowNote.swift" \
+  "$src/SipAI/Models/AgentAccounts.swift" \
+  "$src/SipAI/Models/UsageMonitor+Homes.swift" "$src/SipAI/Models/AgentHomeAccounts.swift" \
+  "$src/SipAI/Models/AgentHomes.swift" \
   "$src/SipAI/Models/KimiMembership.swift" "$src/SipAI/Models/CLIStartFailure.swift" \
+  "$src/SipAI/Models/AntigravityUsage.swift" \
   "$src/SipAI/Utilities/DesignSystem.swift" "$out/UsageViews.swift" \
   "$here/../SyntheticHover/SyntheticHover.swift" \
   "$here/Render/main.swift" 2>"$out/render-build.log"; then
@@ -150,7 +188,7 @@ fi
 source "$here/../SyntheticHover/cursor_visible.sh"
 cursor_preload "$out" || { echo "  FAIL cursor_visibility.c did not build" >&2; exit 1; }
 echo ""
-echo "8. Render — claude's table and codex's year, drawn"
+echo "8. Render — claude's table, codex's year and the card's rows, drawn"
 # Bounded: with no window server the process would hang rather than fail.
 # With none, nothing is ever drawn; stopped by the clock once a page has
 # been, the run is a view that hung — a FAIL, never the skip. It sees macOS

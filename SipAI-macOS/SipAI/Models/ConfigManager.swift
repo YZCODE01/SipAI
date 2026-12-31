@@ -151,7 +151,10 @@ struct DisplaySettings {
 
 @MainActor
 final class ConfigManager: ObservableObject {
-    @Published private(set) var raw: [String: Any] = [:]
+    /// The whole of config.json as read. Written by this class and by its
+    /// extensions in files of their own (`ConfigManager+…`), each followed
+    /// by `saveRaw()`; a change left unsaved is lost at the next launch.
+    @Published var raw: [String: Any] = [:]
 
     @Published private(set) var providers: [ProviderConfig] = []
     @Published private(set) var models: [ModelConfig] = []
@@ -354,7 +357,7 @@ final class ConfigManager: ObservableObject {
         return obj
     }
 
-    private func saveRaw() {
+    func saveRaw() {
         SipaiPaths.ensureDataDir()
         guard let data = try? JSONSerialization.data(
                 withJSONObject: raw,
@@ -782,6 +785,7 @@ final class ConfigManager: ObservableObject {
             // A pick for a row no longer offered (codex's Agent, kimi's
             // Always Ask) is what Default runs now, and reads as Default.
             permissionMode: AgentAskingMode.normalized(field("mode")),
+            planAsksUser: prefs["plan_asks_user"] == "1",
             model: field("model"),
             effort: field("effort"),
             fastMode: prefs["fast_mode"] == "1",
@@ -798,6 +802,7 @@ final class ConfigManager: ObservableObject {
         var entry = agents[agentKey] ?? [:]
         var prefs: [String: String] = [:]
         if let mode = options.permissionMode, !mode.isEmpty { prefs["mode"] = mode }
+        if options.planAsksUser { prefs["plan_asks_user"] = "1" }
         if let model = options.model, !model.isEmpty { prefs["model"] = model }
         if let effort = options.effort, !effort.isEmpty { prefs["effort"] = effort }
         if options.fastMode { prefs["fast_mode"] = "1" }
@@ -1022,11 +1027,14 @@ final class ConfigManager: ObservableObject {
     /// A branch carries its parent's Chat only turns: every writer keeps
     /// the records' ids (claude and kimi copy the prefix untouched, a
     /// codex fork inherits its parent's turns by reference), so the
-    /// shared prefix keeps its look in the branch.
-    func copyAgentChatOnlyTurns(from source: String, to sessionId: String) {
+    /// shared prefix keeps its look in the branch. `keeping` narrows them
+    /// for an agent whose handles a branch's own turns can take up again
+    /// (the Antigravity CLI's steps).
+    func copyAgentChatOnlyTurns(from source: String, to sessionId: String,
+                                keeping: ([String]) -> [String] = { $0 }) {
         guard !source.isEmpty, !sessionId.isEmpty else { return }
         var map = (raw["agent_session_chat_only_turns"] as? [String: [String]]) ?? [:]
-        guard let turns = map[source], !turns.isEmpty else { return }
+        guard let turns = map[source].map(keeping), !turns.isEmpty else { return }
         map[sessionId] = turns
         raw["agent_session_chat_only_turns"] = map
         saveRaw(); rebuildDerived()
@@ -1146,8 +1154,11 @@ final class ConfigManager: ObservableObject {
             // A pick for a row no longer offered (codex's Agent, kimi's
             // Always Ask) is what Default runs now, and reads as Default.
             permissionMode: AgentAskingMode.normalized(field("mode")),
+            planAsksUser: prefs["plan_asks_user"] == "1",
             model: alias,
             effort: field("effort"),
+            // Raw, not `field`: "" is Default, an effort to go back to.
+            effortBeforePersistent: prefs["effort_before_persistent"],
             modelFullId: fullId,
             fastMode: prefs["fast_mode"] == "1",
             serviceTier: field("service_tier"),
@@ -1165,8 +1176,11 @@ final class ConfigManager: ObservableObject {
         var map = (raw["agent_session_launch_prefs"] as? [String: [String: String]]) ?? [:]
         var prefs: [String: String] = [:]
         if let mode = options.permissionMode, !mode.isEmpty { prefs["mode"] = mode }
+        if options.planAsksUser { prefs["plan_asks_user"] = "1" }
         if let model = options.model, !model.isEmpty { prefs["model"] = model }
         if let effort = options.effort, !effort.isEmpty { prefs["effort"] = effort }
+        // The session's alone: never in the agent's starting picks.
+        if let before = options.effortBeforePersistent { prefs["effort_before_persistent"] = before }
         if let fullId = options.modelFullId, !fullId.isEmpty {
             prefs["model_full_id"] = fullId
         }

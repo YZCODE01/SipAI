@@ -58,6 +58,7 @@ you compile to run locally never offers itself updates, on purpose.
 - [Agent sessions](#agent-sessions)
 - [Codex](#codex)
 - [Kimi Code](#kimi-code)
+- [Antigravity CLI](#antigravity-cli)
 - [Skills](#skills)
 - [Scheduled tasks](#scheduled-tasks)
 - [Settings](#settings)
@@ -74,8 +75,8 @@ you compile to run locally never offers itself updates, on purpose.
 |---|---|
 | **macOS** | 15 (Sequoia) or later — the transcript relies on `ScrollPosition` and `onScrollGeometryChange` |
 | **Xcode** | 16 or later (Swift 5 language mode), to build from source |
-| **For chats** | An API key from any supported provider. A local server (Ollama, LM Studio, vLLM, …) works too — add it through **Custom (name & URL)** with its base URL |
-| **For agent sessions** | [Claude Code](https://docs.anthropic.com/claude/docs/claude-code), [Codex](https://developers.openai.com/codex/cli) and / or [Kimi Code](https://github.com/MoonshotAI/kimi-code). **Settings → Agent Initialization** installs each with its vendor's own installer (for Codex, OpenAI's release package) and signs it in — no npm, node or Homebrew needed — or install one in Terminal (`curl -fsSL https://claude.ai/install.sh \| bash`, `npm install -g @openai/codex`, `curl -fsSL https://code.kimi.com/kimi-code/install.sh \| bash`). Any one of them, signed in, is driven fully from inside the app |
+| **For chats** | An API key from any supported provider. A local server (Ollama, LM Studio, vLLM, …) works too — add it through **Custom (name & URL)** with its base URL; one reached by plain `http://` needs no key |
+| **For agent sessions** | [Claude Code](https://docs.anthropic.com/claude/docs/claude-code), [Codex](https://developers.openai.com/codex/cli), [Kimi Code](https://github.com/MoonshotAI/kimi-code) and / or Google's [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli). **Settings → Agent Initialization** installs each with its vendor's own installer (for Codex, OpenAI's release package) and signs it in — no npm, node or Homebrew needed — or install one in Terminal (`curl -fsSL https://claude.ai/install.sh \| bash`, `npm install -g @openai/codex`, `curl -fsSL https://code.kimi.com/kimi-code/install.sh \| bash`, `curl -fsSL https://antigravity.google/cli/install.sh \| bash`). Any one of them, signed in, is driven fully from inside the app |
 
 You need at least one of the last two.
 
@@ -162,7 +163,8 @@ main window, which explains itself from there:
   the model list says the same and points anyone who would rather use a
   subscription at an agent session's **Chat only** mode. The line
   disappears the moment a model exists.
-- The sidebar lists an agent (Claude Code, Codex, Kimi Code) only when
+- The sidebar lists an agent (Claude Code, Codex, Kimi Code, the
+  Antigravity CLI) only when
   its command-line tool is **installed and signed in**. Until every
   supported agent is, an **ADD AGENTS** row (or **ADD MORE AGENTS** once
   some are) at the bottom of the sidebar opens **Settings → Agent
@@ -220,7 +222,8 @@ picker, or in **Settings → Chat Settings**.
 - **Sections appear when they're relevant.** The local-files section
   exists only once a dedicated folder is configured, and takes that
   folder's own name; an agent's section — **Claude Code**, **Codex**,
-  **Kimi Code** — appears only while its command-line tool is installed
+  **Kimi Code**, **Antigravity CLI** — appears only while its command-line
+  tool is installed
   and signed in, and not hidden in **Settings → Agent Initialization**.
 
 The centre pane shows exactly one thing at a time, and switching never
@@ -239,15 +242,19 @@ session or task used.
 
 **Plan usage, one click away.** When any agent tool on the Mac is
 signed in to a plan — a Claude subscription, a ChatGPT plan for Codex,
-a Kimi Code membership — a T icon appears beside the toolbar magnifier.
+a Kimi Code membership, a Google account for the Antigravity CLI — a T
+icon appears beside the toolbar magnifier.
 Click it and each plan reports itself: the current 5-hour session and
-weekly windows for Claude Code (plus the usage-credits budget, once
-that has ever been switched on), the weekly and per-model limits and
-any free limit resets for Codex, and the 5-hour and monthly limits for
+weekly windows for Claude Code (a weekly window with the day of its week
+under it — "Day 5 of 7" — where Claude Code says it; plus the usage-credits
+budget, once that has ever been switched on), the weekly and per-model limits and
+any free limit resets for Codex, the 5-hour and monthly limits for
 Kimi Code (a weekly one too on older plans; the monthly one split between
-Kimi and Kimi Code), plus any Extra Usage wallet — each with a bar, how
-much is used and when it resets; the Kimi Code card names the membership
-as Kimi does. The
+Kimi and Kimi Code), plus any Extra Usage wallet, and the weekly and
+5-hour limits of each group of models for the Antigravity CLI — each
+with a bar, how much is used (how much is left for the Antigravity CLI,
+as agy itself says it) and when it resets; the Kimi Code card names the
+membership as Kimi does. The
 figures are fetched when the window opens — by the tool itself, as its
 own process, with its own login; SipAI never sees a login token — and the
 footer says how old they are; the arrow beside it asks again. **Learn
@@ -256,7 +263,9 @@ figures with more of what each tool reports — Claude Code's own account of
 what is using your limits on this Mac, laid out as a table; Codex's
 credits, workspace spend cap, limit resets, its lifetime, peak-day and
 streak figures and a year of token activity, a square a day (point at one
-for its exact token count) — and a link to each tool's own usage page.
+for its exact token count); the Antigravity CLI's own account of how its
+limits work, which models each group holds, and its credits — and a link
+to each tool's own usage page, where it has one.
 A free Codex limit reset can be used there, through Codex's app server,
 once you confirm it in Codex's own words; using one cannot be undone.
 Agents running on an API key are not listed in the window, because no
@@ -319,10 +328,11 @@ A chat talks directly to a model over your API key.
   `mailto` are opened — a model's reply, a note or an agent's tool result
   can put any address behind any words, and the rest of what macOS would
   accept there opens applications rather than pages. A link to a file on
-  your Mac (Codex writes one for every file it mentions) is SipAI's own:
-  it shows the file's path after its words — relative to the session's
-  folder when it is inside it — and a click opens a document in its
-  usual app, shows anything that would run (an app, a script, an
+  your Mac (Codex writes one for every file it mentions, and a `file://`
+  address is read the same way) is SipAI's own: it shows the file's path
+  after its words — relative to the session's folder when it is inside
+  it, with the line or lines it points at — and a click opens a document
+  in its usual app, shows anything that would run (an app, a script, an
   installer) in Finder instead, and opens a folder in Finder; a file
   that isn't there is greyed out.
 - **The input card** holds everything: the text box (Enter sends,
@@ -343,7 +353,9 @@ A chat talks directly to a model over your API key.
 - **Replies arrive complete**, not streamed — the app shows a "Sipping…"
   indicator with a running clock while it waits, and Stop cancels. A
   reply cut short by the model's output limit is flagged ("Response may
-  be incomplete") rather than left looking whole.
+  be incomplete") rather than left looking whole. A message a Claude model
+  declines says so, with Anthropic's explanation where it gives one; what
+  the model had written by then is not shown as an answer.
 - **Assistant messages are headed by the model id and how long the reply
   took**; your own messages name their attachments.
 - **Long chats open on the newest messages** — 40 at a time, with a
@@ -407,15 +419,15 @@ of your chat models, so the notebook button needs one configured.
 
 ## Agent sessions
 
-An agent session is the Claude Code, Codex or Kimi Code CLI running on
-your Mac, driven from a SwiftUI window instead of a terminal.
+An agent session is the Claude Code, Codex, Kimi Code or Antigravity CLI
+running on your Mac, driven from a SwiftUI window instead of a terminal.
 
 With `claude` on your `PATH` **and signed in**, the **Claude Code**
 sidebar section lists every session under `~/.claude/projects/` plus the
 scheduled tasks under `~/.claude/scheduled-tasks/`, and **+ New session**
 starts a fresh one (grouped by Custom, that row is **+ New group**, and a
-session starts from its group's **+**). `codex` and `kimi` get their own sections on the same
-terms. An agent that is not installed, not signed in, or unticked in
+session starts from its group's **+**). `codex`, `kimi` and `agy` get their own sections on the
+same terms. An agent that is not installed, not signed in, or unticked in
 **Settings → Agent Initialization** lists nothing at all — no section, no search
 results, no usage figures, and its scheduled tasks pause; the sessions
 stay in the CLI's own store and come back the moment the agent is listed
@@ -428,8 +440,9 @@ No CLI's interactive TUI is embedded. Each is driven through its print
 mode or its own protocol server — `claude -p --output-format
 stream-json`; `codex app-server`, the front end Codex's own apps use (and
 `codex exec --json` for Chat only and an older Codex); `kimi acp` and
-`kimi --prompt --output-format stream-json` — and SipAI renders the event
-stream itself, which is what makes inline approvals, live transcripts and
+`kimi --prompt --output-format stream-json`; `agy acp`, the front end
+the Antigravity CLI offers editors — and SipAI renders the event stream
+itself, which is what makes inline approvals, live transcripts and
 in-app scheduling possible.
 
 ### The transcript
@@ -482,20 +495,26 @@ already visited is instant, because parsed transcripts are cached.
 
 ### Live streaming, wherever the turn came from
 
-- **Turns you start here** stream in line by line, for all three agents,
+- **Turns you start here** stream in line by line, for every agent,
   because SipAI runs the agent behind a pty and reads it on a background
   queue.
-- **Turns started elsewhere** — a `claude`, `codex` or `kimi` in
+- **Turns started elsewhere** — a `claude`, `codex`, `kimi` or `agy` in
   Terminal, another app, a Claude Desktop scheduled run — stream in too,
   for any session you have opened in SipAI since launching it. SipAI
   follows the session's own file (Claude Code's JSONL, a Codex rollout, a
-  Kimi wire), batching and coalescing updates so a fast external turn
+  Kimi wire, an Antigravity CLI transcript), batching and coalescing updates so a fast external turn
   can't wedge the window, and the sidebar row shows the session as live
   while it works.
-- **A dropped connection is retried, not abandoned**: Codex and Kimi
-  Code retry by themselves, behind a single notice row in their own
-  words that the next attempt replaces (Kimi Code 2.6.1 no longer says
-  when it retries, so its turn shows no such row). When the agent gives
+- **A dropped connection is retried, not abandoned**: Codex, Kimi Code
+  and the Antigravity CLI retry by themselves, behind a single notice row
+  in their own words that the next attempt replaces (Kimi Code's row
+  comes from its own output in Never Ask, and in Default and its asking
+  modes from Kimi Code 2.9 on, which numbers the attempt but not how many
+  it will make — "Retrying (attempt 2) · …"; a new Kimi session's first
+  Chat only message shows none; the
+  Antigravity CLI's row is its terminal's own line without the countdown,
+  "Model unavailable (attempt 2), retrying", while Google refuses a
+  request for want of capacity or quota). When the agent gives
   up, the turn ends on its own error — and a Kimi Code session shows it
   again when you reopen it. After five minutes of total
   silence, a "No output from \<agent\> yet" row appears with the agent's
@@ -505,28 +524,27 @@ already visited is instant, because parsed transcripts are cached.
 
 ### Reading a session's state
 
-In the sidebar, a session that is doing something shows a signal — a
-dot in place of its icon, or a badge after its name:
+In the sidebar, a session that is doing something, or needs you, shows a
+sign in place of its icon:
 
-| Signal | Meaning |
+| Sign | Meaning |
 |---|---|
+| orange raised hand | waiting for you — a question to answer, a tool call to approve, or a plan to review. It takes the pulsing dot's place until you answer |
 | pulsing orange dot | a turn is running — started here, or by another terminal |
 | steady blue dot | the run finished while you were elsewhere, and you have not opened the session since |
-| yellow badge | waiting for you — a tool call to approve, a plan to review, or a question to answer |
-| both | mid-turn *and* waiting on you |
 
-A group you have folded shows the dots after its name for the sessions
-it hides — the pulsing orange dot while one is running, the steady blue
-dot while one has an unopened finished run, both side by side when both
-are true — and so does an agent's section header while the whole
-section is collapsed. A scheduled task's row shows them after its name
-for its runs, folded or not. The steady dot goes when you open the
-session, and survives quitting SipAI. A session you are looking at when
-its run ends gets none, and neither does a run you stopped yourself.
-A scheduled task's runs are read one by one, as each is opened — its
-row keeps the steady dot while any of them is unopened. A turn run in a
-terminal lights the dot for Claude Code, Codex and Kimi Code alike,
-for any session you have opened in SipAI since launching it.
+A group you have folded shows the same signs after its name for the
+sessions it hides — the hand while one is waiting for you, the pulsing
+orange dot while one is running, the steady blue dot while one has an
+unopened finished run, side by side when more than one is true — and so
+does an agent's section header while the whole section is collapsed. A
+scheduled task's row shows them after its name for its runs, folded or
+not. The steady dot goes when you open the session, and survives quitting
+SipAI. A session you are looking at when its run ends gets none, and
+neither does a run you stopped yourself. A scheduled task's runs are read
+one by one, as each is opened — its row keeps the steady dot while any of
+them is unopened. A turn run in a terminal lights the dot for every agent
+alike, for any session you have opened in SipAI since launching it.
 
 The same moments are said beside the logo at the top of the sidebar,
 in a sky-blue bubble in place of the SipAI name: a session waiting for
@@ -557,7 +575,10 @@ before the command finishes. With Claude Code (2.1.309 or newer) and
 Kimi Code the turn then stays open until the task ends and the agent has
 reported on it: the composer's clock keeps counting, Stop stays, and a
 message you send meanwhile waits above the message box for the turn to
-end. Under the answer a line names the task the agent is waiting for, and
+end. Claude Code gives a background command two hours, by Anthropic's own
+account, then stops it and reports that it did — so a development server
+ends there rather than when you close it. Under the answer a line names
+the task the agent is waiting for, and
 a short notice in the agent's own words says when a task finished or was
 stopped — the same notice a reopened session shows. A Claude Code Monitor
 watch reports every line the watched command prints; a reopened session
@@ -586,19 +607,21 @@ the message is drawn in the transcript where the agent's own record puts
 it, the moment the agent takes it. Left alone, it goes as the next
 message when the turn ends; × puts it back in the message box, with any
 files it carries, so you can change it; and after Stop nothing is sent
-by itself. Claude Code (2.1.310 or newer, through its stream-json input)
-and Codex (its app-server's `turn/steer`, every mode but Chat only) take
-a steered message; a message that opens with a command or loads a skill
-waits for the turn's end, as does every message to Kimi Code, which
-takes none mid-turn.
+by itself. Claude Code (2.1.310 or newer, through its stream-json input),
+Codex (its app-server's `turn/steer`, every mode but Chat only) and the
+Antigravity CLI (a second prompt to its `agy acp`, which agy takes into
+the turn and records as a message of its own, drawn where it took it)
+take a steered message; a message that opens with a command or loads a
+skill waits for the turn's end, as does every message to Kimi Code,
+which takes none mid-turn.
 
 **`!` commands, and the tools' cloud sessions.** A line that starts
 with `!` is your own shell command, run as each tool's terminal runs one:
 directly — no model, no approval, no sandbox — with its output joining
 the conversation. That is how each tool's cloud commands work here, as
 in its own terminal: `!claude -p "…" --cloud <session id>` messages a
-Claude Code cloud session, and `!codex cloud list` and `!codex cloud
-exec --env <environment> "…"` reach Codex Cloud. SipAI builds no cloud
+Claude Code cloud session, and `!codex exec --cloud --env <environment>
+"…"` runs a task on Codex Cloud (Codex 0.175.0+). SipAI builds no cloud
 features of its own. A new Claude Code cloud session (`claude --cloud
 "…"`) needs a terminal window, which no tool's `!` gives it; start it in
 Terminal, the Claude app or claude.ai/code. Claude Code's screen commands
@@ -637,33 +660,46 @@ this send will run*, then reports on it:
   turns orange once one is chosen. See [Skills](#skills).
 - **Permission mode, model and effort** apply per send, and each agent
   gets its own vocabulary in those chips — see [the table
-  below](#how-the-three-agents-differ). Leave model or effort at
+  below](#how-the-agents-differ). Leave model or effort at
   *default* and no flag is sent at all. The mode chip's **Default** is
   each tool's own default setting: Claude Code's from its settings,
   Codex's own default for the folder (asked of Codex on every turn, so it
-  stops for approval on cards where Codex's own app would), and the
-  default mode in Kimi Code's config. For Claude Code, the model menu
+  stops for approval on cards where Codex's own app would), the
+  default mode in Kimi Code's config, and the mode the Antigravity CLI
+  opens a conversation in. For Claude Code, the model menu
   lists one row per model alias, named by the model the installed CLI
-  runs it as — read from the CLI's own model table, so updating Claude
-  Code renames the rows at once — and an **Other models** section
+  says it runs it as, so updating Claude Code renames the rows at once —
+  and an **Other models** section
   beneath them with the previous version of each family this Mac has
   run, while the installed CLI still offers it — pick one to pin a
   session to it. The Default row names what a send with no
   model flag actually runs: claude's own configuration (`ANTHROPIC_MODEL`
-  or the `model` key in its settings files) when that sets one.
+  or the `model` key in its settings files) when that sets one, else the
+  model Claude Code starts on for your account.
+  When a model's safeguards flag a message, Claude Code moves the session
+  to another model by itself (from Fable to Opus 4.8, say) and keeps it
+  for the rest of the session, as in its own terminal: the transcript
+  shows Claude Code's notice where it happened, the chip names the model
+  Claude Code now runs, and later messages stay on it — SipAI leaves the
+  model to Claude Code instead of naming yours again, which would send
+  each message back to the model that refused. Pick a model in the menu,
+  the same one included, to go back to choosing it yourself. A partial
+  reply Claude Code takes back after a refusal leaves the screen too.
 - **Chat only** is the first override in the mode chip, on every
-  agent: a turn sent under it carries none of the agent's file or
+  agent: a turn sent under it can use none of the agent's file or
   command tools and no MCP servers (Codex keeps any you added to its own
   config), so the agent can't read, search or change files or run
   commands — but, like a chat app, it can still look things up on the
   web when a question needs current information. It answers in the
-  *same* session, for far less than an agent turn, and the next send in
-  any other row continues the conversation with the tools back. Use it to
+  *same* session, and the next send in any other row continues the
+  conversation with the tools back. On Claude Code and Codex it costs far
+  less than an agent turn; Kimi Code's and the Antigravity CLI's models
+  are still told about the tools, and one they try is refused. Use it to
   talk a plan through, then switch the chip and ask for the
   implementation in the same window. It draws on whatever the tool is
   signed in to, and the chip's hover says which: your Claude plan, your
-  Codex limits, your Kimi Code membership — or the API key, billed per
-  token. While it is on, a file you attach travels inside the message,
+  Codex limits, your Kimi Code membership, the Antigravity CLI's limits
+  on your Google account — or the API key, billed per token. While it is on, a file you attach travels inside the message,
   since the agent has no tool to open it with — text files and PDF text
   in the message itself, an image through the tool's own image input (a
   Kimi Code session that already exists takes none); a folder can't be
@@ -681,16 +717,18 @@ this send will run*, then reports on it:
   such thing). The folder stays what it was: CLAUDE.md / AGENTS.md from it still
   load, and the next agent turn edits there. The row is offered only
   where the installed CLI is recent enough to honour it (Claude Code
-  with `--tools`, Codex 0.155.1+, Kimi Code 2.0.1+); in the moments
+  with `--tools`, Codex 0.155.1+, Kimi Code 2.0.1+, the Antigravity CLI
+  1.5.14+, which needs a small plugin SipAI adds to it — see
+  [Antigravity CLI](#antigravity-cli)); in the moments
   before SipAI has read that, Send waits rather than sending a Chat only
   message as an agent turn. A scheduled task can run Chat only too,
   picked on its card; such a run loads no skills.
 - **Non-stop** is a switch at the bottom of the mode menu, for an agent
-  that can ask: Claude Code, Kimi Code on Default and in its asking
+  that can ask: Claude Code, the Antigravity CLI, Kimi Code on Default and in its asking
   modes (not where Kimi's own default is Never Ask, in which Kimi asks
-  nothing), and Codex on Default and in Plan (on Default an MCP server's
-  form can stop a Codex turn — see [When an MCP server
-  asks](#when-an-mcp-server-asks)). Off —
+  nothing), and Codex on Default, in Ask for approval and in Plan (outside
+  Plan it is an MCP server's form that can stop a Codex turn — see [When
+  an MCP server asks](#when-an-mcp-server-asks)). Off —
   the default — a question the agent asks in the middle of a turn is
   shown to you and the turn waits for your answer (see
   [Questions](#questions)). On, the agent chooses what it judges best
@@ -700,14 +738,16 @@ this send will run*, then reports on it:
   Code is told "choose what you judge best, say what you chose, and
   carry on"; Kimi Code's question is dismissed, and Kimi decides for
   itself; Codex's goes unanswered, and Codex goes on with the option it
-  recommends; an MCP server's form, yes-or-no or link is declined. A small forward mark on the chip shows it is on, and
+  recommends; the Antigravity CLI's is answered as skipped, in agy's own
+  words, and agy carries on; an MCP server's form, yes-or-no or link is declined. A small forward mark on the chip shows it is on, and
   turning it on while a question is on screen answers that one too. In a
   mode that cannot ask, the switch is shown greyed with a line saying
   so. Nothing turns it on but you: a scheduled task runs Non-stop only
   when its card's **Non-stop** box is ticked.
 - **Fast mode** is a switch at the bottom of the model menu, for the
   agents that have one. Claude Code's is offered on the models the
-  installed CLI gives it to. On a Claude plan it is paid only from usage
+  installed CLI gives it to, but not on Opus 4.8, which Anthropic no
+  longer runs in fast mode. On a Claude plan it is paid only from usage
   credits — never from the plan's 5-hour and weekly limits, so those
   resetting does not bring it back — and the switch says so in both of
   its states, with a second line when something is in the way (credits
@@ -761,26 +801,47 @@ this send will run*, then reports on it:
   card waits for you (a permission, a plan, a question — the turn is
   waiting, not working), and freezes on that turn's total when it lands,
   so the composer always answers "how long?" without a ticking row in
-  the transcript.
+  the transcript. A session you open again — after a relaunch, say —
+  shows its last turn's time as the agent recorded it, a background
+  task's report included. The Antigravity CLI records no turn's length,
+  so its sessions show one once a turn has run in SipAI.
 - **Context usage** ("39%") is how full the session's context window is
   on the newest call — the same figure the agent's own terminal shows —
   with the exact numbers on hover. It is a gauge, not a running total:
   it falls when the agent compacts the conversation to make room, and
   the transcript shows a **Conversation compacted** row when that
   happens (with the before-and-after sizes where the agent records
-  them). Near the end of a long Claude Code session, a project file
-  such as CLAUDE.md that changed since your last message is attached
-  again whole, and Claude Code can refuse the message with "Prompt is
-  too long" instead of compacting first; SipAI then sends the message
-  once more, and Claude Code compacts the conversation and answers. The
-  transcript shows the notice and your message a second time, as Claude
-  Code records them.
+  them). Claude Code compacts a conversation before it outgrows the
+  model. With its auto-compact turned off — or, near the end of a long
+  session, in version 2.1.310 or older — it can refuse a message with
+  "Prompt is too long" instead. If nothing has run yet, SipAI sends the
+  message once more, and an older Claude Code compacts the conversation
+  and answers; with auto-compact off it refuses again, and `/compact`
+  makes the room. The transcript shows the notice and your message a
+  second time, as Claude Code records them.
   When the model's window isn't known the chip shows the token
   count instead. Every agent has one; hide it in Settings → Display.
   On a Codex session the hover carries a **?** — Codex runs models
   OpenAI advertises at 1,050,000 tokens with a default window of 258,400
   usable, about a quarter, and the glyph opens the Help question that
   explains why and lets you raise it.
+  On a Claude Code session the chip divides by the window Claude Code
+  works within and compacts at — its **auto-compact window**, a setting
+  of its own for each model, which on most current 1M-token models is
+  near 400,000 tokens by Claude Code's own automatic setting — as Claude
+  Code's own `/context` does, so the chip shows how close Claude Code
+  is to compacting. SipAI asks Claude Code for that window during each
+  message (Claude Code 2.1.335 or later), without a request to the
+  model. The hover carries a **?** here too: the Help question lists the
+  window, where Claude Code compacts and who set it for each model you
+  use — and, in Claude Code's own words, for each model it offers that
+  you have not sent a message to yet, read with its `/autocompact`
+  without a message — and per model a button — **Use the whole window**,
+  or **Back to automatic** — that changes it through Claude Code's own
+  `/autocompact` command, run in the folder where you last used the
+  model. The change holds in Claude Code's own terminal as well; where
+  that folder's own Claude Code settings set the window, they still
+  decide it there, and Claude Code says so under the row.
 - **A scheduled run's** transcript carries a read-only tag with the time
   the run finished.
 - **The send button becomes Stop** whenever a turn is in flight — for
@@ -790,27 +851,27 @@ this send will run*, then reports on it:
   Kimi Code turn — Stop is shown disabled rather than swapped for a grey
   arrow: that turn stops where it started.
 
-### How the three agents differ
+### How the agents differ
 
-Everything above is common to all three. These are the differences:
+Everything above is common to every agent. These are the differences:
 
-| | Claude Code | Codex | Kimi Code |
-|---|---|---|---|
-| Permission chip | **Default** (Claude Code's own default setting) and its permission modes (`bypassPermissions` … `plan`) | **Default** (Codex's own default setting), **Plan**, and the sandbox modes Workspace Write, Read Only, Full Access — all through Codex's own front end on Codex 0.159.3+ | **Default** (Kimi's own default setting, through Kimi's own front end on Kimi Code 2.1.1+), and Kimi's own **Ask When Needed**, **Never Ask** (the headless run) and **Plan** |
-| Chat only | `--tools WebSearch,WebFetch` (pre-approved for the turn), an empty strict MCP config and a plain-assistant system prompt on that turn, plus `--thinking-display summarized` where the installed claude takes it (headless claude otherwise returns its thinking empty); bills what claude is signed in to — your Claude plan, or the API key | the feature switches off as `-c` overrides with web search left live, read-only/never, readable reasoning summaries (`model_reasoning_summary="detailed"`), and the persona on resumed turns only (a thread is never *born* with it); bills what codex is signed in to — your Codex limits, or the API key | the session's own `tool-policy/state.json`, naming every tool but the web lookups, written for the turn and restored after; a new session's first Chat only message goes through kimi's local server and arrives all at once; its thinking is read off the session's wire, the only place kimi records it; bills what kimi is signed in to — your Kimi Code membership, or the API key |
-| Mid-turn approvals | inline Allow / Deny cards, and an MCP server's forms and links | in Default and Plan, cards in Codex's own words wherever Codex asks, Plan's questions, the questions Codex asks without stopping, and an MCP server's forms, links and tool approvals; none in the sandbox modes, where the sandbox decides up front (the questions Codex asks without stopping still arrive there) | in Default and its asking modes, cards with Kimi's own answers, its plan reviews and its questions; none in Never Ask, which approves its own tool calls |
-| Model chip | aliases named by what the installed CLI resolves them to, read from its own model table; **Other models** for the previous version of each family this Mac has run; the Default row reads claude's own settings | literal Codex model ids, from its catalog (refreshed through Codex itself), your config and recent sessions | aliases from kimi's `config.toml`; a model Moonshot refused for your plan is marked on its row |
-| Effort chip | the levels `claude --help` lists (`low` … `max`), per model from the installed CLI's own model table: Haiku takes none, so no chip is shown; Opus 4.6 and Sonnet 4.6 offer Max but not XHigh | per model, from the same sources as the model list | per model, when the model declares any; delivered as an environment variable |
-| Fast mode | a switch in the model menu, for the models the installed CLI marks for it, paid only from usage credits on a Claude plan; the chip shows whether replies actually ran fast | a switch in the model menu for each speed — Fast, and Ultrafast when Codex offers it to your account — greyed out on a model without it; off pins standard, and until flipped they follow your config and the model's own default; any message can change it, except in Chat only, where a session keeps the speed it started at; the chip shows when Codex ran a message at standard speed anyway | none (a high-speed model instead, in the model menu when your config lists it) |
-| Context usage | live, from each assistant message, over the window claude's own binary states for the model | the rollout's newest usage record, refreshed as the turn runs, over the window Codex enforces (`model_context_window` honoured) | the wire's newest usage record, refreshed as the turn runs, over the model's `max_context_size` |
-| Watching a turn started elsewhere | live, for a session opened in SipAI | live, the same — Codex's own lock on the session tells a turn still running from one whose process died | live, the same — a running `kimi` in the session's folder tells the two apart |
-| Slash commands | resolved by the CLI itself (`/mcp`, `/model`, `/context`), and the answer is kept with the session | `/compact` and `/review` run as in Codex's own terminal, through its app-server (`/review` opens Codex's review picker: a base branch, uncommitted changes, a commit, or your own instructions); any other is sent to the model as an ordinary message, and the composer says so before you do | in Default and its asking modes, answered by Kimi itself (`/status`, `/usage`, `/help`; `/compact` runs to its end) — shown, not kept; in Never Ask, sent to the model, and the composer says so |
-| `!` commands | claude's own headless message for them runs the command line Claude Code's terminal builds — your shell with your aliases and functions, no input, the folder kept between `!` commands (Claude Code 2.1.310+) — then claude is handed the two rows its terminal writes and answers the output, unless `respondToBashCommands` is off; long output goes in claude's own preview-and-file form | its app-server's `thread/shellCommand` (Codex 0.165.0+): a turn of Codex's own, outside the sandbox, no model request; Codex reads it with your next message | sent to the model as an ordinary message — Kimi offers apps no way to run one; the composer says so before you send. A `!` run in Kimi's own terminal is drawn as one |
-| Editing a message in place | yes — the edit's turn resumes at the message above it | yes — Codex reverts the session itself (0.162.1 or later) | yes — Kimi's own undo (2.2.0 or later) |
-| Branching a session | yes — a new transcript beside the original | yes — a fork Codex itself makes and lists | yes — a session in Kimi's own fork format |
-| Plan usage | the 5-hour and weekly windows, from claude's own `/usage` answer, and in Settings → Usage its own account of what is using them; usage credits from its cache | the weekly window, per-model limits and free resets, over Codex's app server, and in Settings → Usage its credits, spend cap and token history; a free reset can be used there | the 5-hour and monthly limits (a weekly one too on older plans; the monthly one split between Kimi and Kimi Code), the Extra Usage wallet and the membership's name, over `kimi web`'s own usage route (a Kimi Code membership login; an API-key provider reports none) |
-| Listed when | installed and signed in — the login in `~/.claude.json`, or an API key in claude's environment or settings — and not hidden | installed and signed in (`~/.codex/auth.json`), and not hidden | installed and signed in — a membership login, or an API-key provider in `config.toml` — and not hidden |
-| Scheduled tasks | yes | yes | yes |
+| | Claude Code | Codex | Kimi Code | Antigravity CLI |
+|---|---|---|---|---|
+| Permission chip | **Default** (Claude Code's own default setting) and its permission modes (`bypassPermissions` … `plan`) | **Default** (Codex's own default setting), **Ask for approval** (Codex 0.180+), **Plan**, and the sandbox modes Workspace Write, Read Only, Full Access — all through Codex's own front end on Codex 0.159.3+ | **Default** (Kimi's own default setting, through Kimi's own front end on Kimi Code 2.1.1+), and Kimi's own **Ask When Needed**, **Never Ask** (the headless run) and **Plan** | **Default** (what agy opens a conversation in), and agy's own **Accept edits**, **Auto** (where your account has it), **Plan** and **Skip permissions** — every mode through agy's own front end, `agy acp` (Antigravity CLI 1.5.9+) |
+| Chat only | `--tools WebSearch,WebFetch` (pre-approved for the turn), an empty strict MCP config and a plain-assistant system prompt on that turn, plus `--thinking-display summarized` where the installed claude takes it (headless claude otherwise returns its thinking empty); bills what claude is signed in to — your Claude plan, or the API key | the feature switches off as `-c` overrides with web search left live, read-only/never, readable reasoning summaries (`model_reasoning_summary="detailed"`), and the persona on resumed turns only (a thread is never *born* with it); bills what codex is signed in to — your Codex limits, or the API key | the session's own `tool-policy/state.json`, naming every tool but the web lookups (an MCP server's by pattern), written for the turn and restored after — Kimi refuses a call to one; a new session's first Chat only message goes through kimi's local server and arrives all at once; its thinking is read off the session's wire, the only place kimi records it; bills what kimi is signed in to — your Kimi Code membership, or the API key | every tool but `search_web` refused by a `PreToolUse` hook in a plugin SipAI adds to agy (asked first), keyed on a variable set on that message's `agy acp` alone — agy's tools stay in the model's list, and its own prompt stays; an image goes as the prompt's image block; uses the Antigravity CLI's limits on your Google account |
+| Mid-turn approvals | inline Allow / Deny cards, and an MCP server's forms and links | in Default, Ask for approval and Plan, cards in Codex's own words wherever Codex asks you (from 0.180 its own reviewer may answer instead on Default and in Plan, and a line says what it refused), Plan's questions, the questions Codex asks without stopping, and an MCP server's forms, links and tool approvals; none in the sandbox modes, where the sandbox decides up front (the questions Codex asks without stopping still arrive there) | in Default and its asking modes, cards with Kimi's own answers, its plan reviews and its questions; none in Never Ask, which approves its own tool calls | Allow / Deny cards in agy's own words, before a command or an edit it asks about; none in Skip permissions. A question agy asks is a card, its answer agy's answer to the question (Non-stop answers it as skipped); a plan in Plan is answered by replying — agy sends no card for it |
+| Model chip | aliases named by what the installed CLI says it resolves them to; **Other models** for the previous version of each family this Mac has run; the Default row reads claude's own settings, else the model claude says it starts on; after Claude Code moves a session to another model on a safeguards refusal, the chip names that model until you pick one | literal Codex model ids, from its catalog (refreshed through Codex itself), your config and recent sessions | aliases from kimi's `config.toml`; a model Moonshot refused for your plan is marked on its row | the models agy offers your account, under its own names, as it said when a conversation last opened — asked once before your first message from a conversation agy keeps, Default alone where it keeps none |
+| Effort chip | the levels `claude --help` lists (`low` … `max`), per model as the installed CLI states them: Haiku 4.5 takes none, so no chip is shown; Opus 4.6 and Sonnet 4.6 offer Max but not XHigh | per model, from the same sources as the model list — Persistent (`∞`) where Codex offers it, never in Chat only | per model, when the model declares any; delivered as an environment variable | agy's thinking levels, per model, as agy offered them for that model; no chip until it has; Default names the level agy runs that model at |
+| Fast mode | a switch in the model menu, for the models the installed CLI marks for it (not Opus 4.8, which Anthropic no longer runs in fast mode), paid only from usage credits on a Claude plan; the chip shows whether replies actually ran fast | a switch in the model menu for each speed — Fast, and Ultrafast when Codex offers it to your account — greyed out on a model without it; off pins standard, and until flipped they follow your config and the model's own default; any message can change it, except in Chat only, where a session keeps the speed it started at; the chip shows when Codex ran a message at standard speed anyway | none (a high-speed model instead, in the model menu when your config lists it) | none |
+| Context usage | live, from each assistant message, over the window Claude Code says it works within for the model — its auto-compact window (Claude Code 2.1.335 or later), else the model's whole window, as Claude Code stated it on an earlier turn or lists it in its program | the rollout's newest usage record, refreshed as the turn runs, over the window Codex enforces (`model_context_window` honoured) | the wire's newest usage record, refreshed as the turn runs, over the model's `max_context_size` | agy's own figure, refreshed as the turn runs — the newest request's tokens, the reply's included, as agy counts them — over the window agy states for the model |
+| Watching a turn started elsewhere | live, for a session opened in SipAI | live, the same — Codex's own lock on the session tells a turn still running from one whose process died | live, the same — a running `kimi` in the session's folder tells the two apart | live, the same — the transcript says a turn started, agy's own index that it ended |
+| Slash commands | resolved by the CLI itself (`/mcp`, `/model`, `/context`), and the answer is kept with the session | `/compact` and `/review` run as in Codex's own terminal, through its app-server (`/review` opens Codex's review picker: a base branch, uncommitted changes, a commit, or your own instructions), and `/persistent` turns Persistent mode on or off where the model offers it; any other is sent to the model as an ordinary message, and the composer says so before you do | in Default and its asking modes, answered by Kimi itself (`/status`, `/usage`, `/help`; `/compact` runs to its end) — shown, not kept; in Never Ask, sent to the model, and the composer says so | sent to agy as you typed them; agy runs its own (`/compact` compacts the conversation, drawn as a **Conversation compacted** row) and answers `/usage` itself (1.5.31 or later) — shown, not kept |
+| `!` commands | claude's own headless message for them runs the command line Claude Code's terminal builds — your shell with your aliases and functions, no input, the folder kept between `!` commands (Claude Code 2.1.310+) — then claude is handed the two rows its terminal writes and answers the output, unless `respondToBashCommands` is off; long output goes in claude's own preview-and-file form | its app-server's `thread/shellCommand` (Codex 0.165.0+): a turn of Codex's own, outside the sandbox, no model request; Codex reads it with your next message | sent to the model as an ordinary message — Kimi offers apps no way to run one; the composer says so before you send. A `!` run in Kimi's own terminal is drawn as one | sent to the model as an ordinary message — agy runs `!` commands only in its own terminal; the composer says so before you send |
+| Editing a message in place | yes — the edit's turn resumes at the message above it | yes — Codex reverts the session itself (0.162.1 or later) | yes — Kimi's own undo (2.2.0 or later) | no — agy rewinds only in its own terminal (`/rewind`); it offers no way for another program to |
+| Branching a session | yes — a new transcript beside the original | yes — a fork Codex itself makes and lists | yes — a session in Kimi's own fork format | yes — a fork agy makes itself (`session/fork`, agy 1.5.30 or newer) |
+| Plan usage | the 5-hour and weekly windows, from claude's own `/usage` answer, and in Settings → Usage its own account of what is using them; usage credits from its cache | the weekly window, per-model limits and free resets, over Codex's app server, and in Settings → Usage its credits, spend cap and token history; a free reset can be used there | the 5-hour and monthly limits (a weekly one too on older plans; the monthly one split between Kimi and Kimi Code), the Extra Usage wallet and the membership's name, over `kimi web`'s own usage route (a Kimi Code membership login; an API-key provider reports none) | the weekly and 5-hour limits of each group of models, with the share left and when each resets, and in Settings → Usage agy's own account of its limits and its credits — from agy's own `/usage` and `/credits`, answered by its print mode without a model request, asked only once agy has said it is signed in (its sign-in would open the browser otherwise), its self-updater kept off for the read; a Gemini API key reports none, and its page is AI Studio's |
+| Listed when | installed and signed in — the login in `~/.claude.json`, or an API key in claude's environment or settings — and not hidden | installed and signed in (`~/.codex/auth.json`), and not hidden | installed and signed in — a membership login, or an API-key provider in `config.toml` — and not hidden | installed and signed in — asked of `agy` itself, which keeps its sign-in in the macOS Keychain — and not hidden |
+| Scheduled tasks | yes | yes | yes | yes |
 
 Model and effort lists are read from each CLI rather than hardcoded, so a
 model or level the vendor adds shows up without a SipAI update. Both are
@@ -869,6 +930,14 @@ each one keeps sessions differently:
   much as in SipAI.
 - **Kimi Code** — a new session directory in the shape `kimi fork`
   writes, holding a copy of the wire up to the edited message.
+- **Antigravity CLI** (1.5.30 or newer) — a fork agy makes itself
+  (`session/fork`), cut after the turn above the edited message. agy
+  keeps the earlier turns with the branch, but the record SipAI reads
+  holds only the turns run in the branch, so SipAI draws the earlier ones
+  from the original's record: delete the original and SipAI shows the
+  branch's own turns alone (agy itself still has them all). Send, which
+  goes back in the same session, is offered for agy only in its own
+  terminal (`/rewind`).
 
 A branch stays where its parent lives: it runs in the same folder, and
 if the parent is filed in a custom group — or is a run of a scheduled
@@ -881,9 +950,9 @@ wrote stay written.
 ### Approvals
 
 Most of this section is Claude Code's. A Codex session in a sandbox mode
-decides the same question up front with its sandbox chip; on Default and
-in Plan it stops to ask, on cards of its own — see [Codex](#codex). A
-Kimi session in Never Ask approves its own tool calls; on Default and in
+decides the same question up front with its sandbox chip; on Default, in
+Ask for approval and in Plan it stops to ask, on cards of its own — see
+[Codex](#codex). A Kimi session in Never Ask approves its own tool calls; on Default and in
 Kimi's asking modes it stops to ask, on cards of its own — see
 [Kimi Code](#kimi-code). Both kinds answer from the keyboard the same
 way.
@@ -915,10 +984,19 @@ to each turn on the versions known to run it; on older versions Allow
 Always remembers the exact call, as before.
 
 Note what **Accept Edits** accepts: file edits, and the file commands
-Claude Code counts as edits (`mkdir`, `touch`, `rm` inside the folder).
-Other commands still ask — in SipAI as in the terminal; that is Claude
-Code's rule, not SipAI's — and Allow Always on such a command is the
-way to stop them asking.
+Claude Code counts as edits (`mkdir`, `touch`, `rm` inside the folder) —
+never `mv`, which Claude Code asks about every time. Other commands still
+ask — in SipAI as in the terminal; that is Claude Code's rule, not
+SipAI's — and Allow Always on such a command is the way to stop them
+asking. For a move, the rule Claude Code suggests is that exact command,
+so another move asks again: a scheduled Accept Edits task that moves
+files waits on a card each time, unless an allow rule such as
+`Bash(mv *)` is in Claude Code's own settings.
+
+The cards come from a small helper SipAI hands Claude Code as an MCP
+server. On a Mac whose organization has turned local MCP servers off, it
+can't start: the turn says so in a line, no card can show in it, and
+Claude Code stops with an error at the first tool it tries to use.
 
 A card belongs to the session that asked, from its very first message:
 a new session's first turn is started before Claude Code has a session
@@ -984,8 +1062,9 @@ tabs. Claude Code carries on with your answers the moment you submit;
 **Skip** tells it to choose for itself and carry on; **Chat about this**
 hands the questions back with a note to ask you what you would like to
 clarify, so the turn ends with Claude Code's question in words and you
-answer in the composer. From the keyboard the card works the way the
-terminal's does: ↑ and ↓ walk the options, the field for your own answer
+answer in the composer (**Chat about this** is SipAI's; Claude Code's
+terminal no longer offers it). From the keyboard ↑ and ↓ walk the
+options, the field for your own answer
 and the buttons, ← and → turn to the previous or the next question, and
 Return picks the option or presses the button the keyboard is on — the
 blue outline, or the filled button, shows where that is.
@@ -1004,10 +1083,10 @@ Claude Code's **Don't Ask** mode, Claude Code declines its own questions
 before they reach SipAI.
 
 Kimi Code asks too, on Default and in its asking modes (see [Kimi Code](#kimi-code)):
-all of its questions arrive together on one card, without a field for
-your own words or **Chat about this**, because Kimi's question form has
-neither. **Skip** dismisses them — Kimi is told you did not answer and
-decides for itself — and so does Non-stop.
+all of its questions arrive together on one card, with a field for your
+own words from Kimi Code 2.12 on — an older one's question form has none.
+**Skip** dismisses them — Kimi is told you did not answer and decides for
+itself — and so does Non-stop. There is no **Chat about this**.
 
 Codex asks in its Plan mode (see [Codex](#codex)): its questions arrive
 together on one card, with a field for your own words where Codex offers
@@ -1031,6 +1110,12 @@ on (in **Default** and **Plan**, the modes it applies to), no card is
 shown. In **Chat only** the turn runs headless and nothing can reach it
 until it ends, so the question stays Codex's message and you answer it
 in your next one.
+
+The Antigravity CLI asks in every mode (see [Antigravity CLI](#antigravity-cli)):
+its questions arrive together on one card, with a field for your own
+words. Your answer goes to agy as the answer to its question; **Skip**
+answers it as skipped, in agy's own words — and so does Non-stop, with
+no card. There is no **Chat about this**.
 
 ### When an MCP server asks
 
@@ -1066,8 +1151,9 @@ questions: with **Non-stop** on, each is declined without a card.
 | Agent | How it reaches SipAI |
 |---|---|
 | Claude Code | through an `Elicitation` hook SipAI adds to each turn, on Claude Code 2.1.288 and later; without it, `claude -p` cancels every such request itself |
-| Codex | on **Default** and **Plan**, where Codex also asks before it runs an MCP tool that may change something — a permission, which waits with Non-stop on as well — in its own words: **Allow / Allow for this session / Always allow / Cancel**, laid out like Claude Code's card — Allow, where Return starts, at the bottom right with Always allow above it. **Allow for this session** lasts until the turn ends, since SipAI starts Codex afresh for each message. **Always allow** is saved by Codex in its own settings (`~/.codex/config.toml`, or a project's own Codex settings for a server set up there), so that tool stops asking wherever Codex runs — in SipAI, its terminal and its app. In **Read Only**, **Workspace Write** and **Full Access** Codex never asks: it declines a server's forms and links itself; in Read Only and Workspace Write it also declines a yes-or-no and refuses an MCP tool that needs approval, while in Full Access it accepts a yes-or-no and runs the tool unasked |
+| Codex | on **Default**, **Ask for approval** and **Plan**, where Codex also asks before it runs an MCP tool that may change something — unless, on Default or in Plan, its own reviewer answers (see [Codex](#codex)); a permission, which waits with Non-stop on as well — in its own words: **Allow / Allow for this session / Always allow / Cancel**, laid out like Claude Code's card — Allow, where Return starts, at the bottom right with Always allow above it. **Allow for this session** lasts until the turn ends, since SipAI starts Codex afresh for each message. **Always allow** is saved by Codex in its own settings (`~/.codex/config.toml`, or a project's own Codex settings for a server set up there), so that tool stops asking wherever Codex runs — in SipAI, its terminal and its app. In **Read Only**, **Workspace Write** and **Full Access** Codex never asks: it declines a server's forms and links itself; in Read Only and Workspace Write it also declines a yes-or-no and refuses an MCP tool that needs approval, while in Full Access it accepts a yes-or-no and runs the tool unasked |
 | Kimi Code | Kimi's MCP client takes no forms or links, so its servers can't ask; before it runs an MCP tool, Kimi asks on its usual permission card |
+| Antigravity CLI | agy cancels every form and link from an MCP server itself, so its servers can't ask; before it runs an MCP tool, agy asks on its usual permission card |
 
 ### Organising the list
 
@@ -1083,10 +1169,11 @@ The section header carries a **Group by** menu:
 
 The button tints while a grouping is on, and the choice persists. Group
 headers show their row count and fold away when clicked; folded state is
-remembered per mode. A folded group whose session is running shows the
-same pulsing dot after its name, and one with an unopened finished run
-the steady blue dot — both, when it holds both — and so does the section
-header, if you collapse the whole section — so a turn never runs or ends
+remembered per mode. A folded group shows its sessions' signs after its
+name — the raised hand while one is waiting for you, the pulsing dot
+while one is running, the steady blue dot while one has an unopened
+finished run, all that are true — and so does the section header, if you
+collapse the whole section — so a turn never runs, ends or waits for you
 out of sight.
 
 Inside every group, in every mode, running sessions come first, then
@@ -1133,10 +1220,70 @@ name without one's changes reaching the other's.
 
 Long lists are capped at 10 rows with a **Show all (N more)** row that
 counts only what a *visible* group actually hid, and toggles back to
-**Show less**. A row with a dot is never behind it.
+**Show less**. A row with a raised hand or a dot is never behind it.
 
 Sessions whose working directory sits in a system temp folder are
 filtered out as scratch — except scheduled runs, which are always shown.
+
+### More than one account
+
+Claude Code and Codex keep one sign-in per folder — the folder that holds
+their settings and sessions — so another account gets a folder of its own
+next to the tool's: `~/.claude-2`, `~/.codex-2`, and so on. Once a tool is
+signed in, its card in Settings → Agent Initialization offers **Sign in one
+more account**, which runs the tool's own sign-in in the next free folder;
+the account you are signed in to now stays as it is, and a sign-in you
+cancel leaves its folder to the next attempt. With two or more accounts
+the card lists each, with its own **Sign out** and a **Rename…** that
+names it in SipAI alone. Once signed out, an account in a folder SipAI
+made has **Sign In** and **Remove** instead: Remove stops SipAI listing it
+and leaves the folder on your Mac, sessions and all, and the next **Sign
+in one more account** takes that folder again, so the account and its
+sessions can come back. An account you haven't named shows the organization
+or workspace the tool reports (unless another of your accounts shares
+it), else its e-mail, else the tool and a number: "Codex 2".
+
+Every account's sessions are listed in the agent's section, and with two
+or more accounts a row's hover names its account. A new session's
+**Account** chip, left of the model chip, picks the account it runs on —
+the one you picked last, unless that one has been signed out; from its
+first message the session stays on that account, and the chip only names
+it. A branch, and a first message edited into a new session, stay on
+their session's account. A scheduled task's page has an **Account**
+field, and the task's file names the folder (`account: ~/.codex-2`); a
+run never moves to another account: one whose folder SipAI no longer
+records is refused with words, and one whose account is signed out fails
+in the tool's own words. The plan-usage window and Settings → Usage show
+each account under its name — an account on an API key with how it is
+billed; nothing is added together.
+
+Where Claude Code won't go on with a session another account or an API
+key began (a check Anthropic is rolling out), it stops the session's next
+message, in words naming a flag only a command line can add. SipAI shows
+those words, and under them the two ways out Claude Code's own terminal
+offers: **Continue on this account** sends the message again in that
+session, letting the account you're signed in to now continue it, and
+**Continue in a copy** starts a new session holding the conversation
+(Claude Code's own copy) and leaves the first as it was.
+
+To use the same account in Terminal, point the tool at its folder the
+tool's own way: `CLAUDE_CONFIG_DIR=~/.claude-2 claude`, or
+`CODEX_HOME=~/.codex-2 codex`. A new folder starts with none of your
+settings, instructions, MCP servers, plugins or skills; copy over what you
+need. SipAI reads each folder's sessions, sign-in and usage; the model
+menu, the Skills page, fast mode's reading of your usage credits, and
+Codex's token history and limit resets in Settings → Usage still describe
+the tool's own folder.
+
+A Codex login that belongs to several ChatGPT workspaces — the personal one
+and a team's — lists them under its account in Settings → Agent
+Initialization, the one in use marked. Codex works in one at a time for
+everything in the account's folder, and the limits shown are that one's;
+switching is Codex's own, and SipAI does not.
+
+Kimi Code keeps its accounts side by side in one folder instead — see
+[Kimi Code](#kimi-code). The Antigravity CLI is signed in to one account at
+a time.
 
 ---
 
@@ -1163,22 +1310,38 @@ conversation
 started here continues here — and one started in a terminal continues
 here too.
 
-Beyond [the differences table](#how-the-three-agents-differ), a few
+Beyond [the differences table](#how-the-agents-differ), a few
 things are worth knowing:
 
-- **Default and Plan stop to ask you.** On Codex 0.159.3 or later,
-  **Default** is Codex's own default setting, run the way Codex's own
+- **Default, Ask for approval and Plan stop to ask you.** On Codex
+  0.159.3 or later, **Default** is Codex's own default setting, run the way Codex's own
   app runs it: in a folder Codex trusts it reads and edits the folder and
-  runs commands, and asks before going online or editing anything else;
-  in one it does not trust, it asks before editing at all. SipAI asks
-  Codex for that default on every turn, so a Default turn never inherits
+  runs commands, and needs an approval before going online or editing
+  anything else; in one it does not trust, it asks you before editing at
+  all. From Codex 0.180, with a ChatGPT plan or an OpenAI key, Codex gives
+  those approvals itself in a folder it trusts — its own terminal calls
+  this *Approve for me*: a model of Codex's looks at each request in your
+  place, so no card comes. The turn says **Reviewing approval request**
+  while it looks, and a request it refuses does not run: a line in the
+  transcript says why. On a ChatGPT plan these reviews are free, by OpenAI's
+  own account: they don't count toward the plan's limits.
+  **Ask for approval**, on Codex 0.180 or later, is Codex's own choice of
+  that name, as its terminal's `/permissions` sets it for a session: Codex
+  edits the folder and runs commands, whether or not it trusts the folder,
+  and you are the one who approves going online or editing anything else.
+  Plan picked while a session is in it goes on asking you, as Codex's own
+  Plan does. To be asked on Default too, and in Codex's own terminal and
+  app, put `approvals_reviewer = "user"` in `~/.codex/config.toml`, above
+  its first `[table]`. SipAI asks
+  Codex for its default on every turn, so a Default turn never inherits
   the approval setting an earlier turn ran with (after a Full Access
   turn, Codex's own thread would otherwise go on never asking), and a
-  permission profile of your own in Codex's config stays in force.
-  Default never marks a folder as trusted: Codex records that when a
-  session is started there in Workspace Write or Full Access, or when you
-  trust the folder in Codex itself. Where the
-  installed Codex lists it, **Plan** is offered too. Both run through
+  permission profile of your own in Codex's config stays in force. SipAI
+  never marks a folder as trusted, in any mode: that is your answer to
+  give Codex, which asks for it in its own terminal, because in a trusted
+  folder Codex also follows the project's own `.codex/config.toml`, and
+  that can start commands such as MCP servers. Where the
+  installed Codex lists it, **Plan** is offered too. All three run through
   `codex app-server`, the front end Codex's own terminal and desktop app
   use, because `codex exec` cannot ask; on an older Codex, Default runs
   `codex exec` with no override. Codex's requests arrive as
@@ -1193,18 +1356,29 @@ things are worth knowing:
   **Plan**, Codex explores, asks you questions, and ends with a plan;
   **Implement this plan?** then names the mode to carry it out in, as
   Claude Code's own plan dialog does — **Yes, implement in Default**,
-  **Yes, implement in Workspace Write**, and **Full Access** for a
-  session that was in it before it planned — and sends Codex's own
+  **…in Ask for approval** (where Return starts for a session that was in
+  it before it planned), **…in Workspace Write**, and **…in Full Access**
+  for a session that was in that — and sends Codex's own
   "Implement the plan." in that mode. A Plan turn leaves the Codex
   thread in plan mode — a `codex exec` turn on it would go on planning —
   so before a Chat only turn on such a thread SipAI asks Codex to switch
   it back; every other turn states its own mode. Slash commands other
-  than `/compact` and `/review` are not answered by Codex here: they go
-  to the model. Each turn states its model, effort and speed to
+  than `/compact`, `/review` and `/persistent` are not answered by Codex
+  here: they go to the model. Each turn states its model, effort and speed to
   Codex, so a model, effort or speed left on **Default** means what Codex
   itself would run in the folder — Codex's own answer for it, a trusted
   project's `.codex/config.toml` included — not what an earlier turn
   picked.
+- **Persistent mode** is Codex's for long work, on a model that offers it
+  (the effort menu then lists **Persistent**, and the chip reads
+  **∞ Persistent**). `/persistent`, typed alone, turns it on or back off
+  to the effort before it, for that session alone, as in Codex's terminal;
+  nothing is sent. Picked in the effort menu, it is also what new sessions
+  start with. Codex then keeps working on the task, sleeping between steps
+  until a time it picks: each sleep is a **Sleep** row, live and reopened,
+  saying how long it asked for, and a message you send meanwhile wakes it.
+  Chat only doesn't offer it. A scheduled task can run Persistent, and
+  passes over its own later times while a run goes on.
 - **The sandbox is a real boundary**, not a label. Each turn tells
   Codex the chip's sandbox and that it must never ask — through
   `codex app-server`, or as `-c sandbox_mode=…` on `codex exec` — and
@@ -1228,20 +1402,28 @@ things are worth knowing:
   has no switch, and the turn's
   `sandbox_mode="read-only"` + `approval_policy="never"` refuse it
   ("patch rejected: writing is blocked by read-only sandbox" — nothing is
-  written). Plugins or MCP servers of your own may add read-only lookups
-  the switches don't reach. The persona replaces Codex's instructions on
-  *resumed* turns only: a thread records its instructions at birth and a
-  plain resume reuses them, so a thread born with the persona would run
-  every later agent turn as a chat assistant. Codex runs a turn with an
-  unknown `-c` key instead of refusing it — older versions without a
-  word, newer ones with a warning — so the row is offered only on Codex
-  0.155.1 or later whose `codex features list` names the switches. A
-  Chat only turn
-  bills your Codex allowance — a ChatGPT plan's Codex pool, not its chat
+  written). A GPT-6 model is given it inside Codex's script tool, which has
+  no file, command or network access of its own. It also keeps its subagent
+  tools: Codex remembers their one switch for the whole session, so sent for
+  one message it would leave every later one without subagents, in your
+  terminal too. An agent a Chat only message starts has the same limits: no
+  commands, no files to read, its edits refused. Plugins or MCP servers of
+  your own may add read-only lookups the switches don't reach. The persona
+  replaces Codex's instructions on *resumed* turns only: a thread records
+  its instructions at birth and a plain resume reuses them, so a thread born
+  with the persona would run every later agent turn as a chat assistant. A
+  resumed turn also names the model and the effort the chips show: from
+  0.178 Codex otherwise repeats the last turn's (as it still does in a
+  session on another account, whose folder has settings of its own). An
+  older Codex runs a turn with a `-c` key it doesn't know as if nothing were
+  wrong, and one from 0.175 refuses the whole turn, so the row is offered
+  only on Codex 0.155.1 or later whose `codex features list` names the
+  switches. A Chat only turn bills your Codex allowance — a ChatGPT plan's Codex pool, not its chat
   pool; the two are separate, and the only bridges to the chat pool are
   browser automation, which SipAI does not do.
 - **Subagent sessions appear too.** Runs Codex spawned as subagents get
-  their own titles and a distinct glyph, sorted after your own sessions.
+  their own titles and a distinct glyph, sorted after your own sessions —
+  and so do the ones Codex's own reviewer keeps, titled **Approval review**.
 - **A fork opens whole.** Codex stores a fork — `codex fork` in a
   terminal, or a branch made here — as a reference to its parent rather
   than a copy; SipAI follows the reference the way Codex does, so the
@@ -1291,7 +1473,7 @@ installed and signed in — and not unticked in **Settings → Agent Initializat
 — a **Kimi Code** section appears in the sidebar listing sessions from
 `$KIMI_CODE_HOME/sessions/` (default
 `~/.kimi-code/sessions/`) — same grouping, same transcript rendering,
-same **+ New session** draft as the other two. Sending runs
+same **+ New session** draft as the other agents. Sending runs
 `kimi --prompt … --output-format stream-json` behind a pty; follow-up
 sends pass `--session <id>` so the conversation continues. While another
 Kimi Code has the session open — its own terminal, its desktop app, an
@@ -1335,28 +1517,41 @@ in another mode leaves the chip where it is). A question becomes a
 question card (see
 [Questions](#questions)). What each mode asks about is Kimi's rule, and
 the menu says what Kimi was measured to do: Kimi's own default, **Always
-Ask**, asks before every command and every edit, except an edit inside
-the folder when the folder is a git repository (reading, searching and
-web lookups never ask); **Ask When Needed** runs routine edits and commands and asks
-before risky ones such as `rm -rf`, and for questions and plans;
-**Plan** makes no edits until you approve its plan, and asks before
-commands. The transcript is read from the session's own record — the
+Ask**, asks before commands and edits, except an edit inside
+the folder when the folder is a git repository and, from Kimi Code 2.8, a
+command that only reads (`ls`, `cat`, `git status`); reading, searching and
+web lookups never ask. **Ask When Needed** runs routine edits and commands and asks
+before risky ones such as `rm -rf`, and for questions and plans.
+**Plan** makes no edits until you approve its plan, and asks before the
+same commands as Always Ask. The transcript is read from the session's own record — the
 same reader a reopened session uses — so it fills a step at a time, as
 in Never Ask. In these modes Kimi answers its own slash commands
 (`/status`, `/usage`, `/help`) without calling the model;
 the answer shows as a notice and is not kept with the session.
-`/compact` is answered the same way and then runs: the turn stays open
-until Kimi has finished compacting, since Kimi cancels a compaction the
-moment it is closed. A
-background task the turn started keeps the turn going until Kimi's own
-follow-up turn is done — Kimi's notice that the task finished shows
+`/compact` shows Kimi's answer the same way, and it runs: the turn stays
+open until Kimi has finished compacting, since Kimi cancels a compaction
+the moment it is closed. An older Kimi Code answers first and compacts
+after; from 2.12 it answers once it has compacted. A
+background task the turn started keeps the turn going, however long it
+runs, until Kimi's own follow-up turn is done — Kimi's notice that the
+task finished shows
 under a system label, then its report — since Kimi stops its tasks a few
 seconds after it is closed. Stop answers a card that is waiting, then
-asks Kimi to cancel the turn; with a background task still running that
-takes about five seconds, the time Kimi needs to stop the task itself.
+asks Kimi to cancel the turn; with a background task still running, a
+Kimi Code older than 2.10 is given about five seconds, the time it needs
+to stop the task itself — stopped sooner, it would leave the task running
+— while 2.10 and newer stops the task at once.
+
+From Kimi Code 2.10, Kimi lists a session only in the kinds of Kimi that
+have used it: one started in SipAI in Default or an asking mode (through
+`kimi acp`) is not in Kimi's own `/sessions` list or `kimi -c` in
+Terminal until a turn runs in it there. To carry it on in Terminal, use
+**Copy session ID** and `kimi --session <id>`. A session started in Never
+Ask is listed as usual.
 
 Two things SipAI does around these turns, both in Kimi's own format.
-An ACP turn binds the session to that conversation's runtime, and Kimi
+On a Kimi Code older than 2.7, an ACP turn binds the session to that
+conversation's runtime, and Kimi
 replays the binding whenever the session is opened — under it, Kimi in
 your terminal (and SipAI's next Never Ask turn) would run the session
 without Bash, Write, Edit, Glob, Grep or Agent. So when the turn ends
@@ -1375,14 +1570,25 @@ On an existing session SipAI writes the session's
 prompt disables tools, `{"disabledTools": [names]}`, with the names from
 the session's own tool snapshot, all but the web lookups (`FetchURL`,
 and `WebSearch` where kimi has a search provider — a Kimi Code login
-has one; an API key alone can open a page but not search) — runs the
-ordinary `--prompt --session` turn (which streams as usual), and
-restores the file when the turn ends.
+has one; an API key alone can open a page but not search), and every MCP
+server's by the pattern `mcp__*`, since a snapshot often names none — runs
+the ordinary `--prompt --session` turn (which streams as usual), and
+restores the file when the turn ends. Kimi refuses a call to any tool the
+file names; from Kimi Code 2.9 the model is still told about them, so the
+message is no smaller than an agent turn's. Should a tool run all the
+same, SipAI stops the turn and says which.
 What was there before is journaled in SipAI's config first and put back
 at the next launch or the next open if a crash got in the way, since a
 session left with that file would be tool-less in your terminal too. A
 file of a shape SipAI doesn't recognise refuses the send rather than
-being rewritten. A *new* session's first Chat only message takes
+being rewritten. From 2.9 Kimi also keeps the list of tools it makes at a
+session's first request for as long as the session lives, and a list made
+while they are switched off — by a Chat only message in a session begun on
+an older Kimi — would leave every later message, in any mode and in Kimi's
+own terminal, without them. So after a Chat only turn, and before a
+message in another mode, SipAI looks for such a list and gives the tools
+back: one record appended in Kimi's own format, made from Kimi's own
+record of the tools the session started with. A *new* session's first Chat only message takes
 another door: kimi's local server (`kimi web`, the one SipAI already
 starts for sign-in and the usage window) creates the session and takes
 the prompt with the tools disabled, so that one answer arrives all at
@@ -1397,14 +1603,16 @@ The model chip lists the aliases from kimi's own `config.toml` and marks
 the configured default, because kimi rejects a model that file doesn't
 declare. If the file yields nothing, the chip falls back to models recent
 sessions used, and failing that offers **Default** alone, which sends no
-`--model` and lets kimi's configuration decide. Kimi Code's plans include
+`--model` and lets kimi's configuration decide. On a Mac where an
+organisation manages Kimi Code (its settings in `/Library/Application
+Support/Kimi/Code`), Kimi applies those over yours and SipAI does not read
+them, so the chips can name a model or a mode Kimi will not run. Kimi Code's plans include
 different models, and nothing kimi lists says which: when Moonshot refuses a
 message's model for your plan ("Your current subscription does not have
 access to …"), its row — and Default, when it is the default — says "Your plan
 doesn't include this model" from then on, for that account. It stays pickable,
 since plans change, and the note goes the next time the model answers. The note
-is read off Kimi Code's own record of the turn, which Kimi Code 2.6.1 no longer
-keeps the model in: there, no note appears.
+is read off Kimi Code's own record of the turn.
 
 A Kimi Code that is installed but not signed in is not listed; **Settings
 → Agent Initialization** offers **Sign In** (a Kimi Code membership through
@@ -1413,18 +1621,23 @@ sign-in page — or a pasted Moonshot platform key, starting on the model you
 pick from kimi's own catalog list) and **Install** (Moonshot's own
 installer). Signed-in is read off
 kimi's `config.toml` and its token file, the same read the plan-usage
-window makes.
+window makes: a membership's login; a key, in the file, in an environment
+variable the file names (`api_key_env`), or on the provider registry a
+provider came from; or an Amazon Bedrock or Vertex AI provider, which
+take no key. SipAI hands Kimi — and no other tool — the variables its
+file names, from your login shell; where one is not set, Kimi's own error
+says which.
 
 Kimi Code runs two separate services: **kimi.com** in mainland China and
 **kimi.ai** everywhere else, each with its own accounts, memberships and
 API keys. So the Sign In sheet asks which one first. It presets the site
 Kimi Code itself would use — the site of an earlier sign-in, else the one
-it was installed from — which is what `kimi login` in Terminal would
-pick, and offers only that site's platform key (platform.moonshot.cn, or
-platform.moonshot.ai). A key from the Kimi Code Console belongs to the
-membership, so — as Kimi Code's own `/login` does — the sheet sends it to
-the membership sign-in, where Kimi Code takes the account's model list
-from its own server.
+it was installed from, else the one for your Mac's time zone — which is
+what `kimi login` in Terminal would pick, and offers only that site's
+platform key (platform.moonshot.cn, or platform.moonshot.ai). A key from
+the Kimi Code Console belongs to the membership, so — as Kimi Code's own
+`/login` does — the sheet sends it to the membership sign-in, where Kimi
+Code takes the account's model list from its own server.
 Signed in, the card names the membership as Kimi does, the site, or the
 key's platform — "Membership · Pro (kimi.ai)", "API key
 (platform.moonshot.cn)"; a Kimi Code Console key signed in before reads
@@ -1434,6 +1647,21 @@ download from and install the same program, so it uses the kimi.com
 one; a Kimi Code installed that way starts on kimi.com until you sign
 in.
 
+Kimi Code keeps more than one account side by side — its membership and
+a key for each Moonshot platform — and runs each message on the account
+of the model it is sent with. Once it is signed in, the card offers
+**Sign in one more account** for what Kimi Code can still add; a key
+added that way leaves Kimi Code's default model as it is and starts, in
+SipAI, on the model you pick. With two or more accounts the card lists
+them, each with its own **Sign out** and a **Rename…** that names it in
+SipAI alone; an account you haven't named shows its e-mail where Kimi
+Code reports one, or a number. A session's **Account** chip, left of the
+model chip, moves the model to an account's — the one last used with
+it — and the model menu then lists that account's models. The plan-usage
+window and Settings → Usage show each account under its name; nothing is
+added together. Signing out of the account that holds the default model
+leaves Kimi Code with none, and the confirmation says so.
+
 `SipAI-macOS/Verification/KimiCode/run.sh` re-checks every assumption
 this support is built on against the `kimi` on your `PATH` — it spawns
 two real turns in a temp folder and names the file to edit for anything
@@ -1441,17 +1669,176 @@ that fails. Run it after a kimi upgrade.
 
 ---
 
+## Antigravity CLI
+
+When Google's [Antigravity CLI](https://github.com/google-antigravity/antigravity-cli)
+(`agy`) is installed and signed in — and not unticked in **Settings →
+Agent Initialization** — an **Antigravity CLI** section appears in the
+sidebar, listing the conversations agy keeps under
+`~/.gemini/antigravity-cli/` — same grouping, same transcript rendering,
+same **+ New session** draft as the other agents. SipAI reads agy's own
+list of conversations from a copy of its index
+(`conversation_summaries.db`, never the live file, which agy has open
+while it runs) and each conversation from the transcript agy writes
+beside it.
+
+**Every message goes through `agy acp`**, agy's own front end for
+editors, one process per message, in every mode: a headless `agy -p`
+refuses what Default would ask and ends the turn there, so only agy's
+front end can ask you anything. agy keeps none of a turn's mode, model
+or thinking level for its next process, so SipAI states each one its
+chips name every time; on Default it states nothing, and agy runs what
+it opens a conversation in. The turn's rows are read from agy's
+transcript as it writes them — the same rows a reopened conversation
+shows — and a model request that failed ends the turn in agy's own
+words. It needs the Antigravity CLI 1.5.9 or later.
+
+- **Modes** — agy's own: **Default**; **Accept edits** (file edits in
+  the workspace run unasked, a command still asks); **Auto**, where your
+  account has it; **Plan**, where agy writes a plan and waits — you
+  approve it, or say what to change, by replying, since agy sends no card
+  for it; and **Skip permissions**, agy's
+  `--dangerously-skip-permissions`, which asks nothing. A tool call that
+  needs approval shows a card with agy's own **Allow** and **Deny**. A
+  question agy asks (its `ask_question` tool) comes as a card with its
+  options, and your own words where you want them; the answer goes to agy
+  as the answer to its question. SipAI keeps `agy acp` open while the card
+  waits, since agy drops a question when the process that asked it ends.
+  **Skip** answers it as skipped, in agy's own words, and so does
+  **Non-stop**, with no card.
+- **Models and thinking levels** — what agy offers your account, under
+  agy's own names. agy says so only when a conversation opens, so SipAI
+  keeps what it last said. Before your first message SipAI asks once,
+  from a conversation agy already keeps: opened with nothing sent, from
+  a temporary folder rather than the conversation's own (agy looks inside
+  the folder a conversation is opened from), then closed, which leaves
+  the conversation as it was. Where agy keeps none
+  yet, the chips offer Default alone until your first message. Auto
+  appears once agy has said your account has it. The effort menu's
+  **Default** row names the level agy runs the model at when you pick
+  none (High, for example).
+- **One writer at a time.** Nothing in agy refuses a second program
+  writing the same conversation, and two at once damage it. agy's own
+  terminal holds a lock while it has a conversation open; SipAI tests it
+  — never takes it — and while it is held, a message is not sent and
+  Delete is refused, with a line saying so. Exit the conversation in
+  agy's terminal first.
+- **Background commands.** A command agy runs in the background outlives
+  agy's process, and agy reports on it in a turn of its own that it does
+  not send to apps. So the turn stays open — the line under the answer
+  names the command — until the command has reported back and agy has
+  answered; Stop ends the command with the turn. A command the model
+  stops itself reports nothing, and the turn ends. A server agy starts
+  and leaves running (a dev server) keeps the turn open until Stop.
+- **A turn run in agy's terminal** on a conversation you have opened in
+  SipAI is followed live: it starts at its first record in the
+  transcript and ends when agy's own index says the conversation is idle.
+- **Signed in.** agy keeps its sign-in in the macOS Keychain and writes
+  no file that says so, and SipAI does not read the Keychain. It asks agy
+  itself — an `agy acp` that lists the conversations and asks no model
+  (until SipAI knows agy's models, it also opens one of them to read
+  them, as above) — when SipAI starts, when you come back to SipAI while
+  agy reads as signed out, and when **Settings → Agent Initialization**
+  opens.
+  Offline, agy answers a sign-in it cannot refresh the way it answers no
+  sign-in, so SipAI believes a sign-out only while the Mac has a network
+  connection.
+- **Install, sign in, update.** **Settings → Agent Initialization**
+  installs agy with Google's installer. It puts `agy` in `~/.local/bin`
+  and adds that folder to `PATH` in the shell startup files you already
+  have; on a Mac with none, SipAI adds the line, as it does for Claude
+  Code and Codex. **Sign In** runs agy's own **Continue with Google**: agy opens
+  its own sign-in page in your browser — it runs on this Mac — which takes
+  you on to Google's, and takes the answer back on its own, so nothing is
+  pasted. There is no API-key sign-in: agy keeps a key handed to it that
+  way only until it exits. **Sign out** is agy's own. **Delete** removes
+  the program and the old copies agy's own updates leave beside it
+  (`agy.<number>.old`); your conversations and settings stay in
+  `~/.gemini/antigravity-cli/` and the sign-in in the Keychain.
+  **Settings → Updates** reads Google's release manifest and runs agy's
+  own `agy update` — needed, since agy updates itself only from its own
+  terminal, never from `agy acp`.
+- **Delete** removes the conversation's own files and leaves agy's index
+  alone; agy's own lists then leave it out too. A group's or a task's
+  **Delete all** waits, like Delete, while one of its conversations is
+  open in agy's terminal.
+- **`!` lines** go to the model as an ordinary message: agy runs `!`
+  commands only in its own terminal, and the composer says so before you
+  send.
+- **`/` commands.** agy runs its own commands (`/plan`, `/goal`,
+  `/compact` …) and its skills, as in its terminal — each is a request to
+  the model, with agy's instructions for it. `/usage` is not: agy 1.5.31
+  or later answers it itself, with the conversation's tokens and your
+  quota, and SipAI shows the answer but can't keep it, since agy records
+  nothing of it. Any other `/word`, such as
+  `/model` or `/help`, goes to the model as an ordinary message: once agy
+  has listed its commands for a folder, the composer says so before you
+  send.
+- **Chat only** works through a small plugin SipAI adds to agy, since
+  agy has no setting that switches its tools off for one message: its
+  modes only change how often it asks, its permission rules are yours and
+  the same for every message, and an agent with fewer tools is a
+  conversation's for good. What agy does
+  apply over `agy acp` is a hook: SipAI's plugin (`sipai-chat-only`, in
+  `~/.gemini/config/plugins/`) has one that refuses every tool call but
+  `search_web` while a variable SipAI sets on a Chat only message's
+  `agy acp` is there, and lets every call through otherwise — so it
+  changes nothing for any other message, in SipAI or in agy's own
+  terminal. SipAI asks before adding it — with Chat only picked, a line
+  above the message box offers **Add plugin…**, and Send waits until it
+  is added — and checks it is in place and on before every Chat only message:
+  turned off in agy (`agy plugin disable`), the message waits, and
+  **Turn it on** runs agy's own `agy plugin enable`. agy knows a plugin
+  by the name in its manifest, and one in the project's own plugin
+  folders (`.agents/plugins` and its other spellings, up to the
+  repository's root) replaces yours of the same name: SipAI looks for
+  one before each Chat only message and doesn't send it, and if a tool
+  other than web search still gets through, SipAI stops the turn and
+  says so. Factory reset, and
+  **Delete** in Settings → Agent Initialization, remove it. Unlike the
+  other agents, agy's model still sees its tools and its usual
+  instructions in Chat only: a tool it tries is refused. An image goes
+  to the model as an image.
+- **MCP servers.** agy reaches an MCP server's tools through one tool of
+  its own, and each call shows as an **MCP** row naming the server and the
+  tool. agy cancels a server's forms and links itself, so a server can't
+  ask you anything; before it runs an MCP tool, agy asks on its usual
+  permission card.
+- **Skills** are listed under agy in **Settings → Agent Skills**, and the
+  skill chip loads them, several with one message — see
+  [Skills](#skills).
+
+A rename is SipAI's own,
+as for Codex: agy's own list keeps its title (agy renames only in its own
+terminal). An earlier message can be edited into a branch — **Create
+Branch**, which agy makes itself (see
+[Branching a session](#branching-a-session)); going back to it in the same
+conversation is agy's terminal's alone (`/rewind`), so the editor's
+**Send** is off. Telemetry is left as Google ships it.
+
+`SipAI-macOS/Verification/AntigravityCode/run.sh` checks the reader, the
+runner and the chips against the installed `agy`, inside a sandbox and
+against a stand-in for its model, so it spends nothing. Run it after an
+agy upgrade.
+
+---
+
 ## Skills
 
 A skill is a folder holding a `SKILL.md` — instructions an agent loads
 when a task calls for them. Each agent uses the skills in its own skills
-folder: `~/.claude/skills`, `~/.codex/skills` and `~/.kimi-code/skills`
-for every folder, and `.claude/skills`, `.codex/skills` and
-`.kimi-code/skills` in a project for that project (Codex and Kimi Code
-also both read the shared `.agents/skills`). Skills keep working the way
-they do in a terminal: you call one by name (`/name` in Claude Code,
-`$name` in Codex, `/skill:name` in Kimi Code), or the model picks one
-that fits.
+folder: `~/.claude/skills`, `~/.codex/skills`, `~/.kimi-code/skills` and
+the Antigravity CLI's `~/.gemini/config/skills` for every folder, and
+`.claude/skills`, `.codex/skills`, `.kimi-code/skills` and
+`.agent/skills` in a project for that project (Codex, Kimi Code and the
+Antigravity CLI also read the shared `~/.agents/skills`, and a project's
+`.agents/skills`). The Antigravity
+CLI reads three more folders, which SipAI lists and leaves as they are:
+`~/.gemini/antigravity-cli/skills`, `~/.gemini/skills` (Gemini CLI's,
+which it reads too) and, in a project, `_agents/skills` and
+`_agent/skills`. Skills keep working the way they do in a terminal: you
+call one by name (`/name` in Claude Code and the Antigravity CLI, `$name`
+in Codex, `/skill:name` in Kimi Code), or the model picks one that fits.
 
 **Settings → Agent Skills** lists each agent's skills under that agent: the
 ones it has in every folder (**Skills · Global**), the chosen folder's
@@ -1467,8 +1854,8 @@ box, lists the folders you browsed there in the last month, the newest
 first (ten at most; one whose disk is away is left out until it is
 back), then **Choose Folder…**. A skill more than one agent has
 is listed under each, *shared with* the others beside its name — and *in
-the common folder* when its files sit in the `.agents/skills` that Codex
-and Kimi Code both read. Its **…** menu holds the rest:
+the common folder* when its files sit in the `.agents/skills` that Codex,
+Kimi Code and the Antigravity CLI read. Its **…** menu holds the rest:
 
 - **Share With** gives the skill to another agent. SipAI keeps one copy
   of a skill it shares in its library — `~/.sipai/skills`, or
@@ -1479,15 +1866,18 @@ and Kimi Code both read. Its **…** menu holds the rest:
   `SKILL.md` its own way: Kimi Code skips a skill whose header has no
   name, and Codex and Kimi Code both skip one with no description or
   with a value YAML can't read as written (a `:` inside a description,
-  say), all of which Claude Code loads as it is. So before sharing,
+  say), all of which Claude Code loads as it is; the Antigravity CLI
+  reads such a description as written, and skips most of the rest. So
+  before sharing,
   SipAI fixes what the new agent would skip the skill over — adding the
   missing line, putting the value in quotes, writing a description that
   is a list as one sentence, moving an indented header to the margin,
   clearing a stray tab or an invisible line-break character that Codex
   stops at — and carries **Only when I call it** over in that agent's
-  own words (Codex keeps it in its own `agents/openai.yaml`; Claude Code
-  and Kimi Code both read it from `SKILL.md`, so setting it for one of
-  those two sets it for the other). A share is one click; Settings →
+  own words (Codex keeps it in its own `agents/openai.yaml`; Claude Code,
+  Kimi Code and the Antigravity CLI all read it from `SKILL.md`, so
+  setting it for one of those sets it for the others). A share is one
+  click; Settings →
   Help explains what it moves and changes. What it can't fix for you —
   a name longer than Codex takes, a key given twice, a description that
   is a map rather than text, a line of the header that isn't valid YAML,
@@ -1502,15 +1892,15 @@ and Kimi Code both read. Its **…** menu holds the rest:
   and their *shared with* stops naming it. Deleting it from the last
   agent moves its folder to the Trash — unless the folder is one you
   linked in from somewhere else, which loses only its link. A skill in
-  `.agents/skills` taken from one of Codex and Kimi Code moves into
-  SipAI's library and stays linked for the other, if that one is
-  installed.
+  `.agents/skills` taken from one of the agents that read it moves into
+  SipAI's library and stays linked for the others that are installed.
 - **On, Only when I call it, Off.** Off uses the agent's own switch,
   and says where it applies: Claude Code's is saved for the project the
   skill's folder belongs to — the top folder of its repository, or the
   folder itself outside one — *Off (applies to folder)*, and for your
   home folder on Global — Codex's applies everywhere — *Off (applies to
-  every folder)* — and Kimi Code has none (delete it there instead).
+  every folder)* — and Kimi Code and the Antigravity CLI have none
+  (delete it there instead).
   Only when I call it stops the model from using a skill on its own, and
   SipAI writes it into the skill's own files, so every agent that has
   the skill respects it.
@@ -1528,7 +1918,10 @@ and Kimi Code both read. Its **…** menu holds the rest:
   a hidden or direction-changing character, a space at either end or two
   in a row, a blank other than a space, a stray accent mark, `<` or `>`
   (rename the folder; SipAI's own names never do), and calls a skill whose
-  `name:` holds one by its folder's name instead. Clicking a skill's name
+  `name:` holds one — or any space — by its folder's name instead. A name
+  with a space in it can't be called, so a skill whose folder's name has
+  a space inside is offered only when its `name:` is one Claude Code
+  takes. Clicking a skill's name
   shows where its files are,
   how each agent calls it, and anything in it only one agent understands.
   SipAI edits the skills it keeps — those in its library, in an agent's
@@ -1547,7 +1940,7 @@ instructions; **Add…** brings one in from a folder, a `.zip` or a
 you trust, since a skill can include scripts an agent may run (an
 archive holding a link to a file outside itself is refused). A name is
 refused when an agent you tick already has a skill called that, among
-its global skills or in the folder: the three agents disagree about
+its global skills or in the folder: the agents disagree about
 which of two same-named skills they use, so SipAI keeps each agent to
 one. Different agents can use the same name, and so can two different
 project folders. Plugin,
@@ -1561,10 +1954,11 @@ session's text box — preloads skills. Click it, tick the skills you want
 from **Global**, **This folder** and the session folder's subfolders
 (**Subfolder · *name***), and press **Done**; the robot turns orange.
 Each chosen skill loads once, with your next message, and stays in the
-conversation. When a long conversation is summarised, Claude Code and
-Codex are sent the skill again with your next message; Kimi Code keeps
-it by itself, and is sent it again only when it had to trim your
-earlier messages to make room. Unticking a skill stops it from being
+conversation. When a long conversation is summarised, Claude Code,
+Codex and the Antigravity CLI are sent the skill again with your next
+message; Kimi Code usually keeps
+it by itself, and is sent it again only when the summary left out the
+message that loaded it. Unticking a skill stops it from being
 sent again, but what it already put into the conversation stays —
 edit an earlier message, or start a new session, to leave it
 behind. Click the orange robot to see where each one stands — loaded,
@@ -1578,7 +1972,7 @@ the list, dimmed, so you can untick it.
 A subfolder's skill is not one a session started in the folder above
 it begins with, so how it loads depends on the agent: Claude Code
 (2.1.287 or newer) and Codex (0.160.0 or newer) load it in any mode,
-and Kimi Code only in a session started in
+and Kimi Code and the Antigravity CLI only in a session started in
 that subfolder — where it can't load, it is listed dimmed with the
 reason. The session still works in its own folder. A subfolder's skill
 named like one the session already has — its folder's or a global one —
@@ -1588,9 +1982,13 @@ Kimi Code are offered the session's own. Kimi Code takes one
 skill per message, so its chip (and a Kimi task) holds one skill at a
 time; a message that loads it goes through Kimi's own front end, in
 **Never Ask** too, and a skill whose name has a space or a slash in it
-can't be called there and is listed dimmed. Chat only turns load none;
-Claude Code needs to be 2.1.283 or newer and Kimi Code 2.1.1 or newer —
-an older one lists its skills dimmed, with a note to update it.
+can't be called there and is listed dimmed. The Antigravity CLI takes
+several skills with one message, as leading `/name`s; one it doesn't
+offer the session, or one named like one of its own commands (`/plan`,
+`/compact`…), isn't sent, and the session says so. Chat only turns load
+none; Claude Code needs to be 2.1.283 or newer, Kimi Code 2.1.1 or newer
+and the Antigravity CLI 1.5.16 or newer — an older one lists its skills
+dimmed, with a note to update it.
 
 ## Scheduled tasks
 
@@ -1617,8 +2015,9 @@ runs are showing. Clicking a folded task's row shows its runs and opens
 the task's page; clicking the row again hides the runs and nothing
 else — whatever is on screen stays. Open a run by clicking the run.
 While one of its runs
-is going, the pulsing dot follows the task's name, and a run you have not
-opened leaves the steady blue dot there — both, when both are true.
+is going, the pulsing dot follows the task's name; while one is waiting
+for you, the raised hand does; and a run you have not opened leaves the
+steady blue dot there — all that are true, side by side.
 
 The agent is part of the definition, not a global setting: a task created
 from a Codex session runs under Codex, one created from a Claude Code
@@ -1648,8 +2047,8 @@ question a run asks waits on a card for you, and the run stays open
 until you answer. Non-stop answers questions and nothing else: in a mode
 that asks before it acts — Claude Code's Manual, Accept Edits (for
 commands) and Plan, and Auto when it is unsure; Default wherever the
-tool's own default asks; Plan on Codex; Ask When Needed and Plan on Kimi
-Code — an approval card waits for you whether the box is ticked or not.
+tool's own default asks; Ask for approval and Plan on Codex; Ask When
+Needed and Plan on Kimi Code — an approval card waits for you whether the box is ticked or not.
 For a task meant to run with nobody there, pick a mode that does not
 ask. A task created from the composer takes the composer's mode and
 Non-stop as they stand — Default stays Default. Files attached in the
@@ -1753,16 +2152,16 @@ had open.
 | Section | What's in it |
 |---|---|
 | **Chat Settings** | A short explanation of what a chat is — a message sent straight to a provider's API on your own key, billed per token — pointing anyone who would rather use a subscription at an agent session's **Chat only** mode; then every configured model, which one is the default, add / remove, and the provider each belongs to; then the system prompt sent with every chat message, and named roles — reusable prompts you switch between per chat. The prompt and roles are for chats only: agent sessions, Chat only mode included, never use them. One starter role (Code Reviewer) ships as a worked example; add your own with **Add Role** |
-| **Agent Initialization** | Why a command-line tool is needed, then one card per agent — Claude Code, Codex, Kimi Code — with the installed version, whether it is signed in and as what, and what it needs: **Install** (the vendor's own installer, or OpenAI's release package for Codex), **Sign In** (a subscription, or pay-per-use billing — an Anthropic Console sign-in for Claude Code, an API key for Codex and Kimi Code), and — once installed, signed in or not — **Delete** (the same as uninstalling in Terminal, offered when SipAI can tell how the tool was installed; sessions and any sign-in stay; on a tool not signed in it sits before Sign In), plus **Sign out** and a **Show … in SipAI** checkbox that hides the agent everywhere without removing it. Opening it asks each installed tool, with its own login, what it is signed in as. Updating a tool is under Updates |
+| **Agent Initialization** | Why a command-line tool is needed, then one card per agent — Claude Code, Codex, Kimi Code, the Antigravity CLI — with the installed version, whether it is signed in and as what (the Antigravity CLI says only that it is), and what it needs: **Install** (the vendor's own installer, or OpenAI's release package for Codex), **Sign In** (a subscription, or pay-per-use billing — an Anthropic Console sign-in for Claude Code, an API key for Codex and Kimi Code; for the Antigravity CLI, a Google account, through agy's own sign-in page in the browser), and — once installed, signed in or not — **Delete** (the same as uninstalling in Terminal, offered when SipAI can tell how the tool was installed; sessions and any sign-in stay; on a tool not signed in it sits before Sign In), plus **Sign out** and a **Show … in SipAI** checkbox that hides the agent everywhere without removing it. Claude Code, Codex and Kimi Code can hold more than one account: **Sign in one more account** adds one — for Claude Code and Codex in a folder of its own, `~/.claude-2` or `~/.codex-2` — and the card then lists each with its own **Sign out** and **Rename…** (see [More than one account](#more-than-one-account)). Opening it asks each installed tool, with its own login, what it is signed in as. Updating a tool is under Updates |
 | **Agent Skills** | Each agent's skills under that agent — its own for every folder and for the chosen one, its plugins' and its built-in ones — with a *shared with* hint on a skill other agents have too; each skill's … menu switches it On, Only when I call it or Off, pins it so new sessions start with it, shares it with another agent (fixing its `SKILL.md` first where that agent reads it differently) and deletes it from that agent alone; New Skill and Add…. See [Skills](#skills) |
 | **Files & Notes** | The dedicated folder the sidebar's local-files section browses, and which model writes notes |
 | **Display** | Appearance (System / Light / Dark); Zoom, four sizes — Small, Default, Larger, Large text mode — that scale the sidebar, the conversation, the text box and the controls under it, the scheduled-task page, notes, and Settings itself together, and widen line spacing as they grow (the space between paragraphs and list items grows with it); the View menu's Zoom In (⌘+), Zoom Out (⌘−) and Actual Size (⌘0) move the same setting from anywhere, and a conversation, a chat or a note's preview keeps the line you were reading at the top; switches for the sidebar's Notes, Chats and Chat groups sections (a section's own … menu → Hide turns its switch off); a toggle for the notifications beside the logo (the sidebar's logo and wordmark are always shown — the notifications take the wordmark's place); the chatbox toggles (context usage, note button, note prompt, chat-group chip, role chip); Compact view for agent sessions (the toolbar window's switch, and View → Agent Session Compact View, ⌃⌘O); and spell-checking in the text boxes |
 | **Labels** | Rename "You", "AI", and each agent's label as they appear above messages |
 | **Language** | English and 中文 ship; switching asks for a restart, and warns that any agent turn in progress will be stopped |
-| **Usage** | What each agent's plan reports — the toolbar T window's figures, with more room: Claude Code's own account of what is using your limits, Codex's credits, workspace spend cap, limit resets (usable here, after Codex's own confirmation), its lifetime, peak-day and streak figures and a year of token activity (point at a day for its exact token count), Kimi Code's 5-hour and monthly limits (weekly too on older plans) and Extra Usage — each beside a link to the tool's own usage page. An agent on an API key gets one line saying where it is billed, with the provider's page where there is one. The figures are asked for when the section opens, unless they are under a minute old, and with ↻; no tokens are spent |
+| **Usage** | What each agent's plan reports — the toolbar T window's figures, with more room: Claude Code's own account of what is using your limits, Codex's credits, workspace spend cap, limit resets (usable here, after Codex's own confirmation), its lifetime, peak-day and streak figures and a year of token activity (point at a day for its exact token count), Kimi Code's 5-hour and monthly limits (weekly too on older plans) and Extra Usage, the Antigravity CLI's limits per group of models, its own account of them and its credits — each beside a link to the tool's own usage page, where it has one. An agent on an API key gets one line saying where it is billed, with the provider's page where there is one. The figures are asked for when the section opens, unless they are under a minute old, and with ↻; no tokens are spent |
 | **Updates** | The running version, **Check Now**, a *Last checked* readout, and a toggle for the once-daily automatic check — and, when there is one, SipAI's new version with **Update…**, which shows its release notes and installs it — then one row per installed agent command-line tool not hidden in Agent Initialization: its version, whether a newer release exists, and **Update**, with switches for the tools' release check and for updating them automatically. A blue download icon beside this row (and beside **Settings** in the sidebar) means something here is new |
 | **Privacy** | What SipAI keeps and sends, in three short paragraphs: it collects no data and keeps your chats, notes and settings on your Mac; what you send to an AI model goes straight to that provider, whose own privacy policy says how it handles your data (a note goes to your note model's provider); and apart from your AI providers it goes online only for the update checks, which you can turn off under Updates |
-| **Help** | Expandable answers to the questions that come up most — getting a key, requests that fail, token usage and cost, why Codex shows a 258k window and how to get the larger one (with the two buttons that change it), why Claude Code said “Prompt is too long”, how much of a plan is used, what Chat only is, what Compact view changes, why Codex sometimes asks a question as plain text instead of on a card, what happens when an MCP server asks for your input, what happens when an agent runs something in the background, sending a message while the agent works, which of Codex's own commands work here, how cloud sessions work, chats versus agent sessions, agent CLI setup, what sharing a skill with another agent does, how the skill chip loads skills, where data lives, prompts and roles, organising and exporting, hiding a sidebar section or marking or deleting a whole group, and macOS folder permissions |
+| **Help** | Expandable answers to the questions that come up most — getting a key, requests that fail, token usage and cost, why Codex shows a 258k window and how to get the larger one (with the two buttons that change it), when Claude Code compacts a conversation and how to use a model's whole window (with a button per model that changes it), why Claude Code said “Prompt is too long”, how much of a plan is used, what Chat only is, what Compact view changes, why Codex sometimes asks a question as plain text instead of on a card, why Codex doesn't always ask you before it acts, what happens when an MCP server asks for your input, what happens when an agent runs something in the background, sending a message while the agent works, which of Codex's own commands work here, how cloud sessions work, chats versus agent sessions, what SipAI can do with the Antigravity CLI, agent CLI setup, using more than one account with an agent, what sharing a skill with another agent does, how the skill chip loads skills, where data lives, prompts and roles, organising and exporting, hiding a sidebar section or marking or deleting a whole group, and macOS folder permissions |
 
 **Updates apply to release copies.** The test is a team identifier on
 the running app's signature. A copy built to run locally — ad hoc, which
@@ -1793,13 +2192,15 @@ the old binary knows, and Claude Code bakes its model aliases into its
 binary, so one release behind can mean one model behind. Each tool's row
 therefore names the installed version and, once a check has
 succeeded, whether a newer release exists. The check asks the npm
-registry (Claude Code, Codex) and `code.kimi.com` (Kimi Code) every
+registry (Claude Code, Codex), `code.kimi.com` (Kimi Code) and Google's
+release manifest for the Antigravity CLI — the file Google's own
+installer reads — every
 eight hours, sends nothing about you, is silent when it fails, and has
 its own toggle — off, the rows still state the installed versions and
 nothing leaves the machine.
 **Update** runs the tool's own command — `claude update`, `codex update`,
-`kimi upgrade` — and judges success by the version moving, never by the
-exit code. Two installs take another road. A Codex installed from
+`kimi upgrade`, `agy update` — and judges success by the version moving,
+never by the exit code. Two installs take another road. A Codex installed from
 Agent Initialization is updated the way it was installed — OpenAI's release
 package for the new version, checked the same way — because `codex
 update` does not recognise that install. And a Kimi Code installed by
@@ -1868,7 +2269,8 @@ minute, or as soon as you switch back to it.
 chats, chat groups, notes, models, API keys, scheduled-task definitions
 and every setting, then returns the app to first-run setup without
 quitting. The agent CLIs' own stores (`~/.claude/projects`, `~/.codex`,
-`~/.kimi-code`) are untouched — but `~/.claude/scheduled-tasks` *is*
+`~/.kimi-code`, `~/.gemini/antigravity-cli`) are untouched — but
+`~/.claude/scheduled-tasks` *is*
 emptied, deliberately: a reset app must not keep firing tasks you can no
 longer see. Past runs of those tasks survive, as ordinary sessions.
 
@@ -1907,11 +2309,12 @@ and writes into them only in each agent's own format: a branch (a new
 Claude Code transcript beside the original, a Kimi session directory in
 `kimi fork`'s shape plus one `session_index.jsonl` line, or a fork Codex
 makes itself), a rename (Claude Code's `custom-title` record plus
-`custom-title.json`, Kimi's `state.json`; Codex names stay in SipAI's
-config), an edit sent in place (made by each agent itself: Claude Code's
+`custom-title.json`, Kimi's `state.json`; Codex's and the Antigravity
+CLI's names stay in SipAI's config), an edit sent in place (made by each agent itself: Claude Code's
 next turn resuming at the earlier message, Codex's revert, Kimi Code's
 undo), a Kimi Chat only turn's `tool-policy/state.json`, put back when
-the turn ends, and — through Codex itself — `model_context_window` in
+the turn ends, with the record that gives a session its tools back where
+Kimi made its list without them, and — through Codex itself — `model_context_window` in
 `~/.codex/config.toml`. Skills you share from Settings → Agent Skills live in
 SipAI's skill library, `~/.sipai/skills` (or `.sipai/skills` in a
 project), with a link in each agent's skills folder; a skill switched off
@@ -1953,7 +2356,10 @@ did keep some there, a key in its header included.
 One caveat that trips people up: an app launched from the Dock inherits
 launchd's minimal environment, not your `~/.zshrc` exports. SipAI works
 around this by capturing your login shell's environment at startup, so
-env-var keys resolve the way they do in a terminal.
+env-var keys resolve the way they do in a terminal. It also tells the
+tools it starts that text is UTF-8, as Terminal does, or passes on the
+encoding your login shell states (`LC_ALL`, `LC_CTYPE` or `LANG`), so the
+commands an agent runs keep Chinese and accented characters whole.
 
 ---
 
@@ -1992,6 +2398,7 @@ SipAI-macOS/
     │   ├── AgentCLIUpdates.swift         agent CLI versions, release checks, updaters
     │   ├── AgentEventParsing.swift       claude stream-json → StreamEvent
     │   ├── AgentGuide.swift              presence (listed / not), install, sign-in, delete
+    │   ├── AgentHomes.swift              another account's folder (~/.claude-2, ~/.codex-2)
     │   ├── AgentLaunchOptions.swift      mode / model / effort / speed, Chat only, catalogs
     │   ├── AgentManager.swift            CLI detection, session list, history cache
     │   ├── AgentQuestions.swift          a question card's form, its answers, the clock's pause
@@ -2017,6 +2424,7 @@ SipAI-macOS/
     │   ├── KimiSessionFork.swift         branching a Kimi session
     │   ├── KimiSessions.swift            Kimi wire-file scanner + reader
     │   ├── KimiToolPolicy.swift          the tool-policy file a Kimi Chat only turn uses
+    │   ├── KimiSettledTools.swift        a Kimi session's tools, given back after one
     │   ├── KimiWebTurn.swift             a new Kimi session's first Chat only turn
     │   ├── MCPBridge.swift               approval and question bridge (UDS + approver.py)
     │   ├── McpElicitation.swift          an MCP server's form or link, drawn and answered
@@ -2067,8 +2475,9 @@ SipAI-macOS/
     │   ├── Notes/                        note viewer + editor
     │   ├── Settings/                     settings pages, the menu and sidebar
     │   │                                 list that reach them, Agent Initialization pane
-    │   └── Sidebar/                      the logo and its notice bubble; sections:
-    │                                         chats, groups, agents, notes, files
+    │   └── Sidebar/                      the logo and its notice bubble, the signs
+    │                                     a row shows; sections: chats, groups,
+    │                                     agents, notes, files
     └── Resources/
         ├── Assets.xcassets               app icon + logo renditions
         ├── approver.py                   MCP approver spawned by Claude Code
@@ -2194,8 +2603,16 @@ the attempt; one that retries in silence gets a note in the transcript
 after five minutes with no output, saying the turn is still running and
 may be blocked. If
 your network needs a proxy, export `HTTP_PROXY` / `HTTPS_PROXY` /
-`ALL_PROXY` in your login shell: agent CLIs ignore the macOS system
-proxy, and SipAI passes those variables from your shell to the agent.
+`ALL_PROXY` in your login shell: not every agent CLI follows the macOS
+system proxy, and SipAI passes those variables from your shell to the
+agent.
+
+**A command an agent runs stops with "illegal byte sequence"**
+It met a file in an older text encoding, such as Latin-1. Commands treat
+text as UTF-8, as they do in Terminal, and `sed` and `tr` then refuse
+such a file. Ask the agent to put `LC_ALL=C` in front of that command. To
+have commands take text byte by byte, export `LC_CTYPE=C` in your login
+shell and relaunch SipAI; Codex's always run in UTF-8, by its own choice.
 
 **An agent's section is missing even though I have sessions**
 SipAI lists an agent only while its CLI is installed AND signed in, and
@@ -2204,35 +2621,44 @@ which of the three is missing and offers the fix. SipAI looks for the
 binary on its own search list plus your login shell's `PATH`, and for
 the sign-in in the CLI's own files (`~/.claude.json`, `~/.codex/auth.json`,
 kimi's `config.toml` and token file); a `login` in a terminal is noticed
-within a few seconds, no relaunch. Sessions live under
-`~/.claude/projects/*/<session-id>.jsonl`, `~/.codex/sessions/`, and
-`$KIMI_CODE_HOME/sessions/` (default `~/.kimi-code/sessions/`) and are
-never touched by any of this.
+within a few seconds, no relaunch. The Antigravity CLI keeps its sign-in
+in the macOS Keychain, so SipAI asks `agy` itself instead — when SipAI
+starts, when you come back to it while agy reads as signed out, and when
+Settings → Agent Initialization opens. Sessions live under
+`~/.claude/projects/*/<session-id>.jsonl`, `~/.codex/sessions/`,
+`$KIMI_CODE_HOME/sessions/` (default `~/.kimi-code/sessions/`) and
+`~/.gemini/antigravity-cli/`, and are never touched by any of this.
 
 **Install in Agent Initialization said it ran, but Terminal can't find the tool**
 The tool went where its installer puts it — `~/.local/bin` for Claude
 Code; OpenAI's package in `~/.local/share/sipai/codex`, with a `codex`
-link in `~/.local/bin`, for Codex; `~/.kimi-code/bin` for Kimi Code.
-SipAI finds those directories itself; a Terminal only does if they are
-on your shell's `PATH`. Kimi's installer adds its own line to your
-shell's startup file; for the other two SipAI appends one guarded line
-putting `~/.local/bin` on the `PATH` — to `~/.zshrc` for zsh, `~/.bashrc`
-or `~/.profile` for bash, `config.fish` for fish, and to nothing for any
-other shell — when your login shell's `PATH` lacks the directory. Open a
-new Terminal window for it to take effect.
+link in `~/.local/bin`, for Codex; `~/.kimi-code/bin` for Kimi Code;
+`~/.local/bin` for the Antigravity CLI. SipAI finds those directories
+itself; a Terminal only does if they are on your shell's `PATH`. Kimi's
+installer adds its own line to your shell's startup file; Google's does
+only where that file already exists. For Claude Code, Codex and the
+Antigravity CLI, SipAI then appends one line putting `~/.local/bin` on
+the `PATH` — to `~/.zshrc` for zsh, `~/.bashrc` or `~/.profile` for
+bash, `config.fish` for fish, and to nothing for any other shell — when
+your login shell's `PATH` lacks the directory and the file doesn't name
+it yet. Open a new Terminal window for it to take effect.
 
 **Approval cards never appear**
 `MCPBridge` writes `approver.py` into
 `~/Library/Application Support/SipAI/mcp/` and Claude Code runs it with
-Python 3. Without a reachable `python3` the approver can't start, and the
-request never reaches the app. (Codex and Kimi Code ask through their
-own protocols and need none of this.)
+Python 3. Without a reachable `python3` the approver can't start: the
+turn says so in a line, no request reaches the app, and Claude Code stops
+with an error at the first tool it tries to use. (Codex, Kimi Code and
+the Antigravity CLI ask through their own protocols and need none of
+this.)
 
 **Kimi in Terminal can't run commands or edit files in one session**
-An asking-mode turn binds its Kimi session to that conversation's
+On a Kimi Code older than 2.7, an asking-mode turn binds its Kimi session
+to that conversation's
 runtime, and SipAI binds it back when the turn ends (see [Kimi
 Code](#kimi-code)). If SipAI was force-quit mid-turn, the session keeps
-the binding until SipAI next launches or opens it — both repair it.
+the binding until SipAI next launches or opens it — both repair it, and so
+does updating Kimi Code.
 
 **macOS asks for permission to a folder over and over**
 Being asked *once* per folder is normal: agent sessions read and edit
@@ -2330,7 +2756,8 @@ bundled.
 SipAI is an independent project with no affiliation to, sponsorship by,
 or endorsement from any AI provider. Claude and Claude Code are
 trademarks of Anthropic; Codex and ChatGPT are trademarks of OpenAI;
-Kimi and Kimi Code are trademarks of Moonshot AI; every other provider
+Kimi and Kimi Code are trademarks of Moonshot AI; Antigravity and Gemini
+are trademarks of Google; every other provider
 and product named here belongs to its respective owner. Those names
 appear only to say what SipAI interoperates with.
 
@@ -2338,8 +2765,8 @@ appear only to say what SipAI interoperates with.
 
 SipAI was written with the help of AI coding assistants. The main
 assistant was **Claude Code**; **Codex** and **Kimi Code** also made
-their contributions. They are the same three agents the app drives —
-SipAI is a client for the tools it was built with.
+their contributions. They are among the agents the app drives — SipAI
+is a client for the tools it was built with.
 
 That changes nothing about who is responsible for it. One human author
 directed the work, reviewed what went in, holds the copyright and

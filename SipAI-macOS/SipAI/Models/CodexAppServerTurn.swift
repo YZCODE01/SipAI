@@ -1,6 +1,7 @@
 // CodexAppServerTurn.swift
-// One codex turn through codex's own front end — Default, Plan, or one of
-// the fixed modes (Read Only, Workspace Write, Full Access) — spoken over
+// One codex turn through codex's own front end — Default, Ask for
+// approval, Plan, or one of the fixed modes (Read Only, Workspace Write,
+// Full Access) — spoken over
 // `codex app-server` (the rules are CodexAppServer.swift). The runner
 // owns the child and the end of the turn (`AgentRPCTurn`); this owns the
 // conversation:
@@ -11,9 +12,10 @@
 //   effort, speed — a fixed mode's thread is started stating its own
 //   permissions) or, for a resumed thread, a turnless thread/start to
 //   ask for them — deleted as soon as it has answered — and thread/resume
-//   stating them, or the fixed mode's → turn/start (the permissions,
-//   model, effort, speed and collaboration mode stated every turn) → the
-//   turn's items, codex's requests, and `turn/completed`.
+//   stating them, or the fixed mode's → turn/start (the permissions —
+//   Ask for approval's own over the folder's — model, effort, speed and
+//   collaboration mode stated every turn) → the turn's items, codex's
+//   requests, and `turn/completed`.
 //
 // Codex's items are drawn through the parser every codex turn goes
 // through, in the shape `codex exec --json` prints them, so a turn reads
@@ -40,9 +42,13 @@ final class CodexAppServerTurn: AgentRPCTurn {
     private let command: CodexCommandTurn?
     private let mode: CodexAppServer.Mode
     /// A fixed mode's own permissions (`CodexAppServer.fixedPermissions`),
-    /// stated in place of codex's default for the folder; nil for Default
-    /// and Plan.
+    /// stated in place of codex's default for the folder; nil for every
+    /// other mode.
     private let fixed: CodexAppServer.Permissions?
+    /// Ask for approval's own (`CodexAppServer.askForApproval`), stated on
+    /// the turn over what its thread was opened with; nil for every turn but
+    /// one in that mode, or in Plan picked from it.
+    private let askingUser: CodexAppServer.Permissions?
     /// The skills folders of the session folder's SUBFOLDERS whose skills
     /// this turn loads: codex lists them, and the mention line loads
     /// one, only once they are added (`SkillSubfolderReach`).
@@ -107,6 +113,8 @@ final class CodexAppServerTurn: AgentRPCTurn {
     /// The thread's running token totals before the turn and as of now.
     private var totalBefore: [String: Any]?
     private var totalNow: [String: Any]?
+    /// The requests codex's own reviewer is looking at (`CodexApprovalReview`).
+    private var reviewing: Set<String> = []
     /// The turn's commands, and whether the model has answered
     /// (`CodexBackgroundCommands`).
     private var commands = CodexBackgroundCommands()
@@ -130,7 +138,7 @@ final class CodexAppServerTurn: AgentRPCTurn {
     private static let terminalCheckInterval: UInt64 = 5_000_000_000
 
     /// nil unless `options` names a mode that runs through codex's front
-    /// end: Default, Plan, or a fixed mode. A compaction runs in any mode
+    /// end: any but Chat only. A compaction runs in any mode
     /// — it touches no file — and in Chat only too, as codex's Default.
     init?(text: String, options: AgentLaunchOptions, command: CodexCommandTurn? = nil,
           extraSkillRoots: [String] = [],
@@ -151,6 +159,7 @@ final class CodexAppServerTurn: AgentRPCTurn {
         self.command = command
         self.mode = mode
         self.fixed = CodexAppServer.fixedPermissions(for: options.permissionMode)
+        self.askingUser = CodexAppServer.askForApproval(options)
         self.extraSkillRoots = extraSkillRoots
         self.subfolderSkills = subfolderSkills
         self.textWithoutSubfolderSkills = textWithoutSubfolderSkills ?? text
@@ -251,12 +260,9 @@ final class CodexAppServerTurn: AgentRPCTurn {
                 // given no turn — stated on the resume, or the thread runs
                 // on its last turn's approval policy. A fixed mode states
                 // its own permissions and takes only the model, effort and
-                // speed from the answer. The thread asked states nothing: a
-                // resume records no folder trust, as `codex exec resume`
-                // records none.
+                // speed from the answer.
                 let asked = try await peer.request(
-                    "thread/start", params: CodexAppServer.threadStartParams(cwd: cwd))
-                    as? [String: Any]
+                    "thread/start", params: CodexAppServer.threadStartParams()) as? [String: Any]
                 // It has answered, and is let go at once: loaded, it keeps
                 // a second set of the user's MCP servers running beside the
                 // session's own for the whole turn. Never the session's own
@@ -283,8 +289,7 @@ final class CodexAppServerTurn: AgentRPCTurn {
                 threadId = existing
             } else {
                 opened = try await peer.request(
-                    "thread/start", params: CodexAppServer.threadStartParams(cwd: cwd, stating: fixed,
-                                                                             serviceTier: speedPin))
+                    "thread/start", params: CodexAppServer.threadStartParams(stating: fixed, serviceTier: speedPin))
                     as? [String: Any]
                 folderAnswer = opened
                 permissions = fixed ?? CodexAppServer.permissions(fromOpened: opened)
@@ -336,7 +341,8 @@ final class CodexAppServerTurn: AgentRPCTurn {
                     "turn/start",
                     params: CodexAppServer.turnStartParams(
                         threadId: tid, text: text, cwd: cwd, mode: mode, settings: settings,
-                        permissions: permissions, threadModel: threadModel)) as? [String: Any]
+                        permissions: permissions, askingUser: askingUser,
+                        threadModel: threadModel)) as? [String: Any]
             case .compact?:
                 // Codex's `/compact`: a turn of its own, one compaction item,
                 // no message. Its id arrives with `turn/started`.
@@ -560,7 +566,7 @@ final class CodexAppServerTurn: AgentRPCTurn {
                     // A message steered into the turn, put in at this step:
                     // its row goes here, as the rollout places it.
                     steersInFlight.remove(at: index)
-                    host.steerTaken(text: text)
+                    host.steerTaken(text: text, opensTurn: false)
                 }
                 return
             }
@@ -576,7 +582,7 @@ final class CodexAppServerTurn: AgentRPCTurn {
             // Real output: whatever codex was retrying, it got through. The
             // notice is the state of the connection, not a log of it — the
             // same rule a headless turn's stdout follows.
-            if !events.isEmpty { host.setNotice(nil) }
+            if !events.isEmpty { host.setNotice(CodexApprovalReview.line(reviewing: reviewing.count)) }
             host.emit(events)
             // The commands the answer waits on, after the rows: a command's
             // output lands before the line naming it goes. The last one
@@ -601,6 +607,9 @@ final class CodexAppServerTurn: AgentRPCTurn {
             let notice = parsed(CodexAppServer.execEvents(method: method, params: params),
                                 host: host).notice
             if let notice { host.setNotice(notice) }
+        case "item/autoApprovalReview/started", "item/autoApprovalReview/completed", "guardianWarning":
+            guard isThisTurn(params) else { return }
+            approvalReview(method: method, params: params, host: host)
         case "thread/tokenUsage/updated":
             let total = (params["tokenUsage"] as? [String: Any])?["total"] as? [String: Any]
             if turnRequested { totalNow = total } else { totalBefore = total }
@@ -615,6 +624,25 @@ final class CodexAppServerTurn: AgentRPCTurn {
         default:
             break
         }
+    }
+
+    /// Codex's own reviewer answers what the turn asks for in the user's
+    /// place: said while it looks, and in codex's words what it would not
+    /// allow (`CodexApprovalReview`).
+    private func approvalReview(method: String, params: [String: Any], host: AgentRPCHost) {
+        if method == "guardianWarning" {
+            guard let words = CodexApprovalReview.row(liveNotice: params["message"] as? String) else { return }
+            host.emit([StreamEvent(kind: .userMessage(text: words), isSystemNotice: true,
+                                   sentIntoTurn: true, belongsToAnswer: true)])
+            return
+        }
+        let review = params["reviewId"] as? String ?? params["targetItemId"] as? String ?? ""
+        if method == "item/autoApprovalReview/started" {
+            reviewing.insert(review)
+        } else {
+            reviewing.remove(review)
+        }
+        host.setNotice(CodexApprovalReview.line(reviewing: reviewing.count))
     }
 
     /// Whether a notification is about this turn. Before codex has named

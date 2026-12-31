@@ -17,7 +17,7 @@
 # switches, the release table and the install routes) and asks each about a
 # key no agent has, and about the three agents, whose answers must not
 # move. Section 2 reads the sources: a switch over an agent that names
-# Codex or Kimi Code names Claude Code too; no "not Codex and not Kimi"
+# another agent names Claude Code too; no "not Codex and not Kimi"
 # test stands for Claude Code; no parameter defaults to claude's key; and
 # the few places that keep claude's key on purpose are the ones its list
 # names, each with its reason (`scan.py`).
@@ -62,20 +62,25 @@ if ! swiftc -O -o "$out/unknownagent" \
   "$here/../AgentSessionFork/Stubs.swift" "$out/Extracted.swift" "$here/main.swift" \
   "$m/AttachmentInline.swift" \
   "$m/SkillModel.swift" \
+  "$m/SkillModel+Antigravity.swift" \
   "$m/ShellCommands.swift" \
   "$m/AgentSession.swift" \
+  "$m/AgentSessionScanner+Turns.swift" \
   "$m/AgentEventParsing.swift" \
   "$m/AgentSessionFork.swift" \
   "$m/AgentSessionRename.swift" \
   "$m/CodexSessions.swift" \
+  "$m/CodexSessions+Homes.swift" \
   "$m/CodexRecordedTools.swift" \
   "$m/CodexEventParsing.swift" \
   "$m/CodexSessionFork.swift" \
+  "$m/AgentHomes.swift" \
   "$m/KimiSessions.swift" \
   "$m/KimiEventParsing.swift" \
   "$m/KimiSessionFork.swift" \
   "$m/AgentSessionRewind.swift" \
   "$m/AgentLaunchOptions.swift" \
+  "$m/AgentAccounts.swift" \
   "$m/KimiToolPolicy.swift" \
   "$m/ConfigManager.swift" \
   "$m/ProviderCatalog.swift" 2>"$out/build.log"; then

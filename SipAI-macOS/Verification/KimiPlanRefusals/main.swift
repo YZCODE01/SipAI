@@ -31,11 +31,29 @@ func request(model: String, alias: String, agent: String = "main") -> String {
     json(["type": "llm.request", "agentId": agent, "kind": "loop", "provider": "openai",
           "model": model, "modelAlias": alias, "time": 0])
 }
-func ended(_ reason: String, error: [String: Any]? = nil) -> String {
+func ended(_ reason: String, error: [String: Any]? = nil, called: [String]? = nil) -> String {
     var obj: [String: Any] = ["type": "turn.ended", "agentId": "main", "turnId": 0, "reason": reason,
                               "durationMs": 45, "time": 0]
     if let error { obj["error"] = error }
+    if let called {
+        obj["modelSteps"] = called.map { ["model": $0, "provider": "openai", "isKfc": false, "step": 1, "role": "step"] }
+    }
     return json(obj)
+}
+// Kimi 2.11's records: no `llm.request`. The session's model is on
+// `profile.bind` as it is made and on `config.update` when it changes, both
+// by alias; a call that was answered names its alias on `usage.record`; and
+// `turn.ended` lists the models the turn called, by the provider's own name.
+func bind(_ alias: String, agent: String = "main") -> String {
+    json(["type": "profile.bind", "agentId": agent, "modelAlias": alias, "profileName": "agent",
+          "systemPrompt": "You are a harness.", "time": 0])
+}
+func change(_ alias: String) -> String {
+    json(["type": "config.update", "agentId": "main", "modelAlias": alias, "thinkingEffort": "off", "time": 0])
+}
+func usage(_ alias: String, agent: String = "main") -> String {
+    json(["type": "usage.record", "agentId": agent, "model": alias, "usageScope": "turn",
+          "usage": ["inputOther": 10, "output": 1], "time": 0])
 }
 func refusal(_ message: String, code: String = "provider.auth_error", status: Int = 403) -> [String: Any] {
     ["code": code, "message": message, "name": "APIStatusError",
@@ -107,6 +125,33 @@ check("a turn still open, or one stopped, says nothing",
                                             ended("cancelled")].joined(separator: "\n"), since: nil) == nil)
 check("a line cut by the tail's start, or not JSON, is passed over",
       KimiPlanRefusal.verdict(wireTail: "ype\":\"turn.ended\",\"x\nnot json\n" + refusedTurn, since: nil)
+          == KimiPlanRefusal.Verdict(refused: ["kimi-code/k3"], answered: []))
+
+func newer(_ lines: String...) -> KimiPlanRefusal.Verdict? {
+    KimiPlanRefusal.verdict(wireTail: lines.joined(separator: "\n"), since: nil)
+}
+check("a newer kimi's record, which names no request: the refusal marks the alias the session runs on",
+      newer(bind("kimi-code/k3"), prompt(1000), ended("failed", error: refusal(noK3), called: ["k3"]))
+          == KimiPlanRefusal.Verdict(refused: ["kimi-code/k3"], answered: []))
+check("…the one it was changed to, where the message named another",
+      newer(bind("kimi-code/kimi-for-coding"), prompt(1000), usage("kimi-code/kimi-for-coding"),
+            ended("completed", called: ["kimi-for-coding"]), change("kimi-code/k3"), prompt(5000),
+            ended("failed", error: refusal(noK3), called: ["k3"]))
+          == KimiPlanRefusal.Verdict(refused: ["kimi-code/k3"], answered: []))
+check("…a change made after the turn began is not what it ran on",
+      newer(bind("kimi-code/k3"), prompt(1000), change("kimi-code/other"),
+            ended("failed", error: refusal(noK3), called: ["k3"]))
+          == KimiPlanRefusal.Verdict(refused: ["kimi-code/k3"], answered: []))
+check("…a refusal of a model the turn never called marks nothing, nor one whose alias the record does not say",
+      newer(bind("kimi-code/kimi-for-coding"), prompt(1000),
+            ended("failed", error: refusal(noK3), called: ["kimi-for-coding"])) == KimiPlanRefusal.Verdict()
+      && newer(prompt(1000), ended("failed", error: refusal(noK3), called: ["k3"])) == KimiPlanRefusal.Verdict())
+check("…a completed turn clears the aliases that answered it, a subagent's calls aside",
+      newer(bind("kimi-code/k3"), prompt(1000), usage("kimi-code/k3"), usage("kimi-code/other", agent: "agent-0"),
+            ended("completed", called: ["k3"])) == KimiPlanRefusal.Verdict(refused: [], answered: ["kimi-code/k3"]))
+check("…and a subagent's own model is not the session's",
+      newer(bind("kimi-code/k3"), bind("kimi-code/other", agent: "agent-0"), prompt(1000),
+            ended("failed", error: refusal(noK3), called: ["k3"]))
           == KimiPlanRefusal.Verdict(refused: ["kimi-code/k3"], answered: []))
 
 // MARK: 3. The real kimi's record
@@ -226,7 +271,8 @@ print("4. The marks — kept for the account they were learned on")
 let prefsDir = FileManager.default.temporaryDirectory
     .appendingPathComponent("sipai-kimi-plan-refusals-prefs-\(getpid())", isDirectory: true)
 try? FileManager.default.createDirectory(at: prefsDir, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: prefsDir) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: prefsDir) }
 let suiteName = prefsDir.appendingPathComponent("marks").path
 let defaults = UserDefaults(suiteName: suiteName)! // harness: a fresh suite name always opens
 defaults.removePersistentDomain(forName: suiteName)

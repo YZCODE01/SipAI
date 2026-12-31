@@ -272,14 +272,16 @@ check("AgentSessionView.swift is readable at \(sourceRoot)", !view.isEmpty)
 // The runner is the only place that knows which alias a turn was
 // launched with — by the time the id lands, the chips have moved on.
 check("the runner captures the alias at send",
-      runner.contains("launchedModelAlias = options.model ?? \"\""),
+      runner.contains("launchedModelPick = options.model ?? \"\"")
+        && runner.contains("launchedModelAlias = options.claudeFollowsModelSwitch ? nil : launchedModelPick"),
       "AgentRunner.send must capture the alias the turn runs under")
 check("the runner publishes the pair, not a bare id",
       runner.contains("struct ResolvedModel")
       && runner.contains("@Published private(set) var resolvedModel"),
       "an id with no alias can only be attributed by guessing")
 check("the pair is minted from the captured alias",
-      runner.contains("ResolvedModel(alias: launchedModelAlias"),
+      runner.contains("if let alias = launchedModelAlias {")
+        && runner.contains("resolvedModel = ResolvedModel(alias: alias, fullId: model)"),
       "minting it from anything live re-opens the whole bug")
 
 // @Published replays to every resubscription and onReceive resubscribes
@@ -909,9 +911,26 @@ check("the scrape pass warms the catalog and appends the aliases it names",
       && capabilities.contains("catalog.aliasDefault.keys.sorted()"))
 check("the pass publishes the binary it read, so observers re-render onto its names",
       options.contains("@Published private(set) var catalogKey: String?"))
-check("the launch configures the catalogs and starts the first read",
-      app.contains("ClaudeCapabilities.shared.configure(config: configManager)")
-      && app.contains("ClaudeCapabilities.shared.ensureLoaded()"))
+check("the launch configures the catalogs and starts the first read, once it is known who claude is signed in as",
+      app.contains("ClaudeCapabilities.shared.configure(config: configManager)\n"
+                   + "                    agentManager.reload(config: configManager)\n"
+                   + "                    ClaudeCapabilities.shared.ensureLoaded()"))
+check("the launch connects the question for a claude with no table, and whose answer it is",
+      app.contains("ClaudeCapabilities.askModels = { ClaudeStatedModels.learn(")
+      && app.contains("ClaudeCapabilities.signIn = {"))
+check("a session claude switched asks for fast mode only where the switched model has it",
+      view.contains("if ClaudeCapabilities.shared.fastModeSupported(forModelId: change.to) == false {\n"
+                    + "                    options.fastMode = false"))
+// The chip's own word says nothing of a Default or a family's word that
+// runs Opus 4.8, so both ways a claude turn starts go through the rule that
+// resolves it (`ConfigManager.claudeSendOptions`, section 15).
+check("a send from the composer asks for fast mode on the model that runs, not on the chip's word",
+      body(of: "private var sendOptions: AgentLaunchOptions {", in: view)
+          .contains("options = config.claudeSendOptions(options,"))
+check("…and so does a scheduled task's run",
+      read("SipAI/Models/ScheduledTaskScheduler.swift").contains("options = config.claudeSendOptions(options,"))
+check("the launch keys claude's answer on its sign-in and on what its settings switch",
+      app.contains("ClaudeCapabilities.signIn = {\n            ClaudeStatedModels.answerKey("))
 check("the chip's title does not read the id the session last ran under",
       !body(of: "private var modelChipTitle: String {", in: composer).contains("modelFullId"))
 check("the hover names the resolution, the source and the last-run id",
@@ -923,8 +942,8 @@ check("the Other models rows are titled by the row, not re-derived",
       && panel.contains("Text(verbatim: row.title).tag(row.value ?? \"\")"))
 check("the Default row resolves through the same rule",
       composer.contains("config.resolvedModelId(forAlias: \"\")"))
-check("the view passes selectedFullId only for a concrete pick",
-      view.contains("selectedFullId: ClaudeModelDisplay.isFullId(picked) ? picked : nil"))
+check("the view passes selectedFullId only for a concrete pick — or for the model claude switched the session to, while that holds",
+      view.contains("selectedFullId: switchedModel ?? (ClaudeModelDisplay.isFullId(picked) ? picked : nil)"))
 check("the view's aliasToId is the one resolution rule",
       view.contains("aliasToId: { config.resolvedModelId(forAlias: $0) }"))
 check("a live observation recomputes Other models",
@@ -977,8 +996,9 @@ let realHome = NSHomeDirectory()
 let realClaude = [realHome + "/.local/bin/claude", "/opt/homebrew/bin/claude",
                   "/usr/local/bin/claude"]
     .first { FileManager.default.isExecutableFile(atPath: $0) }
+let installedModels = realClaude.flatMap { modelsOfInstalledClaude($0, scratch: harnessDir) }
 if let real = realClaude {
-    if let cat = ClaudeModelCatalog.binaryCatalog(at: real) {
+    if let cat = installedModels {
         let resolved = URL(fileURLWithPath: real).resolvingSymlinksInPath().lastPathComponent
         print("  note  \(resolved): \(cat.entries.count) models, best = \(cat.best ?? "nil")")
         for alias in cat.aliasDefault.keys.sorted() {
@@ -990,15 +1010,19 @@ if let real = realClaude {
         }
         print("        " + cat.entries.map(\.displayName).joined(separator: ", "))
         // The join is the point: an alias must resolve to an id the
-        // window table (keyed by wire id) also names.
+        // window table (keyed by wire id) also names — where the program
+        // holds one that can be read.
         let table = ClaudeModelCatalog.windowTable(at: real)
-        for alias in ["opus", "sonnet", "haiku", "fable"] where cat.aliasDefault[alias] != nil {
+        if table.isEmpty {
+            print("  note  no window table in it — claude states each model's window during a turn")
+        }
+        for alias in ["opus", "sonnet", "haiku", "fable"] where cat.aliasDefault[alias] != nil && !table.isEmpty {
             let id = ClaudeModelCatalog.resolve(alias: alias, catalog: cat, provider: nil,
                                                 environmentOverride: nil, observed: nil)?.id ?? ""
             check("\(alias) resolves to an id the window table names (\(id))", table[id] != nil)
         }
     } else {
-        print("  note  the installed claude carries no catalog — the observed map answers (supported)")
+        print("  note  the installed claude names no models — the observed map answers (supported)")
     }
     // Every other version still on disk: where a moved shape shows first.
     let versions = realHome + "/.local/share/claude/versions"
@@ -1147,7 +1171,7 @@ MainActor.assumeIsolated {
 AgentManager.claudeBinaryPath = fixturePath
 
 // The installed claude, where one is: its own table, read the same way.
-if let real = realClaude, let cat = ClaudeModelCatalog.binaryCatalog(at: real) {
+if let cat = installedModels {
     let named = Set(cat.entries.map(\.catalogId))
     func live(_ id: String) -> [String] {
         ClaudeModelCatalog.effortLevels(forId: id, catalog: cat, offered: help)
@@ -1172,7 +1196,7 @@ if let real = realClaude, let cat = ClaudeModelCatalog.binaryCatalog(at: real) {
     check("installed: the table still spells effort, xhigh_effort and max_effort",
           flags.isSuperset(of: ["effort", "xhigh_effort", "max_effort"]), "\(flags.sorted())")
 } else {
-    print("  note  no installed claude with a catalog — the live effort checks are skipped")
+    print("  note  no installed claude that names its models — the live effort checks are skipped")
 }
 
 // The wiring: both pickers read the per-model rule, both clear a level
@@ -1280,7 +1304,7 @@ func sentEffort(claude: String, model: String, effort: String, port: Int,
     return (false, nil)
 }
 
-if let real = realClaude, let cat = ClaudeModelCatalog.binaryCatalog(at: real),
+if let real = realClaude, let cat = installedModels,
    FileManager.default.fileExists(atPath: fakeServerScript) {
     let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("sipai-modelchip-effort-\(ProcessInfo.processInfo.processIdentifier)",
@@ -1288,11 +1312,12 @@ if let real = realClaude, let cat = ClaudeModelCatalog.binaryCatalog(at: real),
     let recordDir = scratch.appendingPathComponent("rec", isDirectory: true)
     try? FileManager.default.createDirectory(at: recordDir, withIntermediateDirectories: true)
     if let server = startFakeServer(recordDir: recordDir) {
+        let current = ["opus", "sonnet", "haiku", "fable"].compactMap { cat.aliasDefault[$0] }
+            .map { cat.entry(forId: $0)?.firstPartyId ?? $0 }
         let cases: [(model: String, effort: String)] = [
             ("claude-haiku-4-5-20251001", "max"), ("claude-sonnet-4-5-20250929", "high"),
-            ("claude-opus-4-6", "xhigh"), ("claude-opus-4-6", "max"),
-            ("claude-sonnet-4-6", "xhigh"), ("claude-fable-5-1", "xhigh"),
-        ]
+            ("claude-opus-4-6", "xhigh"), ("claude-opus-4-6", "max"), ("claude-sonnet-4-6", "xhigh"),
+        ] + current.map { ($0, "xhigh") }
         for c in cases {
             guard cat.entry(forId: c.model) != nil else {
                 print("  note  the installed claude no longer names \(c.model) — case skipped")
@@ -1331,7 +1356,22 @@ if let real = realClaude, let cat = ClaudeModelCatalog.binaryCatalog(at: real),
     }
     try? FileManager.default.removeItem(at: scratch)
 } else {
-    print("  note  no installed claude with a catalog, or no fake endpoint script — section skipped")
+    print("  note  no installed claude that names its models, or no fake endpoint script — section skipped")
+}
+
+// ───────────────────── 15. a claude that states its models
+
+section("15. A claude with no table in its program: what it states, asked (no model request)")
+
+checkStatedModels(scratch: harnessDir, offered: help)
+MainActor.assumeIsolated {
+    checkStatedModelsReachThePickers(scratch: harnessDir,
+                                     config: plant(["agent_model_full_ids": ["": "claude-fable-5"]]))
+}
+if let real = realClaude, installedModels?.defaultModel != nil {
+    checkCredentialCommandsStayUnrun(real, scratch: harnessDir)
+} else {
+    print("  note  no installed claude that states its models — its credential commands are not checked")
 }
 
 // ─────────────────────────────────────────────────────────── summary

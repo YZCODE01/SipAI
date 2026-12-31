@@ -9,10 +9,12 @@ import Foundation
 /// which models a plan has: its model list carries no plan field. So the
 /// menu learns it from that answer, which kimi keeps verbatim in the
 /// session's record — `turn.ended reason: failed` with `error.code`
-/// `provider.auth_error` and `error.details.statusCode` 403 — beside the
-/// turn's `llm.request` records, each naming the model and the alias it
-/// ran under. The model's row stays pickable (a plan changes), and the
-/// mark goes the next time that alias answers a turn.
+/// `provider.auth_error` and `error.details.statusCode` 403. The alias it
+/// ran under is the one the session was last bound to (`profile.bind`,
+/// `config.update`), and each call that was answered names its own
+/// (`usage.record`); an older kimi wrote one `llm.request` per call, with
+/// the model and its alias. The model's row stays pickable (a plan
+/// changes), and the mark goes the next time that alias answers a turn.
 enum KimiPlanRefusal {
     struct Verdict: Equatable {
         /// Aliases whose model Moonshot refused for the plan.
@@ -41,41 +43,63 @@ enum KimiPlanRefusal {
     /// some other way (stopped): it says nothing about the plan.
     nonisolated static func verdict(wireTail: String, since: Date?) -> Verdict? {
         let floor = since.map { $0.timeIntervalSince1970 * 1000 }
-        var models: [String: String] = [:]
+        var turn = Turn()
+        var bound: String? = nil
         var began: Double? = nil
         var latest: Verdict? = nil
-        // Only lines naming one of the three records are parsed.
-        let markers = ["\"turn.prompt\"", "\"llm.request\"", "\"turn.ended\""]
+        // Only lines naming one of the records read here are parsed.
+        let markers = ["\"turn.prompt\"", "\"llm.request\"", "\"usage.record\"", "\"profile.bind\"",
+                       "\"config.update\"", "\"turn.ended\""]
         for line in wireTail.split(separator: "\n") where markers.contains(where: { line.contains($0) }) {
             guard let obj = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else {
                 continue
             }
             if KimiSessionScanner.turnPromptId(obj) != nil {
-                models = [:]
+                turn = Turn(bound: bound)
                 began = (obj["time"] as? NSNumber)?.doubleValue
-            } else if (obj["type"] as? String) == "llm.request",
-                      (obj["agentId"] as? String) == "main",
-                      let alias = obj["modelAlias"] as? String, !alias.isEmpty,
-                      let model = obj["model"] as? String {
-                models[alias] = model
             } else if KimiSessionScanner.turnEnded(obj) {
                 if let floor, (began ?? 0) < floor { continue }
-                latest = endVerdict(obj, models: models)
+                latest = endVerdict(obj, turn: turn)
+            } else if (obj["agentId"] as? String) == "main" {
+                let model = obj["model"] as? String ?? "", alias = obj["modelAlias"] as? String ?? ""
+                switch obj["type"] as? String {
+                case "profile.bind", "config.update": if !alias.isEmpty { bound = alias }
+                case "usage.record": if !model.isEmpty { turn.answered.insert(model) }
+                case "llm.request": if !alias.isEmpty { turn.asked[alias] = model }
+                default: break
+                }
             }
         }
         return latest
     }
 
-    nonisolated private static func endVerdict(_ obj: [String: Any], models: [String: String]) -> Verdict? {
+    /// What a turn's records say of the models it ran.
+    private struct Turn {
+        /// The alias the session was bound to as the turn began.
+        var bound: String? = nil
+        /// The aliases of the calls that were answered.
+        var answered: Set<String> = []
+        /// An older kimi's requests: each alias, and the model it stands for.
+        var asked: [String: String] = [:]
+    }
+
+    nonisolated private static func endVerdict(_ obj: [String: Any], turn: Turn) -> Verdict? {
         if let reason = KimiSessionScanner.failedTurnReason(obj) {
             let error = obj["error"] as? [String: Any]
             let status = ((error?["details"] as? [String: Any])?["statusCode"] as? NSNumber)?.intValue
             guard (error?["code"] as? String) == "provider.auth_error", status == 403,
                   let id = refusedModel(in: reason) else { return Verdict() }
-            return Verdict(refused: Set(models.filter { $0.value == id }.keys), answered: [])
+            guard turn.asked.isEmpty else {
+                return Verdict(refused: Set(turn.asked.filter { $0.value == id }.keys), answered: [])
+            }
+            // Kimi names the models the turn called, so a refusal that is
+            // not of one of them marks nothing.
+            let called = (obj["modelSteps"] as? [[String: Any]])?.compactMap { $0["model"] as? String }
+            guard let bound = turn.bound, called?.contains(id) != false else { return Verdict() }
+            return Verdict(refused: [bound], answered: [])
         }
         guard (obj["reason"] as? String) == "completed" else { return nil }
-        return Verdict(refused: [], answered: Set(models.keys))
+        return Verdict(refused: [], answered: turn.answered.union(turn.asked.keys))
     }
 }
 

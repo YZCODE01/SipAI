@@ -53,6 +53,7 @@ if ! swiftc -O -target arm64-apple-macos15.0 -o "$out/Harness.app/Contents/MacOS
   "$here/Stubs.swift" \
   "$app/Utilities/DesignSystem.swift" \
   "$m/SkillModel.swift" \
+  "$m/SkillModel+Antigravity.swift" \
   "$m/SkillOps.swift" \
   "$app/Views/Settings/SkillsPane.swift" \
   "$app/Views/Settings/SkillSheets.swift" \

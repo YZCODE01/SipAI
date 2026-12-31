@@ -25,7 +25,8 @@ func check(_ label: String, _ actual: Int, _ expected: Int) {
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("codexctx-\(UUID().uuidString)", isDirectory: true)
 try! FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 func write(_ name: String, _ lines: [String]) -> URL {
     let url = tmp.appendingPathComponent(name)

@@ -4,6 +4,116 @@
     "" : {
 
     },
+    "Always ask to edit external files and use the internet" : {
+      "comment" : "Hint under the Codex Ask for approval mode row, in the words of OpenAI's own app: the user is asked before Codex edits files outside the folder or goes online",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑外部文件或使用互联网时，始终先询问你"
+          }
+        }
+      }
+    },
+    "Ask for approval" : {
+      "comment" : "Codex mode chip label, codex's own name for it: the user approves what codex asks for",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请求批准"
+          }
+        }
+      }
+    },
+    "edit files in the workspace; never asks" : {
+      "comment" : "Hint under the Codex Workspace Write mode row",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "编辑工作区内的文件；从不询问"
+          }
+        }
+      }
+    },
+    "look but don't touch" : {
+      "comment" : "Hint under the Codex Read Only mode row",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只看不改"
+          }
+        }
+      }
+    },
+    "no sandbox, no approvals" : {
+      "comment" : "Hint under the Codex Full Access mode row",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有沙盒，也无需批准"
+          }
+        }
+      }
+    },
+    "Approval review" : {
+      "comment" : "Sidebar title of the session Codex's own reviewer keeps",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准审核"
+          }
+        }
+      }
+    },
+    "From version 0.180, %@ can approve its own requests. In Default and Plan, in a folder it trusts and with a ChatGPT plan or an OpenAI key, a model of its own looks at each request — to go online, to change something outside the folder, to use an MCP tool that might change something — and decides in your place, so no card appears. %@'s own terminal calls this “Approve for me”. While it looks, the session says “Reviewing approval request”. A request it refuses doesn't run, and a line in the session says why. On a ChatGPT plan these reviews are free: OpenAI says they don't count toward your plan's limits.\n\nTo be asked yourself, choose Ask for approval in the mode menu. %@ then asks you on a card instead, and works in the folder as before. Plan keeps asking you when you choose it from there. To be asked in Default as well, and in %@'s own apps, add the line approvals_reviewer = \"user\" to the file ~/.codex/config.toml, above any line in [square brackets]. In a folder it doesn't trust, %@ asks you in Default as before." : {
+      "comment" : "FAQ answer: when Codex's own reviewer decides instead of the user, and how to be asked again; placeholders are the Codex label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 0.180 版本起，%@ 可以自行批准自己的请求。在“默认”和“规划”模式下，如果文件夹已受它信任，并且你使用的是 ChatGPT 套餐或 OpenAI 密钥，那么当它要联网、要修改文件夹以外的内容，或要使用可能做出改动的 MCP 工具时，会由它自己的一个模型审核每个请求并代你决定，因此不会出现卡片。%@ 自己的终端把这称为“Approve for me”。审核期间，会话会显示“正在审核批准请求”。被它拒绝的请求不会执行，会话中会有一行说明原因。使用 ChatGPT 套餐时，这些审核是免费的：OpenAI 表示它们不计入套餐的用量限制。\n\n如果想由你自己来批准，请在模式菜单中选择“请求批准”。之后 %@ 会改为用卡片询问你，在文件夹内的工作方式不变。从这个模式切换到“规划”后，它仍会询问你。如果希望在“默认”模式下以及在 %@ 自己的应用中也由你批准，请在 ~/.codex/config.toml 文件中加上一行 approvals_reviewer = \"user\"，放在所有带 [方括号] 的行之前。对于它不信任的文件夹，%@ 在“默认”模式下仍会像以前一样询问你。"
+          }
+        }
+      }
+    },
+    "Reviewing %lld approval requests" : {
+      "comment" : "Under a running Codex turn: its own reviewer decides on several; placeholder is how many",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在审核 %lld 个批准请求"
+          }
+        }
+      }
+    },
+    "Reviewing approval request" : {
+      "comment" : "Under a running Codex turn: Codex's own reviewer decides on one request; Codex's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在审核批准请求"
+          }
+        }
+      }
+    },
+    "Why doesn't %@ always ask me before it acts?" : {
+      "comment" : "FAQ question about Codex's own reviewer, which answers its approval requests in the user's place; placeholder is the Codex label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为什么 %@ 在操作之前不总是询问我？"
+          }
+        }
+      }
+    },
     "… %lld more lines" : {
       "comment" : "Last line of a diff cut short on an approval card; placeholder is how many lines are not shown",
       "localizations" : {
@@ -81,6 +191,28 @@
         }
       }
     },
+    "“%@” is deleted from this computer, and %@ no longer lists it either. This cannot be undone." : {
+      "comment" : "Body of the session delete confirmation for an Antigravity CLI conversation; placeholders are the session's name and the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”会从这台电脑删除，%2$@ 也不会再列出它。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "“%@” is open in %@'s terminal. Close it there, then try again." : {
+      "comment" : "Body of the alert shown instead of a delete confirmation while the agent's own terminal has a session open; placeholders are the session's name and the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%1$@”正在 %2$@ 的终端里打开着。请先在那里关闭，再试一次。"
+          }
+        }
+      }
+    },
     "“%@” is removed for every app that reads it — SipAI, the CLI, and the desktop app. This cannot be undone." : {
       "comment" : "Body of the session delete confirmation",
       "localizations" : {
@@ -121,6 +253,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "“%@”将停止运行，其定义会被移除，它的所有运行记录也会对所有读取它们的 App 一并移除——SipAI、CLI 以及桌面 App。此操作无法撤销。"
+          }
+        }
+      }
+    },
+    "“Prompt is too long” means the conversation has grown larger than the model can take. %@ normally compacts it before that (the “Conversation compacted” row) and answers. With its auto-compact turned off, it refuses your message instead. Version 2.1.310 or older can also refuse one near the end of a long conversation, after a file it reads as a session starts, such as the project's CLAUDE.md, has changed. If nothing has run yet, SipAI sends your message once more, which is why it appears twice, with the notice between. An older version compacts the conversation this time and answers. With auto-compact off, %@ refuses it again and the turn ends there: send /compact to compact the conversation yourself, or turn auto-compact back on in %@'s own terminal, under /config. If more words follow “Prompt is too long”, such as “automatic compaction failed”, they name another cause: fix that first." : {
+      "comment" : "FAQ answer: why Claude Code refuses a message as too long and how SipAI sends it again; every placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“Prompt is too long”表示对话已超出模型的上限。%@ 通常会在此之前先压缩对话（即“对话已压缩”那一行），然后回答。如果它的自动压缩已关闭，它就不会压缩，而是拒绝你的消息。在 2.1.310 或更早的版本中，如果它在会话开始时读取的文件（比如项目的 CLAUDE.md）改动过，那么在很长的对话接近尾声时，它也可能拒绝消息。如果这时还没有执行任何操作，SipAI 会把你的消息再发送一次，所以它会出现两次，中间是那条提示。较早的版本这一次会压缩对话并回答。如果自动压缩已关闭，%@ 会再次拒绝，这一回合就到此结束：你可以发送 /compact 自己压缩对话，或在 %@ 自己的终端里通过 /config 重新开启自动压缩。如果“Prompt is too long”后面还有别的内容，例如“automatic compaction failed”，那说明的是另一个原因：请先解决它。"
           }
         }
       }
@@ -301,6 +444,28 @@
         }
       }
     },
+    "%@ %lld" : {
+      "comment" : "An agent account with no name of its own: the agent's name and the account's number, e.g. Codex 2",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ %2$lld"
+          }
+        }
+      }
+    },
+    "%@ (in use)" : {
+      "comment" : "Agent Guide: the ChatGPT workspace a Codex account works in now; placeholder is its name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@（使用中）"
+          }
+        }
+      }
+    },
     "%@ already has another skill called “%@”, and would use only one of the two." : {
       "comment" : "Skills: a share refused over a name clash; placeholders are the agent and the skill",
       "localizations" : {
@@ -325,6 +490,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
+    "%@ and %@ keep one sign-in per folder, so another account gets a folder of its own beside the tool's: ~/.claude-2, ~/.codex-2. Once the tool is signed in, Settings → Agent Initialization offers Sign in one more account, which runs the tool's own sign-in in that folder; the account you use now stays as it is. Terminal reaches the same account through the tool's own setting: CLAUDE_CONFIG_DIR=~/.claude-2 claude, or CODEX_HOME=~/.codex-2 codex. A new folder starts without your settings, instructions, MCP servers, plugins and skills, so copy across what you need. %@ keeps its accounts side by side in one folder instead: its membership, and an API key for each Moonshot platform (platform.moonshot.cn and platform.moonshot.ai).\n\nWith two or more accounts, the tool's card lists them, each with its own Sign out, and Rename… gives an account a name of your own in SipAI; the tool never sees it. An account you haven't named shows its organization or workspace, else its e-mail, where the tool reports one, or a number. Remove forgets a folder account in SipAI and leaves its folder on your Mac.\n\nThe Account chip, left of the model chip, picks the account a new %@ or %@ session starts on; a session keeps that account, and the chip then just names it. In a %@ session the chip moves the model to the chosen account's — the one you last used there — because %@ runs each message on the account of its model. A scheduled task names its account on its card. The plan-usage window and Settings → Usage show each account under its name. Nothing is added together.\n\nA %@ key added beside another account leaves %@'s default model as it is. Signing out of the account that holds the default model leaves %@ with none, so pick a model in a session before you send. %@ is signed in to one account at a time.\n\nIf %@ won't go on with a session another account or an API key began, the session offers the two ways out its own terminal offers: Continue on this account sends your message again in that session, and Continue in a copy starts a new session holding the conversation and leaves the first as it was." : {
+      "comment" : "FAQ answer: an agent on two or more accounts; the placeholders are, in order, the Claude Code, Codex and Kimi Code labels, the Claude Code, Codex and Kimi Code labels again, the Kimi Code label four times, the Antigravity CLI label, and the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 和 %2$@ 每个文件夹只保留一个登录，所以另一个账号会在工具自己的文件夹旁边得到一个属于它的文件夹：~/.claude-2、~/.codex-2。工具登录之后，“设置 → 智能体初始化”会提供“再登录一个账号”，它会在那个文件夹里运行工具自己的登录；你现在使用的账号保持不变。终端通过工具自己的设置使用同一个账号：CLAUDE_CONFIG_DIR=~/.claude-2 claude，或 CODEX_HOME=~/.codex-2 codex。新文件夹一开始没有你的设置、说明文件、MCP 服务器、插件和技能，需要的话请自行复制过去。%3$@ 则把账号并列保存在同一个文件夹里：它的会员，以及每个 Moonshot 平台（platform.moonshot.cn 和 platform.moonshot.ai）各一个 API 密钥。\n\n有两个或更多账号时，工具的卡片会逐一列出，每个账号都有自己的“退出登录”；“重命名…”可以在 SipAI 中给账号起一个你自己的名称，工具看不到这个名称。没有命名的账号会显示工具报告的组织或工作区名称，否则显示电子邮件地址，再否则显示编号。“移除”会让 SipAI 忘记一个文件夹账号，文件夹仍留在你的 Mac 上。\n\n模型标签左边的“账号”标签用来选择新的 %4$@ 或 %5$@ 会话使用哪个账号；会话会一直使用这个账号，之后这个标签只显示它的名称。在 %6$@ 会话中，这个标签会把模型换成所选账号的模型（你上次在那里用的那个），因为 %7$@ 用每条消息所用模型所属的账号来运行它。计划任务会在它的卡片上标明使用的账号。套餐用量窗口和“设置 → 用量”会把每个账号显示在它的名称下。这里不会把它们加在一起。\n\n在已有账号旁添加的 %8$@ 密钥不会改变 %9$@ 的默认模型。退出持有默认模型的账号后，%10$@ 将没有默认模型，所以请先在会话中选择模型再发送。%11$@ 一次只能登录一个账号。\n\n如果 %12$@ 不肯在当前登录的账号上继续一个由其他账号或 API 密钥开始的会话，会话会提供它自己的终端所提供的两种做法：“在此账号上继续”会在该会话中再次发送你的消息；“在副本中继续”会新建一个包含这段对话的会话，原会话保持原样。"
           }
         }
       }
@@ -572,12 +748,23 @@
       }
     },
     "%@ did not answer." : {
-      "comment" : "Skills: an agent's own tool gave no answer to a switch, or could not be run; placeholder is the agent label",
+      "comment" : "Claude context-window Help card: Claude Code gave no answer to the change; placeholder is the Claude Code label\nSkills: an agent's own tool gave no answer to a switch, or could not be run; placeholder is the agent label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 没有响应。"
+          }
+        }
+      }
+    },
+    "%@ did not change it: %@" : {
+      "comment" : "Claude context-window Help card: the change failed; placeholders are the Claude Code label and Claude Code's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 没有更改：%@"
           }
         }
       }
@@ -661,6 +848,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ 不会加载它：%2$@。"
+          }
+        }
+      }
+    },
+    "%@ doesn't offer this command here. It will be sent as an ordinary message." : {
+      "comment" : "Composer hint when an Antigravity CLI draft opens with a /word that is none of the commands agy lists for the session's folder; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在这里不提供这个命令。这条内容将作为普通消息发送。"
+          }
+        }
+      }
+    },
+    "%@ doesn’t offer this mode for your account. Pick another mode and send again." : {
+      "comment" : "Runner error: the Antigravity CLI does not offer the mode the chip names (such as Auto) for this account; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 不为你的账号提供此模式。请选择其他模式后重新发送。"
           }
         }
       }
@@ -754,6 +963,17 @@
         }
       }
     },
+    "%@ has a command of its own called /%@, so the skill “%@” wasn’t loaded and your message was sent without it." : {
+      "comment" : "Runner notice: the agent's own command has the skill's name; placeholders: agent, skill, skill",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 自己有一个名为 /%2$@ 的命令，因此技能“%3$@”没有加载，你的消息已在不含该技能的情况下发送。"
+          }
+        }
+      }
+    },
     "%@ has a question" : {
       "comment" : "Title of the card on which the user answers the agent's question, and of the notification announcing it; placeholder is the agent label",
       "localizations" : {
@@ -776,6 +996,17 @@
         }
       }
     },
+    "%@ has no setting that switches its tools off for one message. SipAI adds a small plugin to its plugins folder (~/.gemini/config/plugins/sipai-chat-only): on a message you send in Chat only, it refuses every tool but web search, and at all other times it does nothing. %@ lists it among its plugins. Factory reset, and deleting %@ in SipAI, remove it." : {
+      "comment" : "Message of the dialog that asks before SipAI adds its Chat only plugin to the Antigravity CLI; every placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 没有能为单条消息关闭其工具的设置。SipAI 会在它的插件文件夹（~/.gemini/config/plugins/sipai-chat-only）中添加一个小插件：对你以“仅对话”发送的消息，它会拒绝网页搜索以外的所有工具，其他时候它什么也不做。%2$@ 会把它列在自己的插件中。恢复出厂设置，以及在 SipAI 中删除 %3$@，都会移除它。"
+          }
+        }
+      }
+    },
     "%@ has no skills here yet." : {
       "comment" : "Skill picker when the agent has no skills; placeholder is the agent label",
       "localizations" : {
@@ -788,7 +1019,7 @@
       }
     },
     "%@ has no switch for a skill. Delete it from %@ to take it away." : {
-      "comment" : "Skills: why Kimi's off switch is disabled; placeholders are the agent label, twice",
+      "comment" : "Skills: Off disabled — the agent has no switch; placeholders are the agent label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -860,6 +1091,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 是文件夹。“仅对话”模式只能附加文件，不能附加文件夹。"
+          }
+        }
+      }
+    },
+    "%@ is about to open its own sign-in page in your browser — it runs on this Mac — and take you on to %@ to sign in. Finish there and come back to SipAI — the row updates by itself. The tool stores its own login on this Mac; SipAI never sees your password or a token." : {
+      "comment" : "Agent Guide: body of the browser notice for a tool that opens a sign-in page of its own first; placeholders are the agent's name and the website's host",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 即将在浏览器中打开它自己的登录页面——这个页面运行在这台 Mac 上——再带你前往 %2$@ 登录。在那里完成后回到 SipAI 即可——这一行会自动更新。登录信息由工具保存在这台 Mac 上；SipAI 不会看到你的密码或令牌。"
           }
         }
       }
@@ -976,6 +1218,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 已更新至 %@"
+          }
+        }
+      }
+    },
+    "%@ keeps its default model. In SipAI this account starts on the model you pick here." : {
+      "comment" : "Agent Guide: under the model picker when a Kimi key is added beside another account; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的默认模型保持不变。在 SipAI 中，这个账号从你在这里选的模型开始。"
           }
         }
       }
@@ -1195,6 +1448,17 @@
         }
       }
     },
+    "%@ removes this key from its config.toml with its own command, with the models that use it. Your other accounts stay signed in." : {
+      "comment" : "Agent Guide: body of the confirmation that removes one Kimi Code key account; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 会用自己的命令从它的 config.toml 中移除这个密钥，使用它的模型也会一并移除。你的其他账号仍保持登录。"
+          }
+        }
+      }
+    },
     "%@ reported an error but gave no detail." : {
       "comment" : "Runner error: the agent's own protocol server refused a request, or recorded a failed turn, with an empty message; placeholder is the agent label",
       "localizations" : {
@@ -1239,6 +1503,28 @@
         }
       }
     },
+    "%@ signs this account out in its folder. Its sessions stay on this Mac, and your other accounts stay signed in." : {
+      "comment" : "Agent Guide: body of the confirmation that signs one Claude Code or Codex account out; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 会在这个账号的文件夹中退出登录。它的会话仍保留在这台 Mac 上，你的其他账号仍保持登录。"
+          }
+        }
+      }
+    },
+    "%@ signs this membership out. Your other accounts stay signed in." : {
+      "comment" : "Agent Guide: body of the confirmation that signs a Kimi Code membership out; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 会退出这个会员的登录。你的其他账号仍保持登录。"
+          }
+        }
+      }
+    },
     "%@ summarised the conversation after this message, so Send can't go back to it. Create Branch starts a new session and keeps this one." : {
       "comment" : "Message editor: a compaction sits below the edited message; the placeholder is the agent's label",
       "localizations" : {
@@ -1246,6 +1532,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 在这条消息之后总结过对话，所以“发送”无法回到这里。“创建分支”会新建一个会话，并保留当前会话。"
+          }
+        }
+      }
+    },
+    "%@ summarizes a conversation — the “Conversation compacted” row — shortly before it fills the window %@ works within. That window is a setting of %@'s own, for each model, and it can be smaller than the model's: %@'s release notes for version 2.1.334 say “Changed auto-compact's per-model auto setting to near 400K on most current 1M models, -p and SDK runs too (rolling out…)”." : {
+      "comment" : "Claude context-window Help card, paragraph 1; every placeholder is the Claude Code label; the quote is Claude Code's own release note",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 会在对话快要填满 %@ 所用的窗口时压缩对话（即“对话已压缩”那一行）。这个窗口是 %@ 自己的一项设置，按模型分别设定，可以比模型本身的窗口小。%@ 2.1.334 版的更新说明写道：“Changed auto-compact's per-model auto setting to near 400K on most current 1M models, -p and SDK runs too (rolling out…)”（在当前大多数 1M 模型上，自动压缩的按模型自动设置改为接近 400K，-p 和 SDK 运行也是如此，正在逐步推出）。"
           }
         }
       }
@@ -1290,6 +1587,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "附加 %@ 后，这条消息的附件文本将超过 %lldk 个字符。"
+          }
+        }
+      }
+    },
+    "%@'s default model is one of this account's. Afterwards %@ has no default model: pick a model in a session before you send." : {
+      "comment" : "Agent Guide: added to the sign-out confirmation when the account holds Kimi Code's default model; placeholders are the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 的默认模型属于这个账号。退出后 %2$@ 将没有默认模型：请先在会话中选择模型，再发送消息。"
           }
         }
       }
@@ -1379,6 +1687,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld"
+          }
+        }
+      }
+    },
+    "%lld accounts" : {
+      "comment" : "Plan usage: how many accounts an agent is signed in on, always two or more",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个账号"
           }
         }
       }
@@ -1565,6 +1884,17 @@
         }
       }
     },
+    "%lld%% left" : {
+      "comment" : "Plan-usage row: the share of a limit still left (Antigravity CLI); a percentage",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剩余 %lld%%"
+          }
+        }
+      }
+    },
     "+ Add more models" : {
       "comment" : "Model setup: restart the flow with another provider",
       "localizations" : {
@@ -1696,6 +2026,17 @@
         }
       }
     },
+    "5h limit" : {
+      "comment" : "Plan-usage row: Kimi Code's 5-hour limit, in kimi's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "5 小时限额"
+          }
+        }
+      }
+    },
     "A background command was stopped when the turn ended." : {
       "comment" : "Transcript notice: Codex stopped a command still running in a background terminal when its turn ended; the command is unknown",
       "localizations" : {
@@ -1740,6 +2081,17 @@
         }
       }
     },
+    "A change applies from the next message in every %@ session, here and in %@'s own terminal, where /autocompact shows and changes the same setting. A folder whose own %@ settings set the window keeps its own there, and %@ says so here when you change it. %@ says of its automatic setting: “The auto setting picks a window tuned for your model and is strongly recommended for the best cost and performance.” A larger window means larger requests between compactions, which use up your plan's limits or API credit faster." : {
+      "comment" : "Claude context-window Help card, closing paragraph; every placeholder is the Claude Code label; the quote is Claude Code's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更改从每个 %@ 会话的下一条消息开始生效，在这里和 %@ 自己的终端里都一样——在终端里，/autocompact 可以查看和更改同一项设置。如果某个文件夹自己的 %@ 设置指定了窗口，在那个文件夹里仍以它为准；你在这里更改时，%@ 会说明这一点。%@ 对其自动设置的说明是：“The auto setting picks a window tuned for your model and is strongly recommended for the best cost and performance.”（自动设置会为你的模型选择调校过的窗口，强烈建议使用，以获得最佳的成本和性能。）窗口越大，两次压缩之间的请求就越大，会更快消耗你的套餐额度或 API 用量。"
+          }
+        }
+      }
+    },
     "A chat sends your message straight to the model provider's API and shows the reply. Each provider bills its own API key per token." : {
       "comment" : "Settings → Chat Settings: explanation, first paragraph",
       "localizations" : {
@@ -1747,17 +2099,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "对话会把你的消息直接发送到模型提供商的 API 并显示回复。各家提供商按 token 对自己的 API 密钥计费。"
-          }
-        }
-      }
-    },
-    "5h limit" : {
-      "comment" : "Plan-usage row: Kimi Code's 5-hour limit, in kimi's own words",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "5 小时限额"
           }
         }
       }
@@ -1916,6 +2257,28 @@
         }
       }
     },
+    "A plugin in this folder (%@) uses the name of SipAI's Chat only plugin, so %@ would load it in place of SipAI's and its tools would run. The message wasn't sent." : {
+      "comment" : "Runner error: a Chat only message on the Antigravity CLI was not sent because the session's folder carries a plugin under the name of SipAI's Chat only plugin; placeholders are that plugin's folder and the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此文件夹中有一个插件（%1$@）使用了 SipAI“仅对话”插件的名称，因此 %2$@ 会加载它来取代 SipAI 的插件，它的工具就会运行。这条消息没有发送。"
+          }
+        }
+      }
+    },
+    "A plugin named sipai-chat-only that SipAI didn't add is in %@'s plugins folder, so Chat only can't run. Pick another mode to send." : {
+      "comment" : "Above the agent composer: a plugin SipAI did not write holds the name of its Chat only plugin; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的插件文件夹中有一个并非 SipAI 添加的、名为 sipai-chat-only 的插件，因此“仅对话”无法运行。请选择其他模式来发送。"
+          }
+        }
+      }
+    },
     "A scheduled task can’t carry attached files. Remove them, or put what the task needs into the message." : {
       "comment" : "Schedule validation: the Chat only composer has files attached, which a scheduled task's prompt cannot hold",
       "localizations" : {
@@ -2015,6 +2378,17 @@
         }
       }
     },
+    "Accept edits" : {
+      "comment" : "Antigravity CLI mode chip label, in agy's own words: file edits in the workspace run without asking",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "接受编辑"
+          }
+        }
+      }
+    },
     "Accept Edits" : {
       "comment" : "Permission-mode chip label for acceptEdits",
       "localizations" : {
@@ -2026,6 +2400,17 @@
         }
       }
     },
+    "Account" : {
+      "comment" : "Account chip: no account is in force, because Kimi Code names no model for this send\nInstant hover hint for the account picker",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "账号"
+          }
+        }
+      }
+    },
     "account-tag/gateway-name" : {
       "comment" : "Model setup: placeholder for the path that completes a gateway URL",
       "localizations" : {
@@ -2033,6 +2418,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "account-tag/gateway-name"
+          }
+        }
+      }
+    },
+    "Account: %@" : {
+      "comment" : "Sidebar: hover on a session row, the account it runs on; placeholder is the account's label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "账号：%@"
           }
         }
       }
@@ -2183,6 +2579,28 @@
         }
       }
     },
+    "Add Plugin" : {
+      "comment" : "Button of the dialog that asks before SipAI adds its Chat only plugin to the Antigravity CLI",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加插件"
+          }
+        }
+      }
+    },
+    "Add plugin…" : {
+      "comment" : "Link above the agent composer: asks to add SipAI's Chat only plugin to the Antigravity CLI",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加插件…"
+          }
+        }
+      }
+    },
     "Add prompt…" : {
       "comment" : "Note options row — add instructions before generating",
       "localizations" : {
@@ -2201,6 +2619,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加角色"
+          }
+        }
+      }
+    },
+    "Add SipAI's plugin to %@?" : {
+      "comment" : "Title of the dialog that asks before SipAI adds its Chat only plugin to the Antigravity CLI; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要为 %@ 添加 SipAI 的插件吗？"
           }
         }
       }
@@ -2267,6 +2696,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加其名称：“%@”。"
+          }
+        }
+      }
+    },
+    "After %@'s safeguards flagged a message, %@ switched this session to %@. It stays on %@ until you pick a model." : {
+      "comment" : "Model chip hover after Claude Code moved the session to another model; placeholders: the model that refused, the Claude Code label, the model it switched to, the model it switched to",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 的安全机制标记了一条消息后，%2$@ 把这个会话切换到了 %3$@。在你选择模型之前，会一直使用 %4$@。"
           }
         }
       }
@@ -2618,13 +3058,13 @@
         }
       }
     },
-    "An MCP server you've added to an agent can pause one of its tools to ask you something: to fill in a short form, to answer yes or no, or to open a link in your browser — to sign in, say. %@, and %@ in Default and Plan, show it on a card that names the server, and the timer stops while it waits. Submit sends your answers straight to the server: a required field must be filled in, and a field that takes a number or a date says so. Decline sends nothing, and the tool carries on without it. For a link, open it, finish there, then choose “I’m done, continue”. With Non-stop on, no card is shown and the server is declined.\n\nA card can show up to 8 fields, and up to 12 choices in each. A field can be text, a number, yes or no, or one or several choices. SipAI can't show a form that goes beyond this, so it declines it for you, as if you'd chosen Decline, and no card appears.\n\nIn Default and Plan, %@ also asks on a card before it runs an MCP tool that might change something. “Allow for this session” lasts until the turn ends, because SipAI starts it afresh for each message. “Always allow” is saved in its own settings, so that tool won't ask again — in SipAI or in %@'s own apps. In Read Only, Workspace Write and Full Access, it can't ask you anything: it declines a server's forms and links itself. In Read Only and Workspace Write it also declines a yes-or-no and won't run an MCP tool that needs approval; in Full Access it accepts a yes-or-no and runs the tool without asking.\n\n%@ doesn't accept forms from MCP servers, so its servers can't ask; when it asks before running an MCP tool, it uses the same card as for its other tools." : {
-      "comment" : "FAQ answer: what each agent does when an MCP server asks for input; placeholders, in order: the Claude Code label, the Codex label three times, the Kimi Code label",
+    "An MCP server you've added to an agent can pause one of its tools to ask you something: to fill in a short form, to answer yes or no, or to open a link in your browser — to sign in, say. %@, and %@ in Default, Ask for approval and Plan, show it on a card that names the server, and the timer stops while it waits. Submit sends your answers straight to the server: a required field must be filled in, and a field that takes a number or a date says so. Decline sends nothing, and the tool carries on without it. For a link, open it, finish there, then choose “I’m done, continue”. With Non-stop on, no card is shown and the server is declined.\n\nA card can show up to 8 fields, and up to 12 choices in each. A field can be text, a number, yes or no, or one or several choices. SipAI can't show a form that goes beyond this, so it declines it for you, as if you'd chosen Decline, and no card appears.\n\nIn Default, Ask for approval and Plan, %@ also asks on a card before it runs an MCP tool that might change something — though in Default and Plan its own reviewer may decide for you. “Allow for this session” lasts until the turn ends, because SipAI starts it afresh for each message. “Always allow” is saved in its own settings, so that tool won't ask again — in SipAI or in %@'s own apps. In Read Only, Workspace Write and Full Access, it can't ask you anything: it declines a server's forms and links itself. In Read Only and Workspace Write it also declines a yes-or-no and won't run an MCP tool that needs approval; in Full Access it accepts a yes-or-no and runs the tool without asking.\n\n%@ doesn't accept forms from MCP servers, so its servers can't ask; when it asks before running an MCP tool, it uses the same card as for its other tools.\n\n%@ cancels an MCP server's forms and links itself, so its servers can't ask you either; when it asks before running an MCP tool, it uses the same card as for its other tools." : {
+      "comment" : "FAQ answer: what each agent does when an MCP server asks for input; placeholders, in order: the Claude Code label, the Codex label three times, the Kimi Code label, the Antigravity CLI label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你为智能体添加的 MCP 服务器可以暂停它的某个工具来向你询问：填写一个简短的表单、回答是或否，或者在浏览器中打开一个链接（例如为了登录）。%1$@，以及处于“默认”和“规划”模式的 %2$@，会把它显示在一张注明服务器名称的卡片上，等待期间计时器会暂停。“提交”会把你的回答直接发送给服务器：必填字段必须填写，需要数字或日期的字段会注明。“拒绝”则什么也不发送，工具会在没有回答的情况下继续。遇到链接时，先打开它，在那里完成操作，再选择“我已完成，继续”。开启“不间断”时不会显示卡片，并会拒绝服务器的请求。\n\n一张卡片最多显示 8 个字段，每个字段最多 12 个选项。字段可以是文字、数字、是或否、单选或多选。超出这个范围的表单，SipAI 无法显示，会替你拒绝它，就像你选择了“拒绝”一样，不会出现卡片。\n\n在“默认”和“规划”模式下，%3$@ 在运行可能做出改动的 MCP 工具之前也会用卡片询问。“在本次会话中允许”只在这一回合结束前有效，因为 SipAI 每发一条消息都会重新启动它。“始终允许”会保存在它自己的设置中，此后这个工具不会再询问——无论在 SipAI 中还是在 %4$@ 自己的应用中。在“只读”“工作区写入”和“完全访问”模式下，它无法向你询问任何事：它会自行拒绝服务器的表单和链接。在“只读”和“工作区写入”模式下，它还会拒绝是或否的询问，并且不会运行需要批准的 MCP 工具；在“完全访问”模式下，它会接受是或否的询问，并且不经询问就运行该工具。\n\n%5$@ 不接受 MCP 服务器的表单，因此它的服务器无法询问；当它在运行 MCP 工具前询问时，使用的是和其他工具相同的卡片。"
+            "value" : "你为智能体添加的 MCP 服务器可以暂停它的某个工具来向你询问：填写一个简短的表单、回答是或否，或者在浏览器中打开一个链接（例如为了登录）。%1$@，以及处于“默认”“请求批准”和“规划”模式的 %2$@，会把它显示在一张注明服务器名称的卡片上，等待期间计时器会暂停。“提交”会把你的回答直接发送给服务器：必填字段必须填写，需要数字或日期的字段会注明。“拒绝”则什么也不发送，工具会在没有回答的情况下继续。遇到链接时，先打开它，在那里完成操作，再选择“我已完成，继续”。开启“不间断”时不会显示卡片，并会拒绝服务器的请求。\n\n一张卡片最多显示 8 个字段，每个字段最多 12 个选项。字段可以是文字、数字、是或否、单选或多选。超出这个范围的表单，SipAI 无法显示，会替你拒绝它，就像你选择了“拒绝”一样，不会出现卡片。\n\n在“默认”“请求批准”和“规划”模式下，%3$@ 在运行可能做出改动的 MCP 工具之前也会用卡片询问；不过在“默认”和“规划”模式下，可能由它自己的审核模型代你决定。“在本次会话中允许”只在这一回合结束前有效，因为 SipAI 每发一条消息都会重新启动它。“始终允许”会保存在它自己的设置中，此后这个工具不会再询问——无论在 SipAI 中还是在 %4$@ 自己的应用中。在“只读”“工作区写入”和“完全访问”模式下，它无法向你询问任何事：它会自行拒绝服务器的表单和链接。在“只读”和“工作区写入”模式下，它还会拒绝是或否的询问，并且不会运行需要批准的 MCP 工具；在“完全访问”模式下，它会接受是或否的询问，并且不经询问就运行该工具。\n\n%5$@ 不接受 MCP 服务器的表单，因此它的服务器无法询问；当它在运行 MCP 工具前询问时，使用的是和其他工具相同的卡片。\n\n%6$@ 会自行取消 MCP 服务器的表单和链接，因此它的服务器也无法向你询问；当它在运行 MCP 工具前询问时，使用的是和其他工具相同的卡片。"
           }
         }
       }
@@ -2827,6 +3267,28 @@
         }
       }
     },
+    "Approve edits and safe commands; ask before irreversible actions" : {
+      "comment" : "Hint under the Antigravity CLI Auto mode row, in agy's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "批准编辑和安全的命令；执行不可撤销的操作前先询问"
+          }
+        }
+      }
+    },
+    "Approve file edits in the workspace without asking" : {
+      "comment" : "Hint under the Antigravity CLI Accept edits mode row, in agy's own words",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "不经询问，直接批准工作区内的文件编辑"
+          }
+        }
+      }
+    },
     "As listed by %@ %@ on %@. %@ refreshes this list itself; SipAI re-reads it after every %@ update." : {
       "comment" : "Help card: where the table came from; placeholders are the Codex label, a version and a date",
       "localizations" : {
@@ -2856,6 +3318,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "必要时询问"
+          }
+        }
+      }
+    },
+    "Asking %@…" : {
+      "comment" : "Claude context-window Help card: the change is with Claude Code; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在询问 %@…"
           }
         }
       }
@@ -3002,6 +3475,17 @@
         }
       }
     },
+    "Auto-approve all tool permission requests without prompting" : {
+      "comment" : "Hint under the Antigravity CLI Skip permissions mode row, in agy's own words for its --dangerously-skip-permissions flag",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动批准所有工具权限请求，不再询问"
+          }
+        }
+      }
+    },
     "Auto-approves edits, prompts on bash" : {
       "comment" : "Permission-mode hint: acceptEdits",
       "localizations" : {
@@ -3024,6 +3508,17 @@
         }
       }
     },
+    "Auto-compact is off, so %@ uses the model's whole window of %@ tokens." : {
+      "comment" : "Claude context-window Help card row: auto-compact is off; placeholders are the Claude Code label and a grouped token count",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动压缩已关闭，因此 %@ 使用模型的整个窗口，共 %@ token。"
+          }
+        }
+      }
+    },
     "Back" : {
       "comment" : "Codex review picker: back to the review presets\nModel setup: back button\nPlan card answer: back from choosing the mode to choosing the approach",
       "localizations" : {
@@ -3042,6 +3537,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "返回应用"
+          }
+        }
+      }
+    },
+    "Back to automatic" : {
+      "comment" : "Claude context-window Help card button: put the model's auto-compact window back to Claude Code's own setting",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复自动"
           }
         }
       }
@@ -3101,17 +3607,6 @@
         }
       }
     },
-    "Before %@ sends your message, it checks the size of the whole conversation. When a file it reads as a session starts, such as the project's CLAUDE.md, has changed since your last message, it attaches the whole file again. Near the end of a long conversation, that can make the conversation too large for the model, and %@ answers “Prompt is too long” instead of compacting the conversation first. SipAI then sends your message once more. This time %@ compacts the conversation (the “Conversation compacted” row) and answers. That is why your message appears twice, with the notice between. If it is refused again, the turn ends there. SipAI starts %@ afresh for each message, so this can follow any change to such a file; in %@'s own terminal it can happen when you resume a session." : {
-      "comment" : "FAQ answer: why Claude Code refuses a message as too long and how SipAI sends it again; every placeholder is the Claude Code label",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 在发送你的消息之前，会先检查整个对话的大小。如果它在会话开始时读取的文件（比如项目的 CLAUDE.md）在你上一条消息之后改动过，它会把整个文件重新附上。在很长的对话接近尾声时，这可能让对话超出模型的上限，%@ 就会回复“Prompt is too long”，而不会先压缩对话。这时 SipAI 会把你的消息再发送一次。这一次 %@ 会先压缩对话（即“对话已压缩”那一行），然后回答。所以你的消息会出现两次，中间是那条提示。如果再次被拒，这一回合就到此结束。SipAI 为每条消息重新启动 %@，所以这类文件的任何改动之后都可能出现这种情况；在 %@ 自己的终端里，恢复会话时也可能遇到。"
-          }
-        }
-      }
-    },
     "Being asked once per folder is normal. Agent sessions read and edit files in your working folder, so the first time SipAI opens a project inside Desktop, Documents, Downloads, iCloud Drive, or an external drive, macOS asks permission. Click Allow and the answer is remembered — including after you restart. You can review or change it any time in System Settings → Privacy & Security → Files and Folders. Scheduled tasks run inside SipAI, so they reuse the same permission instead of asking again." : {
       "comment" : "FAQ answer: folder access permission prompts",
       "localizations" : {
@@ -3141,6 +3636,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按高于标准的费率计费"
+          }
+        }
+      }
+    },
+    "Billed per token: no plan limits to show." : {
+      "comment" : "Plan-usage window: under an API-key account, which reports no figures",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按 token 计费：没有可显示的套餐限额。"
           }
         }
       }
@@ -3233,6 +3739,17 @@
         }
       }
     },
+    "Can I use more than one account with an agent?" : {
+      "comment" : "FAQ question about signing an agent in on two or more accounts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一个智能体可以使用多个账号吗？"
+          }
+        }
+      }
+    },
     "Can SipAI show how much of my provider plan is used?" : {
       "comment" : "FAQ question",
       "localizations" : {
@@ -3240,6 +3757,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SipAI 能显示我的提供商套餐用量吗？"
+          }
+        }
+      }
+    },
+    "Can't delete this session yet" : {
+      "comment" : "Title of the alert shown instead of the delete confirmation while the agent's own terminal has the session open",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "暂时无法删除这个会话"
           }
         }
       }
@@ -3317,6 +3845,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更改此对话使用的角色"
+          }
+        }
+      }
+    },
+    "Changing the window from here needs %@ %@ or newer." : {
+      "comment" : "Claude context-window Help card: the installed Claude Code cannot be asked; placeholders are the Claude Code label and a version",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要在这里更改窗口，需要 %@ %@ 或更新版本。"
           }
         }
       }
@@ -3431,13 +3970,35 @@
         }
       }
     },
-    "Chat only is a row in an agent session's mode chip. A turn sent under it carries none of the agent's file or command tools and no MCP servers — except that %@ keeps any you added to its own config — so the agent can't read, search or change files or run commands, but, like a chat app, it can still look things up on the web when a question needs current information. It answers in the same session, and the next turn in any other row continues the conversation with the tools back. It draws on whatever the tool is signed in to: %@ uses your Claude plan, %@ uses your Codex limits (a ChatGPT plan's Codex allowance, not its chat allowance), %@ uses your Kimi Code membership — and a tool signed in with an API key bills that key. A short exchange costs far less than a full agent turn, and switching rows re-caches the conversation once. To share a file, attach it with the + or drop it on the box: text files and PDF text travel inside the message, and an image goes to the model as an image (on %@, only in a new session's first message). On a new %@ session the first Chat only message arrives all at once; later ones stream. %@ searches the web only when it has a search provider, which a Kimi Code membership login provides; with an API key alone it can open a page but not search." : {
-      "comment" : "FAQ answer: the Chat only mode; placeholders are the three agent labels",
+    "Chat only is a row in an agent session's mode chip. A turn sent under it can use none of the agent's file or command tools and no MCP servers — except that %@ keeps any you added to its own config — so the agent can't read, search or change files or run commands, but, like a chat app, it can still look things up on the web when a question needs current information. It answers in the same session, and the next turn in any other row continues the conversation with the tools back. It draws on whatever the tool is signed in to: %@ uses your Claude plan, %@ uses your Codex limits (a ChatGPT plan's Codex allowance, not its chat allowance), %@ uses your Kimi Code membership, %@ uses the limits that come with your Google account — and a tool signed in with an API key bills that key. On %@ and %@ a short exchange costs far less than a full agent turn. On %@ and %@ it saves less: their models are still told about the tools, and one they try is refused. Switching rows re-caches the conversation once. To share a file, attach it with the + or drop it on the box: text files and PDF text travel inside the message, and an image goes to the model as an image (on %@, only in a new session's first message). On a new %@ session the first Chat only message arrives all at once; later ones stream. %@ searches the web only when it has a search provider, which a Kimi Code membership login provides; with an API key alone it can open a page but not search. %@ has no setting of its own for Chat only, so SipAI adds a small plugin to it, after asking: see “What can SipAI do with %@?”" : {
+      "comment" : "FAQ answer: the Chat only mode; placeholders are the four agent labels",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“仅对话”是智能体会话模式菜单中的一项。在这一模式下发送的消息不携带智能体的任何文件或命令工具，也不带 MCP 服务器——只是 %@ 会保留你在它自己的配置里添加的那些——因此智能体无法读取、搜索或修改文件，也不能运行命令；但它仍会像聊天应用那样，在问题需要最新信息时上网查找。它在同一个会话里作答，之后在其他任一模式下发送的消息会带着工具继续这段对话。它使用该工具所登录的账户：%@ 使用你的 Claude 套餐，%@ 使用你的 Codex 额度（ChatGPT 套餐中的 Codex 额度，而非其对话额度），%@ 使用你的 Kimi Code 会员；以 API 密钥登录的工具则由该密钥计费。一次简短的问答比一个完整的智能体回合便宜得多；切换模式会让对话重新缓存一次。要分享文件，请用 + 附加或把文件拖到输入框上：文本文件和 PDF 的文字会随消息一起发送，图片则作为图片发给模型（在 %@ 上，仅限新会话的第一条消息）。在新的 %@ 会话中，第一条“仅对话”消息会一次性到达，之后的消息则会流式显示。%@ 只有在配置了搜索服务时才会上网搜索（登录 Kimi Code 会员即自带一个）；仅使用 API 密钥时，它可以打开网页，但不能搜索。"
+            "value" : "“仅对话”是智能体会话模式菜单中的一项。在这一模式下发送的消息不能使用智能体的任何文件或命令工具，也不能使用 MCP 服务器——只是 %@ 会保留你在它自己的配置里添加的那些——因此智能体无法读取、搜索或修改文件，也不能运行命令；但它仍会像聊天应用那样，在问题需要最新信息时上网查找。它在同一个会话里作答，之后在其他任一模式下发送的消息会带着工具继续这段对话。它使用该工具所登录的账号：%@ 使用你的 Claude 套餐，%@ 使用你的 Codex 额度（ChatGPT 套餐中的 Codex 额度，而非其对话额度），%@ 使用你的 Kimi Code 会员，%@ 使用你的 Google 账号附带的额度；以 API 密钥登录的工具则由该密钥计费。在 %@ 和 %@ 上，一次简短的问答比一个完整的智能体回合便宜得多。在 %@ 和 %@ 上节省得较少：它们的模型仍会得知有这些工具，而尝试使用其中任何一个都会被拒绝。切换模式会让对话重新缓存一次。要分享文件，请用 + 附加或把文件拖到输入框上：文本文件和 PDF 的文字会随消息一起发送，图片则作为图片发给模型（在 %@ 上，仅限新会话的第一条消息）。在新的 %@ 会话中，第一条“仅对话”消息会一次性到达，之后的消息则会流式显示。%@ 只有在配置了搜索服务时才会上网搜索（登录 Kimi Code 会员即自带一个）；仅使用 API 密钥时，它可以打开网页，但不能搜索。%@ 没有自己的“仅对话”设置，因此 SipAI 会在征得你同意后为它添加一个小插件：参见“SipAI 能用 %@ 做什么？”"
+          }
+        }
+      }
+    },
+    "Chat only needs a small plugin SipAI adds to %@: it switches off every tool but web search for the messages you send in Chat only." : {
+      "comment" : "Above the agent composer: SipAI's Chat only plugin is not in the Antigravity CLI yet; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“仅对话”需要 SipAI 为 %@ 添加一个小插件：它会为你以“仅对话”发送的消息关闭网页搜索以外的所有工具。"
+          }
+        }
+      }
+    },
+    "Chat only needs the plugin SipAI adds to %@, and it isn't there. Add it from the line above the message box, then send again." : {
+      "comment" : "Runner error: a Chat only message on the Antigravity CLI was not sent because SipAI's plugin is missing; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“仅对话”需要 SipAI 为 %@ 添加的插件，但它不在那里。请在输入框上方那一行添加它，然后再次发送。"
           }
         }
       }
@@ -3559,24 +4120,24 @@
         }
       }
     },
-    "Chats, chat groups, notes, models, API keys, scheduled tasks, and every setting are wiped, and the app returns to first-run setup. Agent turns running right now are stopped. Left alone, because they live outside the app: the agent CLIs' own sessions — including transcripts of scheduled runs that already happened — and anything inside your dedicated folder. This cannot be undone." : {
-      "comment" : "Body of the factory reset confirmation",
+    "Chats, chat groups, notes, models, API keys, scheduled tasks, and every setting are wiped, and the app returns to first-run setup. The Chat only plugin SipAI added to %@, if you added it, is removed. Agent turns running right now are stopped. Left alone, because they live outside the app: the agent CLIs' own sessions — including transcripts of scheduled runs that already happened — and anything inside your dedicated folder. This cannot be undone." : {
+      "comment" : "Body of the factory reset confirmation; placeholder is the Antigravity CLI label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "对话、对话分组、笔记、模型、API 密钥、计划任务以及所有设置都会被清除，App 将回到首次启动的设置流程。正在运行的智能体回合会被停止。以下内容不受影响，因为它们不在 App 内部：各智能体 CLI 自己的会话——包括已发生的计划运行记录——以及你专用文件夹中的一切。此操作无法撤销。"
+            "value" : "对话、对话分组、笔记、模型、API 密钥、计划任务以及所有设置都会被清除，App 将回到首次启动的设置流程。SipAI 为 %@ 添加的“仅对话”插件（如果你添加过）会被移除。正在运行的智能体回合会被停止。以下内容不受影响，因为它们不在 App 内部：各智能体 CLI 自己的会话——包括已发生的计划运行记录——以及你专用文件夹中的一切。此操作无法撤销。"
           }
         }
       }
     },
-    "Chats, notes, roles, API keys and settings are in ~/Library/Application Support/SipAI. Agent sessions are stored by the agent tools themselves, under ~/.claude, ~/.codex and ~/.kimi-code. For what leaves your Mac, see Settings → Privacy." : {
+    "Chats, notes, roles, API keys and settings are in ~/Library/Application Support/SipAI. Agent sessions are stored by the agent tools themselves, under ~/.claude, ~/.codex, ~/.kimi-code and ~/.gemini/antigravity-cli. For what leaves your Mac, see Settings → Privacy." : {
       "comment" : "FAQ answer: where SipAI's data and the agent tools' sessions are stored",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "对话、笔记、角色、API 密钥和设置保存在 ~/Library/Application Support/SipAI。智能体会话由各智能体工具自己保存，位于 ~/.claude、~/.codex 和 ~/.kimi-code。哪些内容会离开你的 Mac，请见“设置 → 隐私”。"
+            "value" : "对话、笔记、角色、API 密钥和设置保存在 ~/Library/Application Support/SipAI。智能体会话由各智能体工具自己保存，位于 ~/.claude、~/.codex、~/.kimi-code 和 ~/.gemini/antigravity-cli。哪些内容会离开你的 Mac，请见“设置 → 隐私”。"
           }
         }
       }
@@ -3830,6 +4391,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude 订阅——Pro 或 Max。将在浏览器中打开 claude.com。"
+          }
+        }
+      }
+    },
+    "Claude was unable to process this request. Consider rephrasing or modifying the request." : {
+      "comment" : "Error: a Claude model declined a chat message; Anthropic's explanation may follow",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude 无法处理这条请求。请考虑换一种说法，或修改请求。"
           }
         }
       }
@@ -4109,6 +4681,17 @@
         }
       }
     },
+    "Continue in a copy" : {
+      "comment" : "A Claude session another account began: start a new session holding it",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在副本中继续"
+          }
+        }
+      }
+    },
     "Continue “%@” in which mode?" : {
       "comment" : "Plan card, second step: the approach the user picked (placeholder, in the agent's words) is carried out in the mode picked next",
       "localizations" : {
@@ -4127,6 +4710,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在浏览器中继续"
+          }
+        }
+      }
+    },
+    "Continue with Google — your Google account. %@ opens its own sign-in page in your browser, which takes you on to accounts.google.com." : {
+      "comment" : "Agent Guide: the Antigravity CLI's one way to sign in; 'Continue with Google' is the tool's own name for it; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Google——你的 Google 账号。%@ 会在浏览器中打开它自己的登录页面，再带你前往 accounts.google.com。"
+          }
+        }
+      }
+    },
+    "Continue on this account" : {
+      "comment" : "A Claude session another account began: send the message again on this one",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在此账号上继续"
+          }
+        }
+      }
+    },
+    "Continue on this account sends your message again in this session. Continue in a copy starts a new session holding this conversation, and leaves this one as it is." : {
+      "comment" : "Under the two ways out of Claude's refusal to continue a session another account began",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“在此账号上继续”会在这个会话中再次发送你的消息；“在副本中继续”会新建一个包含这段对话的会话，这个会话保持原样。"
           }
         }
       }
@@ -4617,6 +5233,17 @@
         }
       }
     },
+    "Day %lld of %lld" : {
+      "comment" : "Plan-usage row: how far into its week a limit is (the day, the week's days)",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "第 %lld 天，共 %lld 天"
+          }
+        }
+      }
+    },
     "Decline" : {
       "comment" : "Button on the card for an MCP server's form: send the server no answer",
       "localizations" : {
@@ -5077,6 +5704,17 @@
         }
       }
     },
+    "Draws on the limits of the membership that issued this key." : {
+      "comment" : "Plan usage: under a Kimi Code Console key account, which reports no figures of its own",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用签发这个密钥的会员的限额。"
+          }
+        }
+      }
+    },
     "Due %@" : {
       "comment" : "Scheduled-task status: a one-time run's moment has passed and it has not started yet; placeholder is relative (“2 minutes ago”)",
       "localizations" : {
@@ -5139,6 +5777,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "例如 OPENAI_API_KEY"
+          }
+        }
+      }
+    },
+    "Each account's usage is its own and is shown under its name. Nothing here is added together." : {
+      "comment" : "Settings → Usage: under an agent signed in on two or more accounts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每个账号的用量各自独立，显示在各自的名称下。这里不会把它们加在一起。"
           }
         }
       }
@@ -6497,6 +7146,17 @@
         }
       }
     },
+    "Install it with %@’s own installer, and SipAI finds it here." : {
+      "comment" : "Agent Guide: under a tool SipAI cannot install itself; placeholder is the vendor, e.g. Google",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用 %@ 自己的安装程序安装它，SipAI 会在这里找到它。"
+          }
+        }
+      }
+    },
     "Install Now" : {
       "comment" : "Updates pane: stop the running agent turn and install the waiting SipAI update immediately",
       "localizations" : {
@@ -6673,13 +7333,13 @@
         }
       }
     },
-    "its folder’s name holds a hidden or direction-changing character, a space at either end or two in a row, a blank other than a space, a stray accent mark, or < or >" : {
+    "its folder’s name holds a space, a hidden or direction-changing character, another blank, a stray accent mark, or < or >" : {
       "comment" : "Skills: why Claude Code skips a skill, the end of a sentence — its folder's name has a character Claude does not offer a skill under",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "其文件夹名称含有隐藏字符、改变文字方向的字符、首尾或连续的空格、普通空格以外的空白字符、孤立的重音符号，或 < 或 >"
+            "value" : "其文件夹名称含有空格、隐藏字符、改变文字方向的字符、其他空白字符、孤立的重音符号，或 < 或 >"
           }
         }
       }
@@ -6718,7 +7378,7 @@
       }
     },
     "Its name has a space or a slash in it, so it can’t be called by name." : {
-      "comment" : "Skill chip: a Kimi Code skill whose name cannot be written as a /skill: command",
+      "comment" : "Skill chip: a skill whose name cannot be written as the agent's command",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -7370,13 +8030,13 @@
         }
       }
     },
-    "MCP server “%@” requests your input" : {
+    "MCP server “%@” asks for your input" : {
       "comment" : "Title of the card for an MCP server's form, and of its notification; placeholder is the server's name",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "MCP 服务器“%@”请求你输入信息"
+            "value" : "MCP 服务器“%@”请你输入信息"
           }
         }
       }
@@ -7630,7 +8290,7 @@
       }
     },
     "Name" : {
-      "comment" : "Scheduled-task editor field label\nSkills: name field label",
+      "comment" : "Agent Guide: placeholder of an account's name field\nScheduled-task editor field label\nSkills: name field label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -7641,7 +8301,7 @@
       }
     },
     "Needs a newer version of this agent. Update it in Settings → Updates." : {
-      "comment" : "Skill chip and scheduled-run reason: the installed agent CLI is too old to load a skill by name from SipAI",
+      "comment" : "Plan-usage card: the installed Antigravity CLI is older than the one SipAI reads usage from\nSkill chip and scheduled-run reason: the installed agent CLI is too old to load a skill by name from SipAI",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -7746,6 +8406,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新建 %@ 会话"
+          }
+        }
+      }
+    },
+    "New Antigravity session" : {
+      "comment" : "Fallback title for an Antigravity CLI conversation with no name and no message",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新建 Antigravity 会话"
           }
         }
       }
@@ -8175,6 +8846,17 @@
         }
       }
     },
+    "No model is listed yet. A model appears here once %@ has stated its window during a message sent from SipAI." : {
+      "comment" : "Claude context-window Help card: no model known yet; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这里还没有列出模型。在 SipAI 发出的消息中，%@ 说明了某个模型的窗口后，这个模型就会出现在这里。"
+          }
+        }
+      }
+    },
     "No models configured" : {
       "comment" : "Note model picker when nothing is configured",
       "localizations" : {
@@ -8363,7 +9045,7 @@
       }
     },
     "No usage data available." : {
-      "comment" : "Plan-usage card: Kimi Code answered, with nothing to show — kimi's own words",
+      "comment" : "Plan-usage card: the tool answered, with nothing to show — Kimi Code's own words",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -8556,6 +9238,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未设置"
+          }
+        }
+      }
+    },
+    "Not signed in" : {
+      "comment" : "Agent Guide: an account in a folder SipAI made, whose sign-in is gone",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未登录"
           }
         }
       }
@@ -8941,7 +9634,7 @@
       }
     },
     "Only the model can use it." : {
-      "comment" : "Skill chip: a skill the user cannot start — Claude's user-invocable: false, or a Kimi Code skill of the reference type",
+      "comment" : "Skill chip: a skill only the model can start (the agent's own setting)",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -9309,6 +10002,17 @@
         }
       }
     },
+    "Personal" : {
+      "comment" : "Agent Guide: a Codex login's personal ChatGPT workspace, which has no name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "个人"
+          }
+        }
+      }
+    },
     "Pick a date" : {
       "comment" : "Schedule editor chip that opens a calendar for a one-time run",
       "localizations" : {
@@ -9338,6 +10042,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "规划"
+          }
+        }
+      }
+    },
+    "Plan carefully before executing a task; you approve the plan by replying" : {
+      "comment" : "Hint under the Antigravity CLI Plan mode row: agy's own words, then that the plan is approved by the user's next message (agy shows no approval card)",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "执行任务前先仔细规划；回复即可批准计划"
           }
         }
       }
@@ -9375,13 +10090,13 @@
         }
       }
     },
-    "Plans first, and makes no edits until you approve the plan; commands ask" : {
-      "comment" : "Hint under the kimi Plan mode row: kimi plans, asks for the plan's approval, refuses edits until then and asks before commands",
+    "Plans first, and makes no edits until you approve the plan; asks before commands that do more than read" : {
+      "comment" : "Hint under the kimi Plan mode row: kimi plans, asks for the plan's approval, refuses edits until then, and asks before a command unless it only reads (ls, cat, git status)",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "先制定计划，计划获你批准前不会修改文件；执行命令前会询问"
+            "value" : "先制定计划，计划获你批准前不会修改文件；运行非只读命令前会询问"
           }
         }
       }
@@ -9793,6 +10508,17 @@
         }
       }
     },
+    "Ready to open %@'s own sign-in page…" : {
+      "comment" : "Agent Guide progress: the tool's own page opens first; placeholder is its name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备打开 %@ 自己的登录页面…"
+          }
+        }
+      }
+    },
     "Ready to start a new %@ session in:" : {
       "comment" : "Empty-state header for a draft session before the first message; placeholder is the agent label",
       "localizations" : {
@@ -9826,8 +10552,19 @@
         }
       }
     },
+    "Remaining credits: %lld" : {
+      "comment" : "Plan-usage note: the Antigravity CLI's credits left, in its own words; placeholder is a number",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "剩余积分：%lld"
+          }
+        }
+      }
+    },
     "Remove" : {
-      "comment" : "Confirm removing the provider\nModel setup: delete the stored key on the API key step",
+      "comment" : "Agent Guide: forget one of an agent's account folders in SipAI\nConfirm removing the provider\nModel setup: delete the stored key on the API key step",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -9877,6 +10614,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除提供商"
+          }
+        }
+      }
+    },
+    "Remove “%@” from SipAI?" : {
+      "comment" : "Agent Guide: title of the confirmation that forgets an account folder; placeholder is the account's label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "从 SipAI 中移除“%@”？"
           }
         }
       }
@@ -9958,6 +10706,17 @@
         }
       }
     },
+    "Rename this account" : {
+      "comment" : "Agent Guide: title of the alert that renames one of an agent's accounts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名此账号"
+          }
+        }
+      }
+    },
     "Rename this task" : {
       "comment" : "Accessibility label for the rename button in the scheduled-task panel\nTooltip for the rename button in the scheduled-task panel",
       "localizations" : {
@@ -9976,6 +10735,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仅在 SipAI 中重命名"
+          }
+        }
+      }
+    },
+    "Rename…" : {
+      "comment" : "Agent Guide: rename one of an agent's accounts in SipAI",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重命名…"
           }
         }
       }
@@ -11040,6 +11810,17 @@
         }
       }
     },
+    "Send can't take %@ back to an earlier message from SipAI. Create Branch starts a new session and keeps this one." : {
+      "comment" : "Message editor: the agent offers no way back to an earlier message in the same session (it can branch); the placeholder is the agent's label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“发送”无法从 SipAI 让 %@ 回到之前的消息。“创建分支”会新建一个会话，并保留当前会话。"
+          }
+        }
+      }
+    },
     "Send creates scheduled task “%@” in %@ — %@" : {
       "comment" : "Banner above the input while scheduling is armed and a prompt is typed",
       "localizations" : {
@@ -11175,7 +11956,7 @@
       }
     },
     "Session is waiting for approval" : {
-      "comment" : "Accessibility label for the sidebar approval badge",
+      "comment" : "Accessibility label for the sidebar's raised hand: a tool call or a plan to approve",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -11186,7 +11967,7 @@
       }
     },
     "Session is waiting for your answer" : {
-      "comment" : "Accessibility label for the sidebar badge while the agent waits for the user to answer its question",
+      "comment" : "Accessibility label for the sidebar's raised hand: the agent asked a question",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -11218,6 +11999,17 @@
         }
       }
     },
+    "Set by the environment variable CLAUDE_CODE_AUTO_COMPACT_WINDOW, which outranks %@'s settings." : {
+      "comment" : "Claude context-window Help card row: who set the window; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由环境变量 CLAUDE_CODE_AUTO_COMPACT_WINDOW 设定，它优先于 %@ 的设置。"
+          }
+        }
+      }
+    },
     "Set Default" : {
       "comment" : "Model row menu: make this the default model\nSet this model as the default",
       "localizations" : {
@@ -11225,6 +12017,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设为默认"
+          }
+        }
+      }
+    },
+    "Set in %@'s settings." : {
+      "comment" : "Claude context-window Help card row: who set the window; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 的设置中设定。"
           }
         }
       }
@@ -11258,13 +12061,13 @@
         }
       }
     },
-    "Share With, in a skill's … menu in Settings → Agent Skills, gives it to another agent in one click. SipAI keeps one copy of the skill in its own library (~/.sipai/skills, or .sipai/skills in a project) and links it into each agent's skills folder. A skill that sat in one agent's own folder moves into the library first, with a link left where it was, so the agents that had it see no change. Because there is one copy, an edit — in SipAI or in any editor — changes the skill for every agent that has it.\n\nEach agent reads SKILL.md its own way. When the agent you share with couldn't load the file as written, SipAI fixes it in place first: it adds a missing name or description, puts quotes around a value that agent can't read, or writes a list as one sentence. What it can't fix stops the share, with a message saying why. \"Only when I call it\" carries over in the new agent's own words: %@ keeps it in its agents/openai.yaml file, while %@ and %@ both read the disable-model-invocation line in SKILL.md — so setting it for one of those two sets it for the other. Where SipAI can't write it for the new agent, the skill is still shared and the page says that agent may use it on its own. Settings that only one agent understands, such as %@'s agents/openai.yaml or %@'s allowed-tools, are ignored by the others, so a skill that depends on one may work differently there." : {
-      "comment" : "FAQ answer: what sharing a skill does; placeholders are the Codex, Claude Code and Kimi Code labels",
+    "Share With, in a skill's … menu in Settings → Agent Skills, gives it to another agent in one click. SipAI keeps one copy of the skill in its own library (~/.sipai/skills, or .sipai/skills in a project) and links it into each agent's skills folder. A skill that sat in one agent's own folder moves into the library first, with a link left where it was, so the agents that had it see no change. Because there is one copy, an edit — in SipAI or in any editor — changes the skill for every agent that has it.\n\nEach agent reads SKILL.md its own way. When the agent you share with couldn't load the file as written, SipAI fixes it in place first: it adds a missing name or description, puts quotes around a value that agent can't read, or writes a list as one sentence. What it can't fix stops the share, with a message saying why. \"Only when I call it\" carries over in the new agent's own words: %@ keeps it in its agents/openai.yaml file, while %@, %@ and %@ all read the disable-model-invocation line in SKILL.md — so setting it for one of those sets it for the others. Where SipAI can't write it for the new agent, the skill is still shared and the page says that agent may use it on its own. Settings that only one agent understands, such as %@'s agents/openai.yaml or %@'s allowed-tools, are ignored by the others, so a skill that depends on one may work differently there." : {
+      "comment" : "FAQ answer: what sharing a skill does; placeholders are the Codex, Claude Code, Kimi Code and Antigravity CLI labels",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在“设置 → 智能体技能”中，技能“…”菜单里的“共享给”可一键把技能交给另一个智能体。SipAI 在自己的技能库（~/.sipai/skills，项目中则为 .sipai/skills）里保留一份技能副本，并把它链接到每个智能体的技能文件夹。原本位于某个智能体自身文件夹中的技能会先移入技能库，并在原处留下链接，因此原来拥有它的智能体不会察觉任何变化。由于只有一份副本，无论在 SipAI 中还是在任何编辑器里修改，所有拥有它的智能体都会随之更新。\n\n每个智能体读取 SKILL.md 的方式各不相同。如果目标智能体无法按原样加载该文件，SipAI 会先就地修正：补上缺失的名称或描述，给该智能体读不懂的值加上引号，或把列表写成一句话。无法修正的问题会中止共享，并给出原因。“仅在我调用时”会以目标智能体自己的方式带过去：%@ 把它记在自己的 agents/openai.yaml 文件中，而 %@ 和 %@ 都读取 SKILL.md 中的 disable-model-invocation 这一行——因此为其中一个设置后，另一个也会随之生效。如果 SipAI 无法为目标智能体写入这一设置，技能仍会共享，页面会提示该智能体可能自行使用它。只有某个智能体才懂的设置（例如 %@ 的 agents/openai.yaml 或 %@ 的 allowed-tools）会被其他智能体忽略，因此依赖这类设置的技能在那里的表现可能有所不同。"
+            "value" : "在“设置 → 智能体技能”中，技能“…”菜单里的“共享给”可一键把技能交给另一个智能体。SipAI 在自己的技能库（~/.sipai/skills，项目中则为 .sipai/skills）里保留一份技能副本，并把它链接到每个智能体的技能文件夹。原本位于某个智能体自身文件夹中的技能会先移入技能库，并在原处留下链接，因此原来拥有它的智能体不会察觉任何变化。由于只有一份副本，无论在 SipAI 中还是在任何编辑器里修改，所有拥有它的智能体都会随之更新。\n\n每个智能体读取 SKILL.md 的方式各不相同。如果目标智能体无法按原样加载该文件，SipAI 会先就地修正：补上缺失的名称或描述，给该智能体读不懂的值加上引号，或把列表写成一句话。无法修正的问题会中止共享，并给出原因。“仅在我调用时”会以目标智能体自己的方式带过去：%@ 把它记在自己的 agents/openai.yaml 文件中，而 %@、%@ 和 %@ 都读取 SKILL.md 中的 disable-model-invocation 这一行——因此为其中一个设置后，其他几个也会随之生效。如果 SipAI 无法为目标智能体写入这一设置，技能仍会共享，页面会提示该智能体可能自行使用它。只有某个智能体才懂的设置（例如 %@ 的 agents/openai.yaml 或 %@ 的 allowed-tools）会被其他智能体忽略，因此依赖这类设置的技能在那里的表现可能有所不同。"
           }
         }
       }
@@ -11532,6 +12335,28 @@
         }
       }
     },
+    "Sign in one more %@ account" : {
+      "comment" : "Agent Guide: title of the sign-in sheet that adds an account beside the ones the tool is signed in on; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再登录一个 %@ 账号"
+          }
+        }
+      }
+    },
+    "Sign in one more account" : {
+      "comment" : "Agent Guide: add another account beside the ones the tool is signed in on",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再登录一个账号"
+          }
+        }
+      }
+    },
     "Sign in to %@" : {
       "comment" : "Agent Guide: title of the sign-in method sheet; placeholder is the agent's name",
       "localizations" : {
@@ -11565,6 +12390,28 @@
         }
       }
     },
+    "Sign out of “%@”?" : {
+      "comment" : "Agent Guide: title of the confirmation that signs one account out; placeholder is the account's label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "退出“%@”的登录？"
+          }
+        }
+      }
+    },
+    "Signed in" : {
+      "comment" : "Agent Guide status line for a tool that says it is signed in but not on which account",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已登录"
+          }
+        }
+      }
+    },
     "Signed in — %@" : {
       "comment" : "Agent Guide status line; placeholder describes the account (a plan name, or API key)",
       "localizations" : {
@@ -11572,6 +12419,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已登录——%@"
+          }
+        }
+      }
+    },
+    "Signed in — %lld accounts" : {
+      "comment" : "Agent Guide status line for a tool signed in on two or more accounts, listed under it; placeholder is how many",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已登录——%lld 个账号"
           }
         }
       }
@@ -11675,6 +12533,17 @@
         }
       }
     },
+    "SipAI couldn't put its Chat only plugin in %@'s plugins folder, so the message wasn't sent." : {
+      "comment" : "Runner error: a Chat only message on the Antigravity CLI was not sent because SipAI's plugin could not be written or another plugin holds its name; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 无法把它的“仅对话”插件放进 %@ 的插件文件夹，因此这条消息没有发送。"
+          }
+        }
+      }
+    },
     "SipAI couldn’t read the installed %@’s version, so it can’t tell how Default runs here. Send again, or pick another mode." : {
       "comment" : "Runner error: a Default-mode turn on codex or kimi was not started because the installed CLI's version could not be read in time; placeholder is the agent label",
       "localizations" : {
@@ -11708,13 +12577,13 @@
         }
       }
     },
-    "SipAI doesn't run cloud sessions of its own. Each tool's cloud commands work here as they do in that tool's own terminal: type the command after ! in an agent session's message box. A line that starts with ! is your own shell command. SipAI hands it to the tool to run its own way — no model, no approval, no sandbox — and the output joins the conversation. For example, !claude -p \"…\" --cloud <session id> sends a message to a %@ cloud session, !codex cloud list lists your %@ cloud tasks, and !codex cloud exec --env <environment> \"…\" starts one. After a ! command, %@ answers its output unless respondToBashCommands is off in its settings; %@ reads it with your next message. While a turn runs, a ! command waits above the message box until the turn ends. ! commands need %@ 2.1.310 or newer and %@ 0.165.0 or newer.\n\nSome things differ from the tools' own terminals. A new %@ cloud session (claude --cloud \"…\") needs a terminal window, which ! doesn't give it — nor does %@'s own !. Start one in Terminal, in the Claude app or at claude.ai/code. %@'s screen commands, such as /teleport and /ultraplan, answer \"isn't available in this environment\" here, and /ultrareview and /code-review ultra skip the confirmation %@'s terminal shows before a review starts. A ! command in a %@ session runs as in %@'s terminal — in your own shell, with your aliases and functions, with no input, and in the folder the last one ended in while that stays inside the session's folder — except that the folder doesn't carry over to %@'s own commands, and a long command runs until it ends or you press Stop, where %@'s terminal stops it, or moves it to the background, once its Bash timeout (2 minutes by default) runs out. %@ runs a ! command here exactly as in its terminal.\n\nA cloud session you bring back with claude --teleport becomes an ordinary session on this Mac, and appears in the sidebar. %@ Cloud needs a ChatGPT plan and a %@ Cloud environment. %@ has no cloud sessions, and offers apps no way to run a ! command, so in a %@ session a line that starts with ! is sent as an ordinary message. The message box says what Send will do before you send." : {
+    "SipAI doesn't run cloud sessions of its own. Each tool's cloud commands work here as they do in that tool's own terminal: type the command after ! in an agent session's message box. A line that starts with ! is your own shell command. SipAI hands it to the tool to run its own way — no model, no approval, no sandbox — and the output joins the conversation. For example, !claude -p \"…\" --cloud <session id> sends a message to a %@ cloud session, and from %@ 0.175.0 on, !codex exec --cloud --env <environment> \"…\" runs a task in its cloud. After a ! command, %@ answers its output unless respondToBashCommands is off in its settings; %@ reads it with your next message. While a turn runs, a ! command waits above the message box until the turn ends. ! commands need %@ 2.1.310 or newer and %@ 0.165.0 or newer.\n\nSome things differ from the tools' own terminals. A new %@ cloud session (claude --cloud \"…\") needs a terminal window, which ! doesn't give it — nor does %@'s own !. Start one in Terminal, in the Claude app or at claude.ai/code. %@'s screen commands, such as /teleport and /ultraplan, answer \"isn't available in this environment\" here, and /ultrareview and /code-review ultra skip the confirmation %@'s terminal shows before a review starts. A ! command in a %@ session runs as in %@'s terminal — in your own shell, with your aliases and functions, with no input, and in the folder the last one ended in while that stays inside the session's folder — except that the folder doesn't carry over to %@'s own commands, and a long command runs until it ends or you press Stop, where %@'s terminal stops it, or moves it to the background, once its Bash timeout (2 minutes by default) runs out. %@ runs a ! command here exactly as in its terminal.\n\nA cloud session you bring back with claude --teleport becomes an ordinary session on this Mac, and appears in the sidebar. %@ Cloud needs a ChatGPT plan and a %@ Cloud environment. %@ has no cloud sessions, and offers apps no way to run a ! command, so in a %@ session a line that starts with ! is sent as an ordinary message. The message box says what Send will do before you send." : {
       "comment" : "FAQ answer: cloud sessions and ! commands, and what differs from the tools' own terminals; placeholders, in order: the Claude Code label, the Codex label, the Claude Code label, the Codex label, the Claude Code label, the Codex label, the Claude Code label eight times, the Codex label three times, the Kimi Code label twice",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SipAI 自己不运行云端会话。每个工具的云端命令在这里的用法，和在该工具自己的终端里一样：在智能体会话的输入框中，于 ! 之后输入命令。以 ! 开头的一行是你自己的 shell 命令。SipAI 把它交给该工具按自己的方式运行——不经过模型、无需批准、不受沙盒限制——输出会加入对话。例如，!claude -p \"…\" --cloud <会话 ID> 会向 %1$@ 的云端会话发送一条消息，!codex cloud list 会列出你的 %2$@ 云端任务，!codex cloud exec --env <环境> \"…\" 会新建一个。执行 ! 命令后，%3$@ 会回应它的输出，除非你在它的设置中关闭了 respondToBashCommands；%4$@ 会在你发下一条消息时读到它。回合进行中时，! 命令会停在输入框上方，等这一回合结束。! 命令需要 %5$@ 2.1.310 或更高版本，以及 %6$@ 0.165.0 或更高版本。\n\n有几处与这些工具自己的终端不同。新建 %7$@ 云端会话（claude --cloud \"…\"）需要一个终端窗口，而 ! 不提供终端窗口——%8$@ 自己的 ! 也不提供。请在“终端”、Claude 应用或 claude.ai/code 中新建。%9$@ 依赖界面的命令（例如 /teleport 和 /ultraplan）在这里会回答“isn't available in this environment”；/ultrareview 和 /code-review ultra 会跳过 %10$@ 的终端在审查开始前显示的确认。%11$@ 会话中的 ! 命令，运行方式与在 %12$@ 的终端里一样——在你自己的 shell 中运行，你的别名和函数都可用，不给它任何输入，并且只要上一条命令结束时所在的文件夹仍在会话文件夹之内，就从那里开始——不同之处在于：这个文件夹不会延续到 %13$@ 自己的命令；耗时较长的命令会一直运行，直到结束或你按下“停止”，而 %14$@ 的终端会在它的 Bash 超时（默认 2 分钟）到时停止该命令，或将其移到后台。%15$@ 的 ! 命令在这里的运行方式与在它的终端里完全相同。\n\n用 claude --teleport 取回到这台 Mac 上的云端会话会变成普通会话，并显示在侧边栏中。%16$@ Cloud 需要 ChatGPT 套餐和一个 %17$@ Cloud 环境。%18$@ 没有云端会话，也没有提供让应用运行 ! 命令的方式，所以在 %19$@ 会话中，以 ! 开头的一行会作为普通消息发送。发送之前，输入框上方会说明“发送”将做什么。"
+            "value" : "SipAI 自己不运行云端会话。每个工具的云端命令在这里的用法，和在该工具自己的终端里一样：在智能体会话的输入框中，于 ! 之后输入命令。以 ! 开头的一行是你自己的 shell 命令。SipAI 把它交给该工具按自己的方式运行——不经过模型、无需批准、不受沙盒限制——输出会加入对话。例如，!claude -p \"…\" --cloud <会话 ID> 会向 %1$@ 的云端会话发送一条消息，从 %2$@ 0.175.0 起，!codex exec --cloud --env <环境> \"…\" 会在它的云端运行一个任务。执行 ! 命令后，%3$@ 会回应它的输出，除非你在它的设置中关闭了 respondToBashCommands；%4$@ 会在你发下一条消息时读到它。回合进行中时，! 命令会停在输入框上方，等这一回合结束。! 命令需要 %5$@ 2.1.310 或更高版本，以及 %6$@ 0.165.0 或更高版本。\n\n有几处与这些工具自己的终端不同。新建 %7$@ 云端会话（claude --cloud \"…\"）需要一个终端窗口，而 ! 不提供终端窗口——%8$@ 自己的 ! 也不提供。请在“终端”、Claude 应用或 claude.ai/code 中新建。%9$@ 依赖界面的命令（例如 /teleport 和 /ultraplan）在这里会回答“isn't available in this environment”；/ultrareview 和 /code-review ultra 会跳过 %10$@ 的终端在审查开始前显示的确认。%11$@ 会话中的 ! 命令，运行方式与在 %12$@ 的终端里一样——在你自己的 shell 中运行，你的别名和函数都可用，不给它任何输入，并且只要上一条命令结束时所在的文件夹仍在会话文件夹之内，就从那里开始——不同之处在于：这个文件夹不会延续到 %13$@ 自己的命令；耗时较长的命令会一直运行，直到结束或你按下“停止”，而 %14$@ 的终端会在它的 Bash 超时（默认 2 分钟）到时停止该命令，或将其移到后台。%15$@ 的 ! 命令在这里的运行方式与在它的终端里完全相同。\n\n用 claude --teleport 取回到这台 Mac 上的云端会话会变成普通会话，并显示在侧边栏中。%16$@ Cloud 需要 ChatGPT 套餐和一个 %17$@ Cloud 环境。%18$@ 没有云端会话，也没有提供让应用运行 ! 命令的方式，所以在 %19$@ 会话中，以 ! 开头的一行会作为普通消息发送。发送之前，输入框上方会说明“发送”将做什么。"
           }
         }
       }
@@ -11741,6 +12610,17 @@
         }
       }
     },
+    "SipAI downloads Google's installer from antigravity.google and runs it. It installs to ~/.local/bin and adds that folder to your shell's PATH. About 320 MB." : {
+      "comment" : "Agent Guide: install confirmation body for the Antigravity CLI",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 将从 antigravity.google 下载 Google 的安装程序并运行。它会安装到 ~/.local/bin，并把该目录加入 shell 的 PATH。约 320 MB。"
+          }
+        }
+      }
+    },
     "SipAI downloads Moonshot's installer from code.kimi.com and runs it. It installs to ~/.kimi-code/bin and adds that folder to your shell's PATH." : {
       "comment" : "Agent Guide: install confirmation body for Kimi Code",
       "localizations" : {
@@ -11759,6 +12639,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SipAI 将从 github.com/openai/codex 下载 OpenAI 的发布包（约 120 MB），用 OpenAI 的校验文件核对后安装到 ~/.local/share/sipai/codex，并在 ~/.local/bin 放置 codex 命令——如果“终端”还找不到它，会把该目录加入 shell 的 PATH。SipAI 会从同一来源保持这份副本为最新；如果你更愿意用 Homebrew 或 npm 管理，请自行在那里安装，SipAI 会改用那份副本。"
+          }
+        }
+      }
+    },
+    "SipAI lists %@'s conversations, opens them, and sends them messages through %@'s own connection for apps (agy acp), the way code editors drive it. Every mode runs that way. The mode chip offers %@'s own modes: Default, Accept edits, Auto where your account has it, Plan, and Skip permissions, which approves every tool call without asking. A tool call that needs your approval shows a card with %@'s own Allow and Deny. In Plan, %@ writes a plan and waits: reply to approve it, or say what to change. A question %@ asks comes as a card with its options, and your answer goes back as the answer to that question; Skip answers it as skipped. With Non-stop on, no card is shown and the question is answered as skipped, so the turn goes on.\n\nThe model and thinking chips list what %@ offers your account. It says so only when a conversation opens, so SipAI keeps what it last said. Before your first message SipAI asks once, by opening one of the existing conversations with nothing sent and closing it again, which leaves it as it was. With no conversation yet, the chips offer Default alone until your first message. In the thinking menu, Default names the level the model runs at when you pick none.\n\n%@ keeps its sign-in in the macOS Keychain, and SipAI doesn't read it. SipAI asks %@ itself whether it is signed in: when SipAI starts, when you come back to SipAI while it is signed out, and when you open Settings → Agent Initialization. Sign In there runs %@'s own way, Continue with Google: %@ opens its own sign-in page in your browser — it runs on this Mac — which takes you on to Google's, and finishes on its own. There is no API key sign-in: %@ keeps a key handed to it that way only until it exits. Install runs Google's installer, Delete removes the program and the old copies its own updates leave beside it, and Settings → Updates updates it with %@'s own update command.\n\nA conversation open in %@'s own terminal can't be sent to or deleted from SipAI until you exit it there: two programs writing one conversation would damage it. A command %@ runs in the background keeps the turn open until it has reported back and %@ has answered; Stop ends the command too. A line that starts with ! is sent as an ordinary message, because %@ runs ! commands only in its own terminal. A message that starts with one of its own commands, such as /plan, or with one of its skills runs it, as a request to the model. /usage is not: from version 1.5.31 it answers that itself, and SipAI shows the answer but can't keep it. Anything else after a /, such as /model, goes as an ordinary message, and once a message has been sent in the session's folder, the box says so before you send it.\n\nSettings → Agent Skills lists %@'s skills: those in its own folder (~/.gemini/config/skills), its app's (~/.gemini/antigravity-cli/skills), Gemini CLI's (~/.gemini/skills) and the shared ~/.agents/skills, and in a project those in .agent/skills and in .agents/skills. Other agents read the two .agents folders too. Share With links a skill into ~/.gemini/config/skills, or into a project's .agent/skills; SipAI changes nothing in the other folders. %@ has no switch for a skill. The skill chip sends the chosen skills with your message, several at once. One that %@ doesn't offer, or one named like one of its own commands such as /plan, isn't sent, and the session says so. A subfolder's skill loads only in a session started in that subfolder.\n\nChat only works through a small plugin SipAI adds to %@, since %@ has no setting that switches its tools off for one message. SipAI asks before adding it — sipai-chat-only, in its plugins folder: with Chat only picked, a line above the message box offers Add plugin…, and Send waits until it is added. On a message you send in Chat only, it refuses every tool but web search; at all other times it does nothing, in SipAI and in %@'s own terminal alike. If you turn it off in %@, a Chat only message waits until it is back on. In a project folder that carries a plugin under that name, which would be loaded in place of SipAI's, a Chat only message isn't sent; and if a tool other than web search gets through all the same, SipAI stops the turn and says so. Factory reset, and deleting %@ in SipAI, remove it. Unlike the other agents, %@'s model still sees its tools and its usual instructions in Chat only: a tool it tries is refused.\n\nA rename is SipAI's own: %@'s own list keeps its title. To start again from an earlier message, edit it and choose Create Branch: %@ makes the new conversation itself, and the original stays as it was. Send in that editor isn't offered, since %@ goes back to an earlier message in the same conversation only in its own terminal." : {
+      "comment" : "FAQ answer: what SipAI does with Google's Antigravity CLI and what it does not do yet; every placeholder is the Antigravity CLI label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 会列出 %1$@ 的对话，打开它们，并通过 %2$@ 自己为应用提供的连接（agy acp）向它们发送消息，就像代码编辑器驱动它那样。每种模式都这样运行。模式按钮提供 %3$@ 自己的模式：默认、接受编辑、自动（你的账号提供时才有）、规划，以及跳过权限确认——它会不经询问批准每一次工具调用。需要你批准的工具调用会显示一张卡片，上面是 %4$@ 自己的“允许”和“拒绝”。在规划模式下，%5$@ 会写出计划并等待：回复即可批准，或说明要改什么。%6$@ 提出的问题会以卡片显示它的选项，你的回答会作为对这个问题的回答发回；“跳过”会把它作为已跳过来回答。开启“不间断”时不会显示卡片，问题会作为已跳过来回答，这一回合会继续。\n\n模型和思考强度按钮列出 %7$@ 为你的账号提供的选项。它只在打开对话时告知这些，所以 SipAI 会记住它上次告知的内容。在你发出第一条消息之前，SipAI 会询问一次：打开一个已有的对话，不发送任何内容，然后关闭，对话保持原样。如果还没有对话，在你发出第一条消息之前，这两个按钮只提供“默认”。在思考强度菜单中，“默认”会注明你不选择时模型所用的强度。\n\n%8$@ 把登录信息保存在 macOS 钥匙串里，SipAI 不会读取它。SipAI 会直接询问 %9$@ 是否已登录：在 SipAI 启动时、它未登录而你回到 SipAI 时，以及你打开“设置 → 智能体初始化”时。那里的“登录”会运行 %10$@ 自己的方式“Continue with Google”：%11$@ 会在浏览器中打开它自己的登录页面——这个页面运行在这台 Mac 上——再带你前往 Google 的登录页面，并自行完成登录。没有 API 密钥登录：用这种方式交给 %12$@ 的密钥，只在它退出之前有效。“安装”会运行 Google 的安装程序，“删除”会移除这个程序，以及它自己的更新留在旁边的旧副本，“设置 → 更新”则用 %13$@ 自己的更新命令来更新它。\n\n在 %14$@ 自己的终端里打开着的对话，在你从那里退出之前，SipAI 不能向它发送消息，也不能删除它：两个程序同时写同一个对话会损坏它。%15$@ 在后台运行的命令会让这一回合保持进行中，直到它汇报了结果、%16$@ 作出回应为止；“停止”也会结束这条命令。以 ! 开头的一行会作为普通消息发送，因为 %17$@ 只在它自己的终端里运行 ! 命令。以它自己的某个命令（例如 /plan）或某个技能开头的消息会运行它，作为对模型的一次请求。/usage 除外：从 1.5.31 版起，它会自己回答，SipAI 会显示这个回答，但无法保留。/ 后面的其他内容，例如 /model，会作为普通消息发送；只要在该会话的文件夹中发送过消息，输入框就会在你发送前说明这一点。\n\n“设置 → 智能体技能”会列出 %18$@ 的技能：它自己的文件夹（~/.gemini/config/skills）、它的应用文件夹（~/.gemini/antigravity-cli/skills）、Gemini CLI 的文件夹（~/.gemini/skills）和共享的 ~/.agents/skills 中的技能，以及项目中 .agent/skills 和 .agents/skills 里的技能。其他智能体也会读取这两个 .agents 文件夹。“共享给”会把技能链接到 ~/.gemini/config/skills，或项目的 .agent/skills；SipAI 不会改动其他文件夹里的任何内容。%19$@ 没有技能开关。技能按钮会随你的消息发送所选技能，一次可发送多个。%20$@ 不提供的技能，或与它自带命令（例如 /plan）同名的技能，不会被发送，会话中会说明这一点。子文件夹中的技能只能在该子文件夹中启动的会话里加载。\n\n“仅对话”通过 SipAI 为 %21$@ 添加的一个小插件来实现，因为 %22$@ 没有能为单条消息关闭其工具的设置。SipAI 会先征得你的同意再添加它——即其插件文件夹中的 sipai-chat-only：选择“仅对话”后，输入框上方会出现一行“添加插件…”，在添加之前“发送”会等待。对你以“仅对话”发送的消息，它会拒绝网页搜索以外的所有工具；其他时候它什么也不做，在 SipAI 中和在 %23$@ 自己的终端里都一样。如果你在 %24$@ 中关闭了它，“仅对话”消息会等到它重新开启。如果项目文件夹中带有同名插件（它会取代 SipAI 的插件被加载），“仅对话”消息不会发送；如果仍有网页搜索以外的工具得以运行，SipAI 会停止这一回合并说明原因。恢复出厂设置，以及在 SipAI 中删除 %25$@，都会移除它。与其他智能体不同，在“仅对话”下，%26$@ 的模型仍能看到它的工具和平常的指令：它尝试使用的工具会被拒绝。\n\n重命名只在 SipAI 里生效：%27$@ 自己的列表仍显示原来的标题。要从之前的某条消息重新开始，编辑它并选择“创建分支”：%28$@ 会自己生成新的对话，原来的对话保持不变。该编辑框里不提供“发送”，因为 %29$@ 只在它自己的终端里回到同一对话中之前的消息。"
           }
         }
       }
@@ -11785,6 +12676,39 @@
         }
       }
     },
+    "SipAI stopped this turn. On a Chat only message SipAI's plugin refuses every tool but web search, and %@ went on with one all the same (%@): something in its setup is taking the plugin's place." : {
+      "comment" : "Runner error: a Chat only turn on the Antigravity CLI was stopped because agy ran, or asked permission for, a tool that SipAI's plugin should have refused; placeholders are the agent label and the tool's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 已停止这一回合。对“仅对话”消息，SipAI 的插件会拒绝网页搜索以外的所有工具，但 %1$@ 仍然继续使用了其中一个（%2$@）：它的设置中有东西取代了这个插件。"
+          }
+        }
+      }
+    },
+    "SipAI stopped this turn: %@ ran a tool that Chat only switches off (%@). Chat only may not work with the version you have installed." : {
+      "comment" : "Runner error: a Kimi Code Chat only turn was stopped because a tool ran that should have been refused; placeholders are the agent label and the tool's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 已停止这一回合：%1$@ 运行了一个“仅对话”会关闭的工具（%2$@）。“仅对话”可能不适用于你安装的这个版本。"
+          }
+        }
+      }
+    },
+    "SipAI stops listing this account and its sessions. Its folder, ~/%@, stays on this Mac as it is, sessions and all." : {
+      "comment" : "Agent Guide: body of the confirmation that forgets an account folder; placeholder is the folder's name, e.g. .codex-2",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 将不再列出这个账号及其会话。它的文件夹 ~/%@ 会原样保留在这台 Mac 上，会话也都在。"
+          }
+        }
+      }
+    },
     "SipAI will install the update and relaunch once the work finishes. Interrupting stops that work now, the same as quitting, and installs right away. If you quit SipAI before then, the update is installed on the way out and SipAI stays closed." : {
       "comment" : "Update-hold sheet body: the choice between waiting for the running turn and interrupting it",
       "localizations" : {
@@ -11803,6 +12727,39 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "SipAI 不会打开这个链接：它只打开能按实际打开时的样子完整显示的 https 链接。"
+          }
+        }
+      }
+    },
+    "SipAI's approval helper didn't start for this message, so no approval, question or plan card can show in it, and %@ stops with an error at the first tool it tries to use. An organization's settings can turn the helper off, as a local MCP server." : {
+      "comment" : "Notice in a Claude Code turn whose MCP approval helper did not start; placeholder is the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 的审批助手没有为这条消息启动，因此这条消息中不会出现审批、提问或计划卡片，%@ 会在尝试使用第一个工具时报错停止。组织的设置可以把这个助手当作本地 MCP 服务器关闭。"
+          }
+        }
+      }
+    },
+    "SipAI's Chat only plugin is turned off in %@, so a message can't go in Chat only." : {
+      "comment" : "Above the agent composer: SipAI's Chat only plugin is turned off in the Antigravity CLI; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 的“仅对话”插件在 %@ 中已关闭，因此消息无法以“仅对话”发送。"
+          }
+        }
+      }
+    },
+    "SipAI's Chat only plugin is turned off in %@, so the message wasn't sent: its tools would have run." : {
+      "comment" : "Runner error: a Chat only message on the Antigravity CLI was not sent because SipAI's plugin is turned off in agy; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 的“仅对话”插件在 %@ 中已关闭，因此这条消息没有发送：否则它的工具会运行。"
           }
         }
       }
@@ -11916,6 +12873,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "跳过"
+          }
+        }
+      }
+    },
+    "Skip permissions" : {
+      "comment" : "Antigravity CLI mode chip label for agy's --dangerously-skip-permissions: every tool call runs without asking",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "跳过权限确认"
           }
         }
       }
@@ -12362,6 +13330,17 @@
         }
       }
     },
+    "The account this task runs on (~/%@) is not set up in SipAI. Add it again in Settings → Agent Initialization, or pick another account for the task." : {
+      "comment" : "Scheduled-run failure: the task names another account's folder that SipAI no longer records; placeholder is the folder's name, e.g. .codex-2",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个任务使用的账号（~/%@）没有在 SipAI 中设置。请在“设置 → 智能体初始化”中重新添加，或为任务选择另一个账号。"
+          }
+        }
+      }
+    },
     "The agent never uses it on its own; you start it by name." : {
       "comment" : "Skills: what only-when-called means",
       "localizations" : {
@@ -12468,6 +13447,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "命令行工具没有回应。"
+          }
+        }
+      }
+    },
+    "The context chip shows how full that window is, as %@'s own /context and status line do. SipAI asks %@ for the window during each message, and for a model with no message yet when this page opens:" : {
+      "comment" : "Claude context-window Help card, paragraph 2; every placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "输入框下方的上下文用量显示的是这个窗口用了多少，与 %@ 自己的 /context 和状态栏一致。SipAI 在每条消息中向 %@ 询问这个窗口；对还没有消息的模型，则在打开这一页时询问："
           }
         }
       }
@@ -12769,6 +13759,28 @@
         }
       }
     },
+    "The model holds %@ tokens." : {
+      "comment" : "Claude context-window Help card row: the model's whole context window; placeholder is a grouped token count",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个模型最多可容纳 %@ token。"
+          }
+        }
+      }
+    },
+    "The name is SipAI's: %@ doesn't see it. Leave it empty to go back to “%@”." : {
+      "comment" : "Agent Guide: body of the account rename alert; placeholders are the agent's name and what the account is called without a name of the user's",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个名称只在 SipAI 中使用，%1$@ 看不到它。留空即恢复为“%2$@”。"
+          }
+        }
+      }
+    },
     "the native install under ~/.local/bin and %@" : {
       "comment" : "Agent Guide delete clause: claude's native layout; placeholder is the versions directory",
       "localizations" : {
@@ -12868,6 +13880,17 @@
         }
       }
     },
+    "the program %@/agy, the copies its own updates left beside it, and SipAI's Chat only plugin if you added it" : {
+      "comment" : "Agent Guide delete clause: the Antigravity CLI's program, the old copies its updater keeps, and the plugin SipAI adds to it for Chat only; placeholder is its folder",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "程序 %@/agy、它自己的更新留在旁边的旧副本，以及 SipAI 的“仅对话”插件（如果你添加过）"
+          }
+        }
+      }
+    },
     "The region entry must be a full URL starting with http:// or https://." : {
       "comment" : "Model setup: custom region text rejected at save time",
       "localizations" : {
@@ -12879,13 +13902,13 @@
         }
       }
     },
-    "The robot chip under an agent session's message box chooses skills for that session. A ticked skill loads once, with your next message, and stays in the conversation; the chip turns orange while any skill is chosen, and clicking it shows where each one stands. When a long conversation is summarised, %@ and %@ are sent the skill again with your next message; %@ keeps it by itself, and is sent it again only when it had to trim your earlier messages to make room. Unticking a skill stops it from being sent again but can't take back what it already put into the conversation — to leave it behind, edit an earlier message or start a new session. %@ loads one skill per message, so its chip holds one skill at a time. The chip also lists the skills of the session folder's subfolders: %@ and %@ load them in any mode, and %@ only in a session started in that subfolder. Chat only loads no skills." : {
-      "comment" : "FAQ answer: how the skill chip loads skills; placeholders are the Claude Code, Codex and Kimi Code labels",
+    "The robot chip under an agent session's message box chooses skills for that session. A ticked skill loads once, with your next message, and stays in the conversation; the chip turns orange while any skill is chosen, and clicking it shows where each one stands. When a long conversation is summarised, %@, %@ and %@ are sent the skill again with your next message; %@ usually keeps it by itself, and is sent it again only when the summary left out the message that loaded it. Unticking a skill stops it from being sent again but can't take back what it already put into the conversation — to leave it behind, edit an earlier message or start a new session. %@ loads one skill per message, so its chip holds one skill at a time. The chip also lists the skills of the session folder's subfolders: %@ and %@ load them in any mode, and %@ and %@ only in a session started in that subfolder. Chat only loads no skills." : {
+      "comment" : "FAQ answer: how the skill chip loads skills; placeholders are the Claude Code, Codex, Antigravity CLI and Kimi Code labels",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "智能体会话输入框下方的机器人按钮用于为该会话选择技能。勾选的技能会随你的下一条消息加载一次，并保留在对话中；只要选了技能，按钮就会变成橙色，点击即可查看每个技能的状态。长对话被压缩后，%@ 和 %@ 会随你的下一条消息再次收到该技能，%@ 则会自行保留它，只有在它为腾出空间而裁剪了你之前的消息时，才会再次收到该技能。取消勾选只会让技能不再被发送，已经加载到对话中的内容无法撤回——如需摆脱它，请编辑更早的消息，或开启新会话。%@ 每条消息只加载一个技能，因此它的按钮一次只能选一个技能。按钮还会列出会话文件夹下各子文件夹的技能：%@ 和 %@ 在任何模式下都能加载，%@ 则只能在该子文件夹中启动的会话里加载。“仅对话”模式不加载任何技能。"
+            "value" : "智能体会话输入框下方的机器人按钮用于为该会话选择技能。勾选的技能会随你的下一条消息加载一次，并保留在对话中；只要选了技能，按钮就会变成橙色，点击即可查看每个技能的状态。长对话被压缩后，%@、%@ 和 %@ 会随你的下一条消息再次收到该技能，%@ 则通常会自行保留它，只有在压缩没有保留加载它的那条消息时，才会再次收到该技能。取消勾选只会让技能不再被发送，已经加载到对话中的内容无法撤回——如需摆脱它，请编辑更早的消息，或开启新会话。%@ 每条消息只加载一个技能，因此它的按钮一次只能选一个技能。按钮还会列出会话文件夹下各子文件夹的技能：%@ 和 %@ 在任何模式下都能加载，%@ 和 %@ 则只能在该子文件夹中启动的会话里加载。“仅对话”模式不加载任何技能。"
           }
         }
       }
@@ -13254,6 +14277,17 @@
         }
       }
     },
+    "This account gets a folder of its own, ~/%@. The account you're signed in to now stays as it is." : {
+      "comment" : "Agent Guide: on the sheet that signs another Claude Code or Codex account in; placeholder is its folder's name, e.g. .codex-2",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个账号会有一个自己的文件夹：~/%@。你现在登录的账号保持不变。"
+          }
+        }
+      }
+    },
     "This copy of SipAI was built locally and is not signed for distribution, so it does not update itself. Copies from the release page check for updates automatically." : {
       "comment" : "Updates pane and app menu: hover on the greyed-out update controls, in a build that is not a signed release",
       "localizations" : {
@@ -13287,6 +14321,17 @@
         }
       }
     },
+    "This is %@'s automatic setting." : {
+      "comment" : "Claude context-window Help card row: who set the window; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这是 %@ 的自动设置。"
+          }
+        }
+      }
+    },
     "This mode isn’t available in the installed %@. Pick another mode and send again." : {
       "comment" : "Runner error when a mode that asks the user is picked but the installed agent CLI cannot run it; placeholder is the agent label",
       "localizations" : {
@@ -13294,6 +14339,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已安装的 %@ 不支持此模式。请选择其他模式后重新发送。"
+          }
+        }
+      }
+    },
+    "This needs %@ %@ or newer. Update it, then send again." : {
+      "comment" : "Runner error: the installed Antigravity CLI is older than the version SipAI's driver was measured on; placeholders are the agent label and the oldest version that works",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这需要 %1$@ %2$@ 或更高版本。请更新后再发送。"
           }
         }
       }
@@ -13331,6 +14387,17 @@
         }
       }
     },
+    "This removes the %@ command-line tool, the same as uninstalling it in Terminal — here, %@. Its sessions and settings stay in %@, its sign-in in your Mac's keychain, and both are back the moment you reinstall. Nothing else on your Mac is changed." : {
+      "comment" : "Agent Guide: body of the delete confirmation for the Antigravity CLI, signed in; placeholders are the agent's name, the detected install route, and the tool's own data folder",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这会移除 %1$@ 命令行工具，效果和在“终端”里卸载它一样——这里是 %2$@。它的会话和设置仍保留在 %3$@ 中，登录信息仍保留在你 Mac 的钥匙串里，重新安装后两者即可恢复。你的 Mac 上不会有其他改动。"
+          }
+        }
+      }
+    },
     "This removes the %@ command-line tool, the same as uninstalling it in Terminal — here, %@. Its sessions, settings and sign-in stay in %@ and are back the moment you reinstall. Nothing else on your Mac is changed." : {
       "comment" : "Agent Guide: body of the delete confirmation; placeholders are the agent's name, the detected install route, and the tool's own data folder",
       "localizations" : {
@@ -13364,6 +14431,17 @@
         }
       }
     },
+    "This session is open in another %@, such as its terminal. Exit it there, then send again." : {
+      "comment" : "Runner error: an Antigravity CLI conversation is open in another agy process (its terminal, or a headless run), so SipAI does not send into it; placeholder is the agent label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此会话已在另一个 %@ 中打开，例如它的终端。请在那里退出，然后再发送。"
+          }
+        }
+      }
+    },
     "This session is open in another %@. Stop the session there or exit it, then send again." : {
       "comment" : "Kimi Code: a turn not started because another kimi has the session open; placeholder is the agent's name",
       "localizations" : {
@@ -13371,6 +14449,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此会话已在另一个 %@ 中打开。请在那里停止该会话或退出它，然后再发送。"
+          }
+        }
+      }
+    },
+    "This session stays on the account it started on." : {
+      "comment" : "Hover hint on the Account chip of an existing Claude Code or Codex session",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这个会话会一直使用它开始时的账号。"
           }
         }
       }
@@ -13430,6 +14519,17 @@
         }
       }
     },
+    "Three, as in %@'s own terminal. /compact summarises the conversation now, to make room in its context window. /review asks what to review — your changes against a base branch, your uncommitted changes, a commit, or instructions of your own — then %@ reviews it, and the review appears between two notices. Type either alone in the message box. Each runs as a turn of %@'s own, with no message of yours; while a turn runs, it waits above the message box like any message. /compact needs a session with something to summarise, and /review isn't offered in Chat only, because a review reads your files.\n\n/persistent turns on Persistent mode, where the model offers it — the effort menu then lists Persistent: the effort chip reads ∞ Persistent, and %@ keeps working on a long task, sleeping between steps until a time it picks. Each sleep is a row of its own, and a message you send meanwhile wakes it. /persistent again goes back to the effort before it. Nothing is sent, and it isn't offered in Chat only. The command changes only the session you type it in; pick Persistent in the effort menu instead, and new sessions start in it as well. A scheduled task can run Persistent too, and passes over its own later times while a run goes on.\n\nAny other command is sent to %@ as an ordinary message." : {
+      "comment" : "FAQ answer: Codex's /compact, /review and /persistent in SipAI; placeholder is the Codex label, five times",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有三个，和 %1$@ 自己的终端里一样。/compact 会立即总结对话，为上下文窗口腾出空间。/review 会先问你要审查什么——对照某个基准分支的更改、未提交的更改、某个提交，或你自己写的说明——然后由 %2$@ 进行审查，审查结果显示在两条提示之间。在输入框中单独输入其中一个即可。每个命令都作为 %3$@ 自己的一个回合运行，不带你的消息；如果有回合正在进行，它会像其他消息一样停在输入框上方等待。/compact 需要会话里已有可总结的内容；“仅对话”中不提供 /review，因为审查要读取你的文件。\n\n/persistent 会在模型提供时开启持久模式（这时思考强度菜单中会列出 Persistent）：思考强度标签显示为 ∞ Persistent，%4$@ 会持续处理一项长时间的任务，在步骤之间休眠到它自己选定的时间。每次休眠都单独显示为一行；其间你发送的消息会把它唤醒。再次输入 /persistent 会回到开启之前的思考强度。这不会发送任何内容，“仅对话”中也不提供。这个命令只对当前会话生效；如果改为在思考强度菜单中选择 Persistent，新会话也会以持久模式开始。计划任务也可以以持久模式运行；一次运行进行期间，它会跳过自己之后的时间。\n\n其他任何命令都会作为普通消息发送给 %5$@。"
+          }
+        }
+      }
+    },
     "Thursday" : {
       "comment" : "Weekday name",
       "localizations" : {
@@ -13459,6 +14559,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "要与模型提供商对话，请在“设置 → 对话设置”中添加一个。"
+          }
+        }
+      }
+    },
+    "To sign in, run %@ in Terminal, then come back." : {
+      "comment" : "Agent Guide: under a tool SipAI cannot sign in itself; placeholder is the tool's command, e.g. agy",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要登录，请在“终端”中运行 %@，然后回到这里。"
           }
         }
       }
@@ -13608,6 +14719,24 @@
         }
       }
     },
+    "tool.title.sleep" : {
+      "comment" : "Title of a tool row: Codex's model sleeping in Persistent mode",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Sleep"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "休眠"
+          }
+        }
+      }
+    },
     "tool.title.todo" : {
       "comment" : "Title of a tool row: Codex's to-do list",
       "extractionState" : "extracted_with_value",
@@ -13684,6 +14813,17 @@
         }
       }
     },
+    "Turn it on" : {
+      "comment" : "Link above the agent composer: turns SipAI's Chat only plugin back on with the Antigravity CLI's own command",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开启它"
+          }
+        }
+      }
+    },
     "Turn on the check above first." : {
       "comment" : "Updates pane: why the automatic-update switch is disabled",
       "localizations" : {
@@ -13724,17 +14864,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已在 %@ 的配置中关闭（features.ultrafast_mode）"
-          }
-        }
-      }
-    },
-    "Two, as in %@'s own terminal. /compact summarises the conversation now, to make room in its context window. /review asks what to review — your changes against a base branch, your uncommitted changes, a commit, or instructions of your own — then %@ reviews it, and the review appears between two notices. Type either alone in the message box. Each runs as a turn of %@'s own, with no message of yours; while a turn runs, it waits above the message box like any message. /compact needs a session with something to summarise, and /review isn't offered in Chat only, because a review reads your files. Any other command is sent to %@ as an ordinary message." : {
-      "comment" : "FAQ answer: Codex's /compact and /review in SipAI; placeholder is the Codex label, four times",
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有两个，和 %1$@ 自己的终端里一样。/compact 会立即总结对话，为上下文窗口腾出空间。/review 会先问你要审查什么——对照某个基准分支的更改、未提交的更改、某个提交，或你自己写的说明——然后由 %2$@ 进行审查，审查结果显示在两条提示之间。在输入框中单独输入其中一个即可。每个命令都作为 %3$@ 自己的一个回合运行，不带你的消息；如果有回合正在进行，它会像其他消息一样停在输入框上方等待。/compact 需要会话里已有可总结的内容；“仅对话”中不提供 /review，因为审查要读取你的文件。其他任何命令都会作为普通消息发送给 %4$@。"
           }
         }
       }
@@ -13893,6 +15022,17 @@
         }
       }
     },
+    "Unnamed workspace" : {
+      "comment" : "Agent Guide: a Codex login's ChatGPT workspace that Codex gives no name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未命名的工作区"
+          }
+        }
+      }
+    },
     "Unread" : {
       "comment" : "State group — sessions whose run finished and that have not been opened since",
       "localizations" : {
@@ -13933,6 +15073,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未命名"
+          }
+        }
+      }
+    },
+    "up to %@" : {
+      "comment" : "Line of a tool row: how long Codex's model asked to sleep",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最长 %@"
           }
         }
       }
@@ -14080,6 +15231,17 @@
         }
       }
     },
+    "Upgrade on %@" : {
+      "comment" : "Settings → Usage: the Antigravity CLI's own credits page; placeholder is its site",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 %@ 升级"
+          }
+        }
+      }
+    },
     "Usage" : {
       "comment" : "Settings pane header",
       "localizations" : {
@@ -14108,7 +15270,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "你的账户已关闭额外用量"
+            "value" : "你的账号已关闭额外用量"
           }
         }
       }
@@ -14256,6 +15418,17 @@
         }
       }
     },
+    "Use the whole window" : {
+      "comment" : "Claude context-window Help card button: set the model's auto-compact window to its whole context window",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用整个窗口"
+          }
+        }
+      }
+    },
     "Use this reset?" : {
       "comment" : "Settings → Usage: Codex's own confirmation before a limit reset is used",
       "localizations" : {
@@ -14323,7 +15496,7 @@
       }
     },
     "Uses your %@ limits" : {
-      "comment" : "Hover on the mode chip while Chat only is on, codex; placeholder is the agent label",
+      "comment" : "Hover on the mode chip while Chat only is on, codex and the Antigravity CLI; placeholder is the agent label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -14541,6 +15714,17 @@
         }
       }
     },
+    "What can SipAI do with %@?" : {
+      "comment" : "FAQ question about Google's Antigravity CLI; placeholder is its label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SipAI 能用 %@ 做什么？"
+          }
+        }
+      }
+    },
     "What do the system prompt and roles do?" : {
       "comment" : "FAQ question",
       "localizations" : {
@@ -14673,6 +15857,17 @@
         }
       }
     },
+    "When does %@ compact a conversation, and how do I use a model's whole context window?" : {
+      "comment" : "FAQ question about Claude Code's auto-compact window; placeholder is the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 什么时候压缩对话？怎样使用模型的整个上下文窗口？"
+          }
+        }
+      }
+    },
     "Where" : {
       "comment" : "Skills: global or folder skill",
       "localizations" : {
@@ -14696,7 +15891,7 @@
       }
     },
     "Which of %@'s own commands work in SipAI?" : {
-      "comment" : "FAQ question about Codex's /compact and /review; placeholder is the Codex label",
+      "comment" : "FAQ question about Codex's /compact, /review and /persistent; placeholder is the Codex label",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
@@ -14794,6 +15989,28 @@
         }
       }
     },
+    "Works within %@ tokens and compacts at %@." : {
+      "comment" : "Claude context-window Help card row; placeholders are two grouped token counts",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 %@ token 的窗口，在 %@ 时压缩。"
+          }
+        }
+      }
+    },
+    "Works within %@ tokens; %@ states where it compacts at the next message." : {
+      "comment" : "Claude context-window Help card row after a change; placeholders are a grouped token count and the Claude Code label",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "使用 %@ token 的窗口；在哪里压缩，%@ 会在下一条消息中说明。"
+          }
+        }
+      }
+    },
     "Workspace spend cap" : {
       "comment" : "Settings → Usage: a spend cap the Codex workspace sets, followed by how much of it is used",
       "localizations" : {
@@ -14812,6 +16029,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "工作区写入"
+          }
+        }
+      }
+    },
+    "Workspaces: %@. %@ works in one at a time; its limits are the ones shown." : {
+      "comment" : "Agent Guide: under a Codex account whose login belongs to two or more ChatGPT workspaces; placeholders are the list and the agent's name",
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工作区：%1$@。%2$@ 一次只在一个工作区中工作，显示的限额就是这个工作区的。"
           }
         }
       }
@@ -14904,13 +16132,13 @@
         }
       }
     },
-    "Yes — click the T icon beside the search icon in the toolbar. It appears when at least one of your agent tools is signed in to a plan (a Claude subscription, a ChatGPT plan for %@, or a Kimi Code membership), and it shows what each plan reports: the current 5-hour session and weekly windows for %@, the weekly and per-model limits for %@, and the 5-hour and monthly limits for %@, plus a weekly one on older plans. The numbers are fetched when you open the window and are as fresh as the time shown at the bottom; click the refresh arrow for a new reading. Each figure comes from the tool's own account query, run on your Mac by the tool itself: %@ answers its /usage command, %@ answers over its app server, and %@ answers over its local server. No tokens are spent. Learn more, beside the window's title, opens Settings → Usage, which shows more of what each tool reports — %@'s own account of what is using your limits, %@'s credits, limit resets and token history — and links to each tool's own usage page. A free %@ limit reset is used from there, once you confirm it; it cannot be undone. If every agent runs on an API key there is nothing to show and the icon stays hidden; Settings → Usage says where each one is billed instead." : {
-      "comment" : "FAQ answer: plan consumption; placeholders are the Codex, Claude Code and Kimi Code labels",
+    "Yes — click the T icon beside the search icon in the toolbar. It appears when at least one of your agent tools is signed in to a plan (a Claude subscription, a ChatGPT plan for %@, a Kimi Code membership, or a Google account for %@), and it shows what each plan reports: the current 5-hour session and weekly windows for %@, the weekly and per-model limits for %@, the 5-hour and monthly limits for %@, plus a weekly one on older plans, and the weekly and 5-hour limits of each group of models for %@, with how much of each is left. The numbers are fetched when you open the window and are as fresh as the time shown at the bottom; click the refresh arrow for a new reading. Each figure comes from the tool's own account query, run on your Mac by the tool itself: %@ and %@ answer their own /usage command, %@ answers over its app server, and %@ answers over its local server. No tokens are spent. Learn more, beside the window's title, opens Settings → Usage, which shows more of what each tool reports — %@'s own account of what is using your limits, %@'s credits, limit resets and token history, %@'s credits — and, where a tool has one, a link to its own usage page. A free %@ limit reset is used from there, once you confirm it; it cannot be undone. If every agent runs on an API key there is nothing to show and the icon stays hidden; Settings → Usage says where each one is billed instead." : {
+      "comment" : "FAQ answer: plan consumption; placeholders are the Codex, Antigravity CLI, Claude Code and Kimi Code labels",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "可以——点击工具栏中搜索图标旁边的 T 图标。当至少一个智能体工具登录了套餐（Claude 订阅、%@ 的 ChatGPT 套餐或 Kimi Code 会员）时它就会出现，并显示各套餐报告的内容：%@ 当前的 5 小时会话窗口和每周窗口，%@ 的每周额度和各模型限额，以及 %@ 的 5 小时和每月限额，较早的套餐还有每周限额。数字在你打开窗口时获取，新鲜程度以底部显示的时间为准；点击刷新箭头可重新读取。每个数字都来自该工具自身的账户查询，由该工具在你的 Mac 上自行运行：%@ 回答它的 /usage 命令，%@ 通过它的 app server 回答，%@ 通过它的本地服务器回答。不消耗任何 token。窗口标题旁的“了解更多”会打开“设置 → 用量”，那里显示各工具报告的更多内容——%@ 自己关于哪些用量占用了你限额的说明，%@ 的点数、额度重置和 token 记录——并链接到各工具自己的用量页面。%@ 的免费额度重置可在那里使用，需要你先确认；使用后无法撤销。如果所有智能体都使用 API 密钥，则没有可显示的内容，图标会保持隐藏；“设置 → 用量”会改为说明每个智能体在哪里计费。"
+            "value" : "可以——点击工具栏中搜索图标旁边的 T 图标。当至少一个智能体工具登录了套餐（Claude 订阅、%@ 的 ChatGPT 套餐、Kimi Code 会员，或 %@ 的 Google 账号）时它就会出现，并显示各套餐报告的内容：%@ 当前的 5 小时会话窗口和每周窗口，%@ 的每周额度和各模型限额，%@ 的 5 小时和每月限额（较早的套餐还有每周限额），以及 %@ 每组模型的每周和 5 小时限额，各自还剩多少。数字在你打开窗口时获取，新鲜程度以底部显示的时间为准；点击刷新箭头可重新读取。每个数字都来自该工具自身的账号查询，由该工具在你的 Mac 上自行运行：%@ 和 %@ 回答它们自己的 /usage 命令，%@ 通过它的 app server 回答，%@ 通过它的本地服务器回答。不消耗任何 token。窗口标题旁的“了解更多”会打开“设置 → 用量”，那里显示各工具报告的更多内容——%@ 自己关于哪些用量占用了你限额的说明，%@ 的点数、额度重置和 token 记录，%@ 的积分——工具有自己的用量页面时，还会链接到那里。%@ 的免费额度重置可在那里使用，需要你先确认；使用后无法撤销。如果所有智能体都使用 API 密钥，则没有可显示的内容，图标会保持隐藏；“设置 → 用量”会改为说明每个智能体在哪里计费。"
           }
         }
       }
@@ -15036,13 +16264,13 @@
         }
       }
     },
-    "Yes. While a turn runs, Send puts your message above the message box, where it waits. Steer, beside it, hands it to the running turn: the agent reads it at its next step — after the command it is running, say — and carries on with it in mind, and it appears in the conversation at that point. Left alone, it is sent as your next message the moment the turn ends. × puts it back in the message box, with any files it carries, so you can change it. After Stop nothing is sent by itself: Send, beside the message, sends it.\n\nSteer is offered with %@ version 2.1.310 or newer, and with %@ except in Chat only. A message that opens with a command, or loads a skill, waits for the turn's end, because an agent reads those only as a message of their own; so does one sent while the agent only waits for background work. %@ can't take a message during a turn, so its messages always wait." : {
-      "comment" : "FAQ answer: sending a message while a turn runs; placeholders, in order: the Claude Code, Codex and Kimi Code labels",
+    "Yes. While a turn runs, Send puts your message above the message box, where it waits. Steer, beside it, hands it to the running turn: the agent reads it at its next step — after the command it is running, say — and carries on with it in mind, and it appears in the conversation at that point. Left alone, it is sent as your next message the moment the turn ends. × puts it back in the message box, with any files it carries, so you can change it. After Stop nothing is sent by itself: Send, beside the message, sends it.\n\nSteer is offered with %@ version 2.1.310 or newer, with %@ except in Chat only, and with %@, which takes the message as one of its own and answers it where it took it. A message that opens with a command, or loads a skill, waits for the turn's end, because an agent reads those only as a message of their own; so does one sent while the agent only waits for background work. %@ can't take a message during a turn, so its messages always wait." : {
+      "comment" : "FAQ answer: sending a message while a turn runs; placeholders, in order: the Claude Code, Codex, Antigravity CLI and Kimi Code labels",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "可以。回合进行中时，点“发送”会把消息放在输入框上方，让它在那里等待。点它旁边的“插话”，会把它交给正在进行的这一回合：智能体会在下一步读到它——比如在正在运行的命令结束之后——并带着它继续工作，这条消息也会出现在对话中的那个位置。如果不去管它，这一回合一结束，它就会作为你的下一条消息发出。点 × 会把它连同所附的文件放回输入框，方便你修改。点“停止”之后，不会自动发送任何消息：点消息旁边的“发送”才会发出。\n\n使用 2.1.310 或更新版本的 %1$@ 时可以“插话”；%2$@ 除“仅对话”外也都可以。以命令开头或会加载技能的消息要等这一回合结束，因为智能体只会把它们当作单独的一条消息来读；智能体只在等待后台工作时发送的消息也是如此。%3$@ 无法在回合进行中接收消息，所以它的消息总是要等待。"
+            "value" : "可以。回合进行中时，点“发送”会把消息放在输入框上方，让它在那里等待。点它旁边的“插话”，会把它交给正在进行的这一回合：智能体会在下一步读到它——比如在正在运行的命令结束之后——并带着它继续工作，这条消息也会出现在对话中的那个位置。如果不去管它，这一回合一结束，它就会作为你的下一条消息发出。点 × 会把它连同所附的文件放回输入框，方便你修改。点“停止”之后，不会自动发送任何消息：点消息旁边的“发送”才会发出。\n\n使用 2.1.310 或更新版本的 %1$@ 时可以“插话”；%2$@ 除“仅对话”外也都可以；%3$@ 也可以，它会把这条消息当作自己的一条消息，并在接收它的地方回答。以命令开头或会加载技能的消息要等这一回合结束，因为智能体只会把它们当作单独的一条消息来读；智能体只在等待后台工作时发送的消息也是如此。%4$@ 无法在回合进行中接收消息，所以它的消息总是要等待。"
           }
         }
       }

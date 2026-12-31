@@ -42,8 +42,10 @@ func entry(_ agent: String, _ name: String, _ description: String, scope: SkillS
     var f = fm
     f.name = name
     f.description = description
+    // A row an agent itself reported (a plugin's, Claude's own) has no path.
     return SkillEntry(agent: agent, name: name, description: description, scope: scope, rootKind: kind,
-                      entryPath: "/x/\(agent)/\(name)", realPath: real ?? "/lib/\(name)", isLink: link,
+                      entryPath: real == nil && kind == .readOnly ? "" : "/x/\(agent)/\(name)",
+                      realPath: kind == .readOnly ? real : real ?? "/lib/\(name)", isLink: link,
                       frontmatter: f, sourceLabel: label)
 }
 

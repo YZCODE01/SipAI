@@ -21,11 +21,13 @@ trap 'rm -rf "$out"' EXIT
 
 # The Help section's rhythm, answer and card live in SettingsView.swift
 # beside views that need the whole app, so they are extracted by text —
-# each a column-0 declaration closed by a column-0 `}` — never copied.
+# each a column-0 declaration closed by a column-0 `}` — never copied. A
+# declaration is found private or not: the rhythm and the answer are shared
+# with the Help cards in files of their own.
 {
   echo "import SwiftUI"
   for decl in "enum HelpRhythm" "struct FAQAnswer" "struct FAQCard<Answer: View>"; do
-    awk -v pat="private ${decl}" 'index($0, pat) == 1 {f=1} f{print} f&&/^\}/{exit}' \
+    awk -v pat="${decl}" 'index($0, pat) == 1 || index($0, "private " pat) == 1 {f=1} f{print} f&&/^\}/{exit}' \
       "$root/SipAI/Views/Settings/SettingsView.swift" | sed 's/^private //'
     echo
   done

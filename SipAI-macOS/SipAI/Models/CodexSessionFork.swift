@@ -151,6 +151,7 @@ enum CodexSessionFork {
         let wanted = CodexSessionScanner.strippedTaskMarker(text)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !wanted.isEmpty || !files.isEmpty else { return nil }
+        let root = CodexSessionScanner.sessionsRoot(of: rollout, given: root)
         let size = AgentSessionScanner.contentSize(of: rollout)
         var ownMatches = 0
         for budget in [256 * 1024, 4 * 1024 * 1024, 64 * 1024 * 1024] {
@@ -221,6 +222,7 @@ enum CodexSessionFork {
                              root: URL = CodexSessionScanner.sessionRoot) -> [String] {
         var ids: [String] = []
         if let origin = CodexSessionScanner.forkOrigin(of: rollout) {
+            let root = CodexSessionScanner.sessionsRoot(of: rollout, given: root)
             ids = CodexSessionScanner.inheritedTurnIds(for: origin, root: root)
         }
         for id in CodexSessionScanner.turnIds(of: rollout) where ids.last != id {
@@ -257,8 +259,10 @@ enum CodexSessionFork {
                                  serviceTier: keepsSpeed ? CodexKeptSpeed.forkTier(parentSpeed) : nil) else {
             throw ForkError.writeFailed("could not build the request")
         }
-        switch outcome(from: await CodexAppServerCall.run(binary: binary,
-                                                         request: line)) {
+        // In the parent's account: codex finds the thread in its own folder.
+        let home = AgentHome(agentKey: "codex", index: AgentHome.index(ofPath: rollout.path, agentKey: "codex"))
+        let answer = await CodexAppServerCall.run(binary: binary, request: line, home: home.environment())
+        switch outcome(from: answer) {
         case .forked(let result):
             return result
         case .refused(let message):

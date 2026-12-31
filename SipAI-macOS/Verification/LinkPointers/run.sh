@@ -12,7 +12,8 @@
 #       Chinese and emoji, two links side by side, bold inside a link);
 #       a click beside it opens nothing; in selectable text the point
 #       over a link is SwiftUI's own view (its pointer) and every other
-#       point stays the selection field's (its I-beam, its selection).
+#       point stays the selection view's (its I-beam, its selection) — the
+#       view a selectable text with no link has there, whatever its name.
 #       A link the view says is not followed (`linkHotspotBehavior`: a
 #       reply's link to a missing file) takes its click and opens nothing,
 #       plain or selectable; a followed one with hover text still opens.

@@ -26,6 +26,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 record_dir = sys.argv[1]
@@ -124,6 +125,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
 
+def end_with_parent(parent=os.getppid()):
+    """End with the harness that started this stand-in: one stopped by a signal
+    stops nothing it started, and this would go on listening."""
+    while parent != 1 and os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
+threading.Thread(target=end_with_parent, daemon=True).start()
 server = HTTPServer(("127.0.0.1", 0), Handler)
 print("PORT=%d" % server.server_address[1], flush=True)
 server.serve_forever()

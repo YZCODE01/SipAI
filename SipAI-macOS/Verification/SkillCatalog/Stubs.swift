@@ -43,6 +43,14 @@ struct CLIVersion: Equatable, Comparable {
     static func < (a: CLIVersion, b: CLIVersion) -> Bool { a.components.lexicographicallyPrecedes(b.components) }
 }
 
+/// What the app's update monitor has read of each installed CLI: nothing,
+/// here — a version not read holds no skill back.
+@MainActor
+final class AgentCLIUpdateMonitor {
+    static let shared = AgentCLIUpdateMonitor()
+    var installed: [String: CLIVersion] = [:]
+}
+
 enum AgentCLIProbe {
     static let terminateGrace: TimeInterval = 1
     nonisolated static func stop(_ p: Process) { if p.isRunning { p.terminate() } }

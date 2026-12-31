@@ -32,5 +32,6 @@ fi
 swiftc -O -target arm64-apple-macos15.0 -o "$out/taskdelete" \
   "$app/Models/ScheduledTaskCreator.swift" \
   "$app/Models/ScheduledTaskDefinition.swift" \
+  "$app/Models/AgentHomes.swift" \
   "$here/main.swift"
 "$out/taskdelete" "$root"

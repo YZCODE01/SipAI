@@ -759,6 +759,10 @@ struct SidebarChatRow: View {
 struct DisclosureSection<Content: View, Accessory: View>: View {
     let title: String
     @Binding var isExpanded: Bool
+    /// A card inside waits on the user — an agent's question, or an
+    /// approval: the raised hand, while the section is COLLAPSED, ahead of
+    /// the dots (`GroupActivityDots`). Only an agent section has any.
+    var waiting: WaitingCard? = nil
     /// Something inside is running — an agent turn, a chat waiting on
     /// its reply. While the section is COLLAPSED the header draws the
     /// activity dot right after its title, because none of the rows that
@@ -828,8 +832,8 @@ struct DisclosureSection<Content: View, Accessory: View>: View {
                         .textCase(.uppercase)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if !isExpanded && (live || unread) {
-                        GroupActivityDots(live: live, unread: unread)
+                    if !isExpanded && (waiting != nil || live || unread) {
+                        GroupActivityDots(waiting: waiting, live: live, unread: unread)
                     }
                     Spacer(minLength: 0)
                 }
@@ -915,7 +919,7 @@ struct ChatGroupHeaderLabel: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             if !expanded && (live || unread) {
-                GroupActivityDots(live: live, unread: unread)
+                GroupActivityDots(waiting: nil, live: live, unread: unread)
             }
             Spacer(minLength: 4)
         }

@@ -114,6 +114,7 @@ if ! swiftc -O -target arm64-apple-macos15.0 -o "$out/Harness.app/Contents/MacOS
   ${mcp:+"$mcp"} \
   "$rules" \
   "$src/SipAI/Models/SkillModel.swift" \
+  "$src/SipAI/Models/SkillModel+Antigravity.swift" \
   "$bridge" \
   "$cards" \
   "$src/SipAI/Views/Chat/AskingCards.swift" \

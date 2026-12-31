@@ -17,6 +17,19 @@
 #                        a claude loading its plugins and MCP servers does:
 #                        the session is named a while after the message
 #                        went.
+#                        A message holding "another account began this",
+#                        sent into a session, is refused in the words claude
+#                        refuses a session another sign-in began with — on
+#                        stderr with no `init`, or in a failed `result` when
+#                        it also holds "in its result" — unless the resume
+#                        carries `--allow-account-switch` (it then runs in
+#                        that session) or `--fork-session` (claude's own
+#                        copy: a new session whose transcript is on disk at
+#                        `init` and takes the copied conversation and its
+#                        own message a moment later, as claude writes them).
+#                        Whether claude's refusal comes on stderr or in a
+#                        `result` is not known — it could not be staged with
+#                        the real claude — so both are stood in for.
 case "$1" in
   --version) echo "2.1.301 (Claude Code)"; exit 0 ;;
   --help)
@@ -81,12 +94,45 @@ if [ "$unnamed" = 1 ]; then
   exit 1
 fi
 [ "$slow" = 1 ] && sleep 3
-sid="${resume:-$(uuidgen | tr 'A-Z' 'a-z')}"
 cwd="$(pwd -P)"
 dir="$HOME/.claude/projects/$(echo "$cwd" | sed 's/[^A-Za-z0-9]/-/g')"
 mkdir -p "$dir"
 ts="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 u="$(uuidgen | tr 'A-Z' 'a-z')"
+allow=0
+fork=0
+for a in "${args[@]}"; do
+  [ "$a" = "--allow-account-switch" ] && allow=1
+  [ "$a" = "--fork-session" ] && fork=1
+done
+if [[ "$text" == *"another account began this"* ]] && [ -n "$resume" ] && [ "$allow" = 0 ] && [ "$fork" = 0 ]; then
+  refusal="Nothing was sent: this session can't continue on your current sign-in. To continue it here, sign in again with the account or API key it belongs to. To keep your current sign-in, start a new session. To continue on the current sign-in, add --allow-account-switch (same session)"
+  if [[ "$text" == *"in its result"* ]]; then
+    printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-opus-5-5","permissionMode":"default","tools":[],"mcp_servers":[],"slash_commands":[],"apiKeySource":"none"}\n' \
+      "$resume" "$cwd"
+    printf '{"type":"result","subtype":"success","is_error":true,"result":"%s","session_id":"%s","num_turns":1,"duration_ms":10,"usage":{"input_tokens":0,"output_tokens":0}}\n' \
+      "$refusal" "$resume"
+  else
+    echo "$refusal" >&2
+  fi
+  exit 1
+fi
+if [ "$fork" = 1 ] && [ -n "$resume" ]; then
+  sid="$(uuidgen | tr 'A-Z' 'a-z')"
+  source_file="$dir/$resume.jsonl"
+  [ -f "$source_file" ] || source_file="$(ls "$HOME"/.claude/projects/*/"$resume".jsonl 2>/dev/null | head -1)"
+  printf '{"type":"mode","mode":"normal","sessionId":"%s"}\n' "$sid" >> "$dir/$sid.jsonl"
+  printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-opus-5-5","permissionMode":"default","tools":[],"mcp_servers":[],"slash_commands":[],"apiKeySource":"none"}\n' \
+    "$sid" "$cwd"
+  sleep 0.4
+  [ -f "$source_file" ] && sed "s/$resume/$sid/g" "$source_file" >> "$dir/$sid.jsonl"
+  printf '{"type":"user","uuid":"%s","parentUuid":null,"isSidechain":false,"sessionId":"%s","cwd":"%s","timestamp":"%s","permissionMode":"default","message":{"role":"user","content":"%s"},"version":"2.1.301","entrypoint":"sdk-cli","userType":"external"}\n' \
+    "$u" "$sid" "$cwd" "$ts" "${text:-hello}" >> "$dir/$sid.jsonl"
+  sleep 4
+  printf '{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"%s","num_turns":1,"duration_ms":300,"usage":{"input_tokens":10,"output_tokens":5}}\n' "$sid"
+  exit 0
+fi
+sid="${resume:-$(uuidgen | tr 'A-Z' 'a-z')}"
 printf '{"type":"user","uuid":"%s","parentUuid":null,"isSidechain":false,"sessionId":"%s","cwd":"%s","timestamp":"%s","permissionMode":"default","message":{"role":"user","content":"%s"},"version":"2.1.301","entrypoint":"sdk-cli","userType":"external"}\n' \
   "$u" "$sid" "$cwd" "$ts" "${text:-hello}" >> "$dir/$sid.jsonl"
 printf '{"type":"system","subtype":"init","session_id":"%s","cwd":"%s","model":"claude-opus-5-5","permissionMode":"default","tools":[],"mcp_servers":[],"slash_commands":[],"apiKeySource":"none"}\n' \

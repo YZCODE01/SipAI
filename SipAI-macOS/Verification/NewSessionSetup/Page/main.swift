@@ -43,6 +43,13 @@
 // its own when it is named, the + it was started from starts the next one
 // like it from the moment its message went, and reopened it shows them.
 //
+// One more new session is not started from a +: the copy Claude Code makes
+// of a session it won't continue on the current sign-in. The stand-in
+// refuses such a message in claude's own words; the page then offers
+// Continue on this account (the message again, with claude's flag, that one
+// time) and Continue in a copy — a new session that, unlike any other,
+// already holds a conversation, which its page shows above its own message.
+//
 //   run by run.sh: NewSessionSetup <throwaway home> <project> <second project>
 
 import AppKit
@@ -303,6 +310,23 @@ func check(_ label: String, _ cond: Bool, _ detail: String = "") {
     laterHigh.effort = "high"
     check("…a chip changed and changed back is still the user's (Max kept over a newer start's High)",
           offTheStart.applied(to: laterHigh, offer: knowsNothing).effort == "max")
+
+    // Codex's `/persistent` is the session's alone, an unsent one's too:
+    // what its place keeps says which Persistent it is.
+    var highStart = AgentLaunchOptions()
+    highStart.effort = "high"
+    let on = CodexPersistent.typed("/persistent", options: highStart,
+                                   levels: ["low", "high", "persistent"]) ?? highStart
+    var kept = NewSessionChipEdits()
+    kept.note(from: highStart, to: on)
+    let back = kept.applied(to: AgentLaunchOptions(), offer: knowsNothing)
+    check("a Persistent /persistent turned on comes back with the effort it was turned on over",
+          back.effort == "persistent" && back.forNewSession.effort == "high", "\(back)")
+    var menu = on
+    menu.effort = "persistent"
+    kept.note(from: on, to: menu)
+    check("…and picked in the effort menu since, as a pick like any other",
+          kept.applied(to: AgentLaunchOptions(), offer: knowsNothing).forNewSession.effort == "persistent")
 
     // Where the kept chips and the start mix, the result is fitted to the
     // model it lands on.
@@ -983,6 +1007,113 @@ func check(_ label: String, _ cond: Bool, _ detail: String = "") {
         .joined()
     check("…and a reply offers neither, though handed an edit",
           !reply.contains("Edit this message") && !reply.contains("Copy this message"), "\(reply)")
+
+    print("17. A session Claude Code won't continue on this sign-in: its words, then the two ways out — the copy is a new session too")
+    // The stand-in refuses a message holding "another account began this"
+    // in the words claude refuses a session another sign-in began with, and
+    // takes `--allow-account-switch` and `--fork-session` as claude does.
+    func turns() -> [String] {
+        ((try? String(contentsOfFile: home + "/claude-argv.log", encoding: .utf8)) ?? "")
+            .split(separator: "\n").map(String.init)
+    }
+    func ways() -> [String] { buttonLabels(in: host).filter { $0.hasPrefix("Continue ") } }
+    /// Where the page says `words`, in the order it draws: a message, a
+    /// reply or a row's own text. A row says its words on the element that
+    /// holds them and on the one around it, so neighbours are one place.
+    func places(_ words: String) -> [Int] {
+        warm(host)
+        let said = nodes(host).enumerated().compactMap { i, node in
+            (ax(node, "accessibilityValue")?.contains(words) == true
+                || ax(node, "accessibilityLabel")?.contains(words) == true) ? i : nil
+        }
+        return said.enumerated().compactMap { n, i in n > 0 && said[n - 1] == i - 1 ? nil : i }
+    }
+    awayToChat()
+    appState.openAgentSessionId = olderId
+    appState.openAgentSessionPath = olderURL
+    open()
+    let refusedRunner = agents.runner(forSessionId: olderId, fileURL: olderURL,
+                                      cwd: URL(fileURLWithPath: project, isDirectory: true), agentKey: agent)
+    write("another account began this, said on stderr")
+    send()
+    let refused = pump(upTo: 15) { refusedRunner.accountSwitchOffer != nil && !refusedRunner.status.isRunning }
+    pump(0.5)
+    let refusedTurn = turns().last ?? ""
+    check("a message claude refuses in words naming its flag is kept on offer",
+          refused && refusedTurn.contains("--resume \(olderId)") && !refusedTurn.contains("--allow-account-switch")
+            && !refusedTurn.contains("--fork-session"), "\(refusedRunner.status) last: \(refusedTurn.suffix(160))")
+    check("…claude's words are on the page, and under them the two ways out",
+          !places("--allow-account-switch").isEmpty
+            && Set(ways()) == ["Continue on this account", "Continue in a copy"], "\(ways())")
+    var sentBefore = turns().count
+    press(find(in: host, label("Continue on this account")))
+    let continued = pump(upTo: 15) { turns().count > sentBefore && !refusedRunner.status.isRunning }
+    let continuedTurn = turns().last ?? ""
+    check("Continue on this account sends the message again in that session, with the flag",
+          continued && continuedTurn.contains("another account began this, said on stderr")
+            && continuedTurn.contains("--resume \(olderId)") && continuedTurn.contains("--allow-account-switch"),
+          "\(continuedTurn.suffix(200))")
+    check("…and the offer is gone", refusedRunner.accountSwitchOffer == nil && ways().isEmpty, "\(ways())")
+    sentBefore = turns().count
+    write("an ordinary message")
+    send()
+    _ = pump(upTo: 15) { turns().count > sentBefore && !refusedRunner.status.isRunning }
+    check("…the next message goes without the flag: it was that one send's",
+          (turns().last ?? "").contains("an ordinary message")
+            && !(turns().last ?? "").contains("--allow-account-switch"), "\((turns().last ?? "").suffix(160))")
+
+    write("another account began this, said in its result")
+    send()
+    let refusedAgain = pump(upTo: 15) { refusedRunner.accountSwitchOffer != nil && !refusedRunner.status.isRunning }
+    pump(0.5)
+    check("the same words in a failed result leave the same offer",
+          refusedAgain && Set(ways()) == ["Continue on this account", "Continue in a copy"],
+          "\(refusedRunner.status) \(ways())")
+    sentBefore = turns().count
+    press(find(in: host, label("Continue in a copy")))
+    let copyNamed = pump(upTo: 20) {
+        if let id = appState.openAgentSessionId { return id != olderId }
+        return false
+    }
+    let copyTurn = turns().dropFirst(sentBefore).first ?? ""
+    check("Continue in a copy starts claude's own copy of the session with the message",
+          copyTurn.contains("another account began this, said in its result")
+            && copyTurn.contains("--resume \(olderId) --fork-session") && !copyTurn.contains("--allow-account-switch"),
+          "\(copyTurn.suffix(200))")
+    check("…and the page switches to the copy once it is named", copyNamed)
+    let copyId = appState.openAgentSessionId ?? ""
+    let copyRunner = appState.openAgentSessionPath.map {
+        agents.runner(forSessionId: copyId, fileURL: $0,
+                      cwd: URL(fileURLWithPath: project, isDirectory: true), agentKey: agent)
+    }
+    // The stand-in writes the copied conversation a moment after it names
+    // the copy, as claude does, and answers a few seconds later.
+    let conversationShown = pump(upTo: 10) { !places("an older session").isEmpty }
+    let stillRunning = copyRunner?.status.isRunning == true
+    let copied = places("an older session"), own = places("another account began this, said in its result")
+    check("…where the copied conversation stands above its own message while its first turn still runs",
+          conversationShown && stillRunning && copied.count == 1 && own.count == 1
+            && (copied.first ?? .max) < (own.first ?? .min),
+          "shown: \(conversationShown) running: \(stillRunning) conversation at \(copied) message at \(own)")
+    let copyEnded = pump(upTo: 20) { copyRunner?.status.isRunning == false }
+    pump(1)
+    check("…and each still once when that turn has ended",
+          copyEnded && places("an older session").count == 1
+            && places("another account began this, said in its result").count == 1,
+          "\(places("an older session")) \(places("another account began this, said in its result"))")
+    let copyPicks = config.agentSessionLaunchOptions(for: copyId)
+    check("the copy is filed in the session's group, with its chips",
+          config.agentSessionGroup(for: copyId) == "Work"
+            && copyPicks?.permissionMode == "auto" && copyPicks?.effort == "low",
+          "\(config.agentSessionGroup(for: copyId) ?? "no group") \(copyPicks?.permissionMode ?? "-") \(copyPicks?.effort ?? "-")")
+    check("…and the session it was copied from is left with no offer", refusedRunner.accountSwitchOffer == nil)
+    sentBefore = turns().count
+    write("an ordinary message in the copy")
+    send()
+    _ = pump(upTo: 15) { turns().count > sentBefore }
+    check("the copy's next message is an ordinary one, sent into the copy",
+          (turns().last ?? "").contains("--resume \(copyId)") && !(turns().last ?? "").contains("--fork-session"),
+          "\((turns().last ?? "").suffix(160))")
 }
 
 let args = CommandLine.arguments

@@ -1,8 +1,8 @@
 #!/bin/bash
-# Codex's own front end — Default (codex's own default setting) and Plan — run
-# through `codex app-server`, the front end codex's own terminal and app
-# drive, because that is where codex ASKS. `codex exec` refuses every
-# approval and question itself.
+# Codex's own front end — Default (codex's own default setting), Ask for
+# approval, Plan and the fixed modes — run through `codex app-server`, the
+# front end codex's own terminal and app drive, because that is where codex
+# ASKS. `codex exec` refuses every approval and question itself.
 #
 # What fails silently here, which is why it is pinned:
 #
@@ -35,6 +35,11 @@
 #    answer for the folder, a trusted project's config included. Resolved
 #    from SipAI's reading alone, a scheduled run stated the user file's
 #    model, the model's default effort, and cleared the configured speed.
+#  * The folder's trust is the user's answer to give codex. A
+#    `thread/start` that NAMES a folder it may write in marks it as
+#    trusted, and codex then loads the project's own `.codex/config.toml`
+#    and starts the MCP servers it names — a cloned repository's commands,
+#    unasked. So the folder is left to the process, which runs in it (TR).
 #  * Plan mode is the thread's: a `codex exec` turn after a Plan turn runs
 #    under the plan instructions until something sets it back.
 #  * An app-server item drawn through exec's parser, so a turn reads the
@@ -53,6 +58,18 @@
 #    answer lands holds the turn until it ends (BT): codex ends the turn
 #    at the answer one run and waits for the command the next, and stops
 #    the command the moment the conversation closes.
+#  * Codex's own reviewer (RV) answers its requests where codex's settings
+#    name it — its default on OpenAI's service, in a folder it trusts — and
+#    no card comes: the turn says it looks, and why it refused. In codex's
+#    own Ask for approval (AK) the user answers instead, and in Plan picked
+#    from it. Stated as the thread is opened rather than on the turn, that
+#    mode would lose the folders the user's config lets codex write in.
+#  * Persistent mode (PM): an effort codex's catalog lists for a model,
+#    whose turn sleeps on codex's clock. The sleep is one row while it
+#    lasts and after; a message steered in wakes it; one the user stops
+#    leaves no record of codex's, and still reopens as the row the live
+#    turn drew. `/persistent` only moves the chips, and Chat only neither
+#    offers the effort nor names it.
 #
 # Section 1 is the rules, pure. Section 2 drives the REAL driver
 # (CodexAppServerTurn) through the REAL peer against the REAL `codex
@@ -85,14 +102,20 @@ if ! swiftc -O -o "$out/harness" \
   "$here/../KimiCode/Stubs.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexEventParsing.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
   "$models/AgentQuestions.swift" \
@@ -102,6 +125,7 @@ if ! swiftc -O -o "$out/harness" \
   "$models/AgentRPCTurn.swift" \
   "$models/CodexAppServer.swift" \
   "$models/CodexAppServerTurn.swift" \
+  "$models/CodexPersistent.swift" \
   "$here/main.swift" 2>"$out/build.log"; then
   cat "$out/build.log" >&2
   exit 1

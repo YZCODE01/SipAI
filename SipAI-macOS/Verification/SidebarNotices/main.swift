@@ -257,11 +257,14 @@ func text(_ data: Data, _ range: Range<Int>) -> String {
     return String(decoding: data[clamped], as: UTF8.self)
 }
 
+/// Claude Code's own test setting for that limit, as its source reads it.
+let claudeDownloadLimitKnob = "CLAUDE_CODE_DOWNLOAD_DEADLINE_MS_FOR_TESTING)||"
+
 /// The milliseconds Claude Code gives one download: the value its own test
 /// setting stands in for, `Number(…_FOR_TESTING)||<name>`, as `<name>=<value>`
 /// a little before it.
 func claudeDownloadLimitMilliseconds(_ data: Data) -> Double? {
-    let knob = "CLAUDE_CODE_DOWNLOAD_DEADLINE_MS_FOR_TESTING)||"
+    let knob = claudeDownloadLimitKnob
     guard let at = offset(of: knob, in: data) else { return nil }
     let after = text(data, (at + knob.utf8.count)..<(at + knob.utf8.count + 64))
     let name = String(after.prefix { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "$" })
@@ -289,9 +292,16 @@ if let claudePath, claudeSize > 10_000_000, let executable = try? Data(contentsO
     check("the installed Claude Code fails a timed-out download in the words SipAI reads",
           offset(of: CLIUpdateFailure.claudeDownloadTimedOutSentence, in: executable) != nil, claudePath)
     let limit = claudeDownloadLimitMilliseconds(executable)
-    check("…and gives one download the \(CLIUpdateFailure.claudeDownloadLimitMinutes) minutes the bubble names",
-          limit == Double(CLIUpdateFailure.claudeDownloadLimitMinutes) * 60_000,
-          "read \(limit.map { String(format: "%.0f ms", $0) } ?? "nothing") in \(claudePath)")
+    if limit == nil, offset(of: claudeDownloadLimitKnob, in: executable) == nil,
+       offset(of: "CLAUDE_CODE_DOWNLOAD_DEADLINE_MS_FOR_TESTING", in: executable) != nil {
+        // Compiled ahead of time, the program holds the setting's name and
+        // no source around it.
+        print("  note its limit is compiled in and can't be read; the setting that stands in for it is still there")
+    } else {
+        check("…and gives one download the \(CLIUpdateFailure.claudeDownloadLimitMinutes) minutes the bubble names",
+              limit == Double(CLIUpdateFailure.claudeDownloadLimitMinutes) * 60_000,
+              "read \(limit.map { String(format: "%.0f ms", $0) } ?? "nothing") in \(claudePath)")
+    }
 } else {
     print("  note no Claude Code executable found (only a launcher, or none) — its limit and words not read")
 }

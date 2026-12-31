@@ -117,7 +117,7 @@ Task { @MainActor in
         config.keys["anthropic"] = "sk-harness-key"
         for id in ["claude-thinks", "claude-thinks-cut", "claude-no-stream",
                    "claude-null-max", "claude-unlisted", "claude-overloaded",
-                   "claude-slow-lookup"] {
+                   "claude-slow-lookup", "claude-declines", "claude-declines-midway"] {
             config.models[id] = ModelConfig(id: id, name: id, providerKey: "anthropic", apiStyle: nil)
         }
         let client = APIClient(config: config)
@@ -195,6 +195,36 @@ Task { @MainActor in
         } else {
             check("an error the stream reports is said in Anthropic's words", false, describe(overloaded))
         }
+
+        // Claude declining a request is an answer of its own kind (HTTP 200,
+        // `stop_reason: refusal`), before any output or partway through.
+        let sentence = "Claude was unable to process this request. Consider rephrasing or modifying the request."
+        let declined = await send(client, "claude-declines")
+        check("a request Claude declines is said as that, with Anthropic's explanation — never as a decode error",
+              describe(declined) == sentence + "\n\nThis request was declined because it could enable cyber harm.",
+              describe(declined))
+        let midway = await send(client, "claude-declines-midway")
+        check("…and one declined partway through shows none of what it had written, nor a reason it was not given",
+              describe(midway) == sentence, describe(midway))
+
+        // A server that asks for no key — one on this Mac or its network, by
+        // plain http — takes a message with none; a hosted one does not.
+        config.providers["my-server"] = ProviderConfig(
+            key: "my-server", name: "My server", baseURL: "http://127.0.0.1:\(standIn.port)/v1",
+            apiStyle: "anthropic", apiKey: nil, envVar: nil, authHeader: "x-api-key", authPrefix: "")
+        config.providers["hosted"] = ProviderConfig(
+            key: "hosted", name: "Hosted", baseURL: "https://127.0.0.1:\(standIn.port)/v1",
+            apiStyle: "anthropic", apiKey: nil, envVar: nil, authHeader: "x-api-key", authPrefix: "")
+        config.models["local-model"] = ModelConfig(id: "local-model", name: "local-model", providerKey: "my-server",
+                                                   apiStyle: nil)
+        config.models["hosted-model"] = ModelConfig(id: "hosted-model", name: "hosted-model", providerKey: "hosted",
+                                                    apiStyle: nil)
+        let keyless = await send(client, "local-model")
+        check("a model on a server added with no key is sent to", (try? keyless.get().text) == "Plain reply.",
+              describe(keyless))
+        let hosted = await send(client, "hosted-model")
+        check("…while a hosted provider with no key still says the key is missing",
+              describe(hosted) == "Missing API key for Hosted.", describe(hosted))
 
         // Stop while the first lookup of a model's maximum is still on
         // its way: the lookup is cut short with the turn, and must not be
@@ -280,10 +310,17 @@ Task { @MainActor in
     check("plain reply: a stop at the context window is a cut-off reply",
           (try? windowPlain.get().0) == "Partial" && (try? windowPlain.get().1) == true,
           String(describing: try? windowPlain.get()))
-    if case .failure(let error) = plain(#"{"content":[],"stop_reason":"refusal"}"#) {
+    if case .failure(let error) = plain(#"{"content":[{"type":"text","text":"Here is how to"}],"stop_reason":"refusal","stop_details":{"type":"refusal","category":"cyber","explanation":null}}"#) {
+        let words = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        check("plain reply: one Claude declined partway names the policy area where that is all it was given",
+              words.hasSuffix("\n\ncyber") && !words.contains("Here is how to"), words)
+    } else {
+        check("plain reply: one Claude declined partway is no reply", false)
+    }
+    if case .failure(let error) = plain(#"{"content":[],"stop_reason":"pause_turn"}"#) {
         let words = (error as? LocalizedError)?.errorDescription ?? ""
         check("plain reply: no text otherwise is a failure that names the stop reason",
-              words.contains("refusal"), words)
+              words.contains("pause_turn"), words)
     } else {
         check("plain reply: no text otherwise is a failure that names the stop reason", false)
     }

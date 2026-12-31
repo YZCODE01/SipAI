@@ -13,7 +13,8 @@ func section(_ title: String) { print("\n" + title) }
 
 let root = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("sipai-skills-task-\(UUID().uuidString)", isDirectory: true)
-defer { try? FileManager.default.removeItem(at: root) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: root) }
 
 // MARK: - 7. Task file
 

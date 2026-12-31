@@ -339,6 +339,25 @@ check("the to-do list, whoever keeps it",
       && A.step(forToolNamed: "TodoList", title: "TodoList", input: [:]) == .todo
       && A.step(forToolNamed: "todo_list", title: "Todo", input: [:]) == .todo)
 
+// The Antigravity CLI names its tools in its own words, with Google's
+// argument spelling (`Path`, `CommandLine`).
+check("the Antigravity CLI's read_file, write_file, edit_file and run_command read as the others' do",
+      A.step(forToolNamed: "read_file", title: "Read", input: ["Path": "/p/notes.txt", "StartLine": 1])
+          == .readFile(path: "/p/notes.txt")
+      && A.step(forToolNamed: "write_file", title: "Write", input: ["Path": "/p/new.txt", "Content": "x"])
+          == .edit(paths: ["/p/new.txt"])
+      && A.step(forToolNamed: "edit_file", title: "Update", input: ["Path": "/p/a.swift", "Target": "a"])
+          == .edit(paths: ["/p/a.swift"])
+      && A.step(forToolNamed: "run_command", title: "Shell", input: ["CommandLine": "make test",
+                                                                     "toolSummary": "Run the tests"])
+          == .command("make test"))
+check("…its web search, its subagent by the task it was handed, and its question",
+      A.step(forToolNamed: "search_web", title: "Search", input: ["query": "sqlite wal"]) == .search(query: "sqlite wal")
+      && A.step(forToolNamed: "invoke_subagent", title: "invoke_subagent",
+                input: ["TypeName": "research", "Role": "Researcher", "Prompt": "Find the parser"])
+          == .agent(description: "Find the parser")
+      && A.step(forToolNamed: "ask_question", title: "Question", input: ["questions": []]) == .question)
+
 check("a command's live words drop codex's shell wrapper and keep the first line",
       A.commandLine("/bin/zsh -lc 'git status --short'") == "git status --short"
       && A.commandLine("swift build\n  && swift test") == "swift build")
@@ -854,8 +873,10 @@ check("a finished Chat only turn records its handle, resolved like a branch's li
 // kept, and the reopened turn reads as an agent turn. Its files are what
 // tell it apart, as they do for Create Branch on such a row.
 let recordBody = body(runner, "private func recordChatOnlyTurnIfNeeded")
+// Four readers resolve it: Claude Code's, Codex's and Kimi Code's branch
+// writers, and the Antigravity CLI's reader.
 check("…a turn whose message is attached files alone is found by its files: each writer is handed the turn's own",
-      recordBody.components(separatedBy: "attachedFiles: files").count == 4
+      recordBody.components(separatedBy: "attachedFiles: files").count == 5
         && recordBody.contains("let files = inFlightUserFiles")
         && runner.contains("inFlightUserFiles = opening.attachedFiles"))
 check("a branch carries its parent's Chat only turns",

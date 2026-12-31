@@ -95,9 +95,18 @@ struct AgentGuideCard: View {
     @ObservedObject private var cliUpdates = AgentCLIUpdateMonitor.shared
     @ObservedObject private var actions = AgentGuideActions.shared
     @ObservedObject private var usage = UsageMonitor.shared
+    @ObservedObject private var kimiCatalog = KimiCatalog.shared
     @Environment(\.sipFontScale) private var fontScale
 
     @State private var showingSignIn = false
+    /// The sign-in sheet adds an account beside the ones the tool has
+    /// (`accountOffers`), rather than signing the tool in.
+    @State private var addingAccount = false
+    /// Claude Code and Codex: the folder the sheet signs an account in to
+    /// (`AgentHome`), another account's own; nil signs the tool's own in.
+    @State private var addingHome: Int? = nil
+    @ObservedObject private var homeAccounts = AgentHomeAccounts.shared
+    @ObservedObject private var workspaces = CodexWorkspaceStore.shared
     @State private var showingInstall = false
     @State private var confirmingDelete = false
     @State private var confirmingSignOut = false
@@ -187,11 +196,43 @@ struct AgentGuideCard: View {
 
             secondLine
 
+            // One Codex account's workspaces, where its login has two or more;
+            // with two or more accounts each row draws its own.
+            if key == "codex", isSignedIn, accounts.count < 2,
+               let line = CodexWorkspaces.line(workspaces.byHome[AgentHome.own(key).id] ?? [], agentLabel: label) {
+                Text(verbatim: line)
+                    .sipFont(12)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if accounts.count > 1, isSignedIn {
+                AgentGuideAccountList(
+                    agentKey: key,
+                    accounts: accounts,
+                    label: label,
+                    signOutDisabled: isBusy || hasRunningTurn,
+                    signOutHelp: hasRunningTurn
+                        ? String(localized: "Finish the running turn before signing out.",
+                                 comment: "Agent Guide: why Sign out is disabled")
+                        : "",
+                    onSignIn: { beginSigningIn(home: $0.home) })
+            }
+
+            if addsAccount, progress == nil {
+                moreAccountLink
+            }
+
             if let failure = actions.failures[key], !failure.isEmpty {
                 failureView(failure)
             }
         }
         .opacity(isHidden ? 0.55 : 1)
+        .onAppear { reloadAccounts() }
+        // An action ending — a sign-in, a sign-out, an account added —
+        // and a verdict moving both change what the tool holds.
+        .onChange(of: progress == nil) { _, idle in if idle { reloadAccounts() } }
+        .onChange(of: usage.accounts[key]) { _, _ in reloadAccounts() }
         .sheet(isPresented: $showingSignIn) {
             signInSheet
         }
@@ -250,9 +291,10 @@ struct AgentGuideCard: View {
             .sipFont(12)
             .disabled(progress.phase == .probing || progress.phase == .signingOut)
         } else {
-            let buttons = AgentCardButtons.buttons(presence: presence,
-                                                   canInstall: AgentInstallRoute.route(agentKey: key) != nil,
-                                                   canDelete: deletePlan != nil)
+            let canInstall = AgentInstallRoute.route(agentKey: key) != nil
+            let canSignIn = !AgentSignIn.routes(agentKey: key).isEmpty
+            let buttons = AgentCardButtons.buttons(
+                presence: presence, canInstall: canInstall, canDelete: deletePlan != nil, canSignIn: canSignIn)
             HStack(spacing: 8) {
                 ForEach(buttons, id: \.self) { kind in
                     switch kind {
@@ -277,11 +319,12 @@ struct AgentGuideCard: View {
 
     private var signInButton: some View {
         Button {
+            addingAccount = false
+            addingHome = nil
             method = AgentSignIn.routes(agentKey: key).first?.method ?? .subscription
             apiKey = ""
             if key == "kimi" {
-                // What kimi itself would use: a saved login's site,
-                // else the site it was installed from. Nothing when
+                // What kimi itself would use (`KimiSite`). Nothing when
                 // kimi did not answer — the user picks.
                 selectKimiSite(KimiSite(region: actions.kimiRegion))
             }
@@ -350,7 +393,9 @@ struct AgentGuideCard: View {
                 Text(verbatim: statusSentence)
                     .sipFont(12)
                     .foregroundStyle(.secondary)
-                if isSignedIn {
+                // Signing out is a route of the tool's own, as signing in is.
+                // With two or more accounts each signs out on its own row.
+                if isSignedIn, hasSignInRoute, accounts.count < 2 {
                     LinkButton(title: String(localized: "Sign out", comment: "Agent Guide: sign-out link and confirm button"),
                                size: 12) {
                         confirmingSignOut = true
@@ -360,6 +405,12 @@ struct AgentGuideCard: View {
                           ? String(localized: "Finish the running turn before signing out.",
                                    comment: "Agent Guide: why Sign out is disabled")
                           : "")
+                }
+                if let line = noRouteLine {
+                    Text(verbatim: line)
+                        .sipFont(11)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
                 }
                 if case .unknown(let path) = installSource, presence != .notInstalled {
                     Text(String(localized: "Installed somewhere SipAI does not manage (\(path)). Remove it the way it was installed.",
@@ -383,8 +434,37 @@ struct AgentGuideCard: View {
         case .notSignedIn:
             return String(localized: "Installed · not signed in", comment: "Agent Guide status line")
         case .listed, .hiddenByUser:
+            let signedIn = accounts.filter(\.signedIn).count
+            if signedIn > 1 {
+                return String(localized: "Signed in — \(signedIn) accounts",
+                              comment: "Agent Guide status line for a tool signed in on two or more accounts, listed under it; placeholder is how many")
+            }
+            guard let accountDescription else {
+                return String(localized: "Signed in",
+                              comment: "Agent Guide status line for a tool that says it is signed in but not on which account")
+            }
             return String(localized: "Signed in — \(accountDescription)",
                           comment: "Agent Guide status line; placeholder describes the account (a plan name, or API key)")
+        }
+    }
+
+    /// Whether SipAI has a way to sign this tool in (`AgentSignIn.routes`) —
+    /// and so to sign it out.
+    private var hasSignInRoute: Bool { !AgentSignIn.routes(agentKey: key).isEmpty }
+
+    /// Where the card has no button for what the tool needs, what to do
+    /// instead: install it with its maker's own installer, or sign in where
+    /// the tool itself asks — its first run in Terminal.
+    private var noRouteLine: String? {
+        switch presence {
+        case .notInstalled where AgentInstallRoute.route(agentKey: key) == nil:
+            return String(localized: "Install it with \(vendorName)’s own installer, and SipAI finds it here.",
+                          comment: "Agent Guide: under a tool SipAI cannot install itself; placeholder is the vendor, e.g. Google")
+        case .notSignedIn where !hasSignInRoute:
+            return String(localized: "To sign in, run \(agent.cmd) in Terminal, then come back.",
+                          comment: "Agent Guide: under a tool SipAI cannot sign in itself; placeholder is the tool's command, e.g. agy")
+        default:
+            return nil
         }
     }
 
@@ -393,7 +473,10 @@ struct AgentGuideCard: View {
     /// "Membership" for kimi, "API key" for a key — and for kimi, which
     /// site or platform it is signed in on (`kimiAccountSite`): kimi.com
     /// and kimi.ai are separate services.
-    private var accountDescription: String {
+    /// nil for a tool that says it is signed in and not on which account:
+    /// agy answers whether it is, and nothing more (`AntigravityAccount`).
+    private var accountDescription: String? {
+        if key == "agy" { return nil }
         let kind = actions.probed[key] ?? usage.accounts[key] ?? .unknown
         switch kind {
         case .apiKey:
@@ -464,7 +547,11 @@ struct AgentGuideCard: View {
         case .installing:
             return String(localized: "Installing…", comment: "Agent Guide progress: the installer is running")
         case .awaitingBrowserConfirmation:
-            return String(localized: "Ready to open \(progress.detail ?? "")…",
+            guard let host = progress.detail else {
+                return String(localized: "Ready to open \(label)'s own sign-in page…",
+                              comment: "Agent Guide progress: the tool's own page opens first; placeholder is its name")
+            }
+            return String(localized: "Ready to open \(host)…",
                           comment: "Agent Guide progress: the browser notice is up; placeholder is the host")
         case .waitingForBrowser:
             return String(localized: "Waiting for you to finish signing in in the browser…", comment: "Agent Guide progress: a browser sign-in is open")
@@ -483,6 +570,7 @@ struct AgentGuideCard: View {
         case "claude_code": return "Anthropic"
         case "codex": return "OpenAI"
         case "kimi": return "Moonshot"
+        case "agy": return "Google"
         default: return label
         }
     }
@@ -538,6 +626,9 @@ struct AgentGuideCard: View {
             if key == "kimi" {
                 route = String(localized: "the install under \(directory)/bin",
                                comment: "Agent Guide delete clause: kimi's native layout; placeholder is the install directory")
+            } else if key == "agy" {
+                route = String(localized: "the program \(directory)/agy, the copies its own updates left beside it, and SipAI's Chat only plugin if you added it",
+                               comment: "Agent Guide delete clause: the Antigravity CLI's program, the old copies its updater keeps, and the plugin SipAI adds to it for Chat only; placeholder is its folder")
             } else {
                 route = String(localized: "the native install under ~/.local/bin and \(directory)",
                                comment: "Agent Guide delete clause: claude's native layout; placeholder is the versions directory")
@@ -562,6 +653,13 @@ struct AgentGuideCard: View {
         case "claude_code": store = "~/.claude"
         case "codex": store = "~/.codex"
         case "kimi": store = "~/.kimi-code"
+        case "agy":
+            store = "~/.gemini/antigravity-cli"
+            // Its sign-in lives in the Mac's keychain, not in that folder.
+            if isSignedIn {
+                return String(localized: "This removes the \(label) command-line tool, the same as uninstalling it in Terminal — here, \(route). Its sessions and settings stay in \(store), its sign-in in your Mac's keychain, and both are back the moment you reinstall. Nothing else on your Mac is changed.",
+                              comment: "Agent Guide: body of the delete confirmation for the Antigravity CLI, signed in; placeholders are the agent's name, the detected install route, and the tool's own data folder")
+            }
         default:
             // A tool whose data folder SipAI does not know: nothing is
             // promised about where its sessions stay.
@@ -599,33 +697,52 @@ struct AgentGuideCard: View {
     /// (which site's device page opens) and the key route (which
     /// platform issued the key) depend on it.
     private var signInSheet: some View {
-        let routes = AgentSignIn.routes(agentKey: key,
-                                        kimiRegion: (kimiSite ?? .mainlandCN).rawValue)
+        let routes = sheetRoutes
         return VStack(alignment: .leading, spacing: 14) {
-            Text(String(localized: "Sign in to \(label)",
-                        comment: "Agent Guide: title of the sign-in method sheet; placeholder is the agent's name"))
+            Text(addingAccount
+                 ? String(localized: "Sign in one more \(label) account",
+                          comment: "Agent Guide: title of the sign-in sheet that adds an account beside the ones the tool is signed in on; placeholder is the agent's name")
+                 : String(localized: "Sign in to \(label)",
+                          comment: "Agent Guide: title of the sign-in method sheet; placeholder is the agent's name"))
                 .sipFont(15, weight: .semibold)
 
-            if key == "kimi" {
+            if asksKimiSite {
                 kimiSiteQuestion
             }
 
-            Text("How do you want to sign in?", comment: "Agent Guide: question on the sign-in method sheet")
-                .sipFont(13)
-                .foregroundStyle(.secondary)
+            if let folder = addingFolderName {
+                Text(String(localized: "This account gets a folder of its own, ~/\(folder). The account you're signed in to now stays as it is.",
+                            comment: "Agent Guide: on the sheet that signs another Claude Code or Codex account in; placeholder is its folder's name, e.g. .codex-2"))
+                    .sipFont(12)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(routes, id: \.method) { route in
-                    methodRow(route)
+            if AgentSignIn.routes(agentKey: key).count == 1, let only = routes.first {
+                // One way: said, not asked.
+                Text(verbatim: methodDescription(only))
+                    .sipFont(13)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("How do you want to sign in?", comment: "Agent Guide: question on the sign-in method sheet")
+                    .sipFont(13)
+                    .foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(routes, id: \.method) { route in
+                        methodRow(route)
+                    }
                 }
             }
 
             if method == .apiKey {
-                if key == "kimi", let site = kimiSite {
+                if key == "kimi", kimiKeyFieldsShown {
                     // Only the chosen site's providers: a key works only
-                    // on the platform that issued it.
+                    // on the platform that issued it — and, adding an
+                    // account, only a platform kimi holds no key for yet.
                     Picker(selection: $kimiProviderId) {
-                        ForEach(site.keyProviders) { provider in
+                        ForEach(sheetKeyProviders) { provider in
                             Text(verbatim: "\(provider.name) — \(provider.platform)").tag(provider.id)
                         }
                     } label: {
@@ -640,13 +757,23 @@ struct AgentGuideCard: View {
                             text: $apiKey)
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 420)
-                if key == "kimi", kimiSite != nil {
+                if key == "kimi", kimiKeyFieldsShown {
                     kimiModelPicker
-                    Text("A Kimi Code Console key belongs to your membership. Choose Kimi Code membership above.",
-                         comment: "Agent Guide: under the Kimi key fields; a Console key draws on the membership")
-                        .sipFont(12)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    if addingAccount, kimiCatalog.defaultModel != nil {
+                        Text(String(localized: "\(label) keeps its default model. In SipAI this account starts on the model you pick here.",
+                                    comment: "Agent Guide: under the model picker when a Kimi key is added beside another account; placeholder is the agent's name"))
+                            .sipFont(12)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Only where the membership is a choice on this sheet.
+                    if asksKimiSite {
+                        Text("A Kimi Code Console key belongs to your membership. Choose Kimi Code membership above.",
+                             comment: "Agent Guide: under the Kimi key fields; a Console key draws on the membership")
+                            .sipFont(12)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
 
@@ -660,17 +787,20 @@ struct AgentGuideCard: View {
                 .keyboardShortcut(.cancelAction)
                 Button {
                     showingSignIn = false
-                    actions.signIn(agentKey: key, method: method, apiKey: apiKey,
-                                   region: (kimiSite ?? .mainlandCN).rawValue,
-                                   kimiProviderId: kimiProviderId, kimiModel: kimiModel ?? "")
+                    actions.signIn(
+                        agentKey: key, method: method, apiKey: apiKey, region: (kimiSite ?? .mainlandCN).rawValue,
+                        kimiProviderId: kimiProviderId, kimiModel: kimiModel ?? "", homeIndex: addingHome ?? 1)
                     apiKey = ""
                 } label: {
                     Text("Continue", comment: "Onboarding/setup: advance to the next step")
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled((method == .apiKey && apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                          || (key == "kimi" && kimiSite == nil)
-                          || (key == "kimi" && method == .apiKey && kimiModel == nil))
+                          || (asksKimiSite && kimiSite == nil)
+                          || (key == "kimi" && method == .apiKey && kimiModel == nil)
+                          || !routes.contains { $0.method == method }
+                          || (key == "kimi" && method == .apiKey
+                              && !sheetKeyProviders.contains { $0.id == kimiProviderId }))
             }
         }
         .padding(20)
@@ -795,13 +925,171 @@ struct AgentGuideCard: View {
     }
 
     /// Pick a sign-in site; a key provider of the other site gives way to
-    /// this site's first.
+    /// this site's first. Adding an account, a site whose platform kimi
+    /// already holds a key for leaves the membership the one choice.
     private func selectKimiSite(_ site: KimiSite?) {
         kimiSite = site
         guard let site else { return }
-        if !site.keyProviders.contains(where: { $0.id == kimiProviderId }) {
-            kimiProviderId = site.keyProviders.first?.id ?? kimiProviderId
+        let providers = keyProviders(forSite: site)
+        if !providers.contains(where: { $0.id == kimiProviderId }) {
+            kimiProviderId = providers.first?.id ?? kimiProviderId
         }
+        if addingAccount, method == .apiKey, providers.isEmpty { method = .subscription }
+    }
+
+    // MARK: One more account
+
+    /// Kimi Code's accounts, side by side in its config.toml
+    /// (`KimiCatalog.accounts`); Claude Code's and Codex's, one per folder
+    /// (`AgentHomeAccounts`); none for the Antigravity CLI.
+    private var accounts: [AgentAccount] {
+        if key == "kimi" { return kimiCatalog.accounts }
+        return homeAccounts.accounts(key)
+    }
+
+    /// Whether the card offers another account: what kimi can still hold
+    /// beside its accounts; for Claude Code and Codex, always once the tool
+    /// is signed in — each account takes a folder of its own.
+    private var addsAccount: Bool {
+        if key == "kimi" { return !accountOffers.isEmpty }
+        return AgentHome.takesFolders(agentKey: key) && isSignedIn && hasSignInRoute
+    }
+
+    /// The folder the sheet signs in to, while it signs another Claude Code
+    /// or Codex account in.
+    private var addingFolderName: String? {
+        guard addingAccount, let index = addingHome, index >= 2 else { return nil }
+        return AgentHome(agentKey: key, index: index).folder()?.lastPathComponent
+    }
+
+    /// Sign a folder account in: the next folder for another account
+    /// (`AgentHome.nextIndex`, never one that already holds something SipAI
+    /// did not put there — a folder SipAI made for a sign-in that did not
+    /// finish is taken again), or a folder whose sign-in is gone. The tool's
+    /// own folder, signed in again beside another account, is no "one more
+    /// account": its sheet is the tool's ordinary sign-in.
+    private func beginSigningIn(home index: Int) {
+        addingAccount = index >= 2
+        addingHome = index
+        apiKey = ""
+        method = AgentSignIn.routes(agentKey: key).first?.method ?? .subscription
+        showingSignIn = true
+    }
+
+    private func nextFolderIndex() -> Int {
+        var taken = config.agentAccountHomes(for: key)
+        // A folder SipAI made for a sign-in that did not finish is taken again.
+        if let again = config.agentUnfinishedAccountHomes(for: key).first(where: { !taken.contains($0) }) {
+            return again
+        }
+        while true {
+            let next = AgentHome.nextIndex(after: taken)
+            guard let folder = AgentHome(agentKey: key, index: next).folder() else { return next }
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            if contents.isEmpty { return next }
+            taken.append(next)
+        }
+    }
+
+    /// What the tool can still sign in beside its accounts
+    /// (`AgentAccounts.kimiOffers`): nothing for every other agent, nothing
+    /// before the tool is signed in at all — Sign In is the way in — and
+    /// nothing until its accounts have been read, or a membership signed
+    /// in would be offered again.
+    private var accountOffers: [AgentAccounts.KimiOffer] {
+        guard key == "kimi", isSignedIn, hasSignInRoute, !kimiCatalog.accounts.isEmpty else { return [] }
+        let platforms = AgentSignIn.kimiKeyProviders.filter { !$0.isKimiCodeKey }
+            .map { (id: $0.id, apiBase: $0.apiBase) }
+        return AgentAccounts.kimiOffers(accounts: kimiCatalog.accounts, platforms: platforms)
+    }
+
+    /// Whether the sheet asks for kimi's site first: always, except when it
+    /// adds a key beside a membership — the membership's site is settled,
+    /// and the key picker names each platform.
+    private var asksKimiSite: Bool {
+        key == "kimi" && (!addingAccount || accountOffers.contains(.membership))
+    }
+
+    /// The key fields show once there is a site to list keys for, or
+    /// none is asked.
+    private var kimiKeyFieldsShown: Bool { !asksKimiSite || kimiSite != nil }
+
+    /// The routes the sheet offers: every route of the tool's; adding an
+    /// account, only what kimi can still hold beside its accounts.
+    private var sheetRoutes: [AgentSignIn.Route] {
+        let routes = AgentSignIn.routes(agentKey: key, kimiRegion: (kimiSite ?? .mainlandCN).rawValue)
+        guard addingAccount, addingHome == nil else { return routes }
+        return routes.filter { route in
+            switch route.method {
+            case .subscription:
+                return accountOffers.contains(.membership)
+            case .apiKey:
+                if asksKimiSite, kimiSite == nil { return !offeredKeyIds.isEmpty }
+                return !sheetKeyProviders.isEmpty
+            default:
+                return false
+            }
+        }
+    }
+
+    private var offeredKeyIds: Set<String> {
+        Set(accountOffers.compactMap { offer -> String? in
+            if case .key(let id) = offer { return id }
+            return nil
+        })
+    }
+
+    private var sheetKeyProviders: [AgentSignIn.KimiKeyProvider] { keyProviders(forSite: kimiSite) }
+
+    /// The key providers the sheet lists for `site`: that site's own
+    /// (`KimiSite.keyProviders`), or every platform's where the site is not
+    /// asked; adding an account, only those kimi holds no key for yet.
+    private func keyProviders(forSite site: KimiSite?) -> [AgentSignIn.KimiKeyProvider] {
+        let candidates = asksKimiSite
+            ? (site?.keyProviders ?? [])
+            : AgentSignIn.kimiKeyProviders.filter { !$0.isKimiCodeKey }
+        guard addingAccount else { return candidates }
+        return candidates.filter { offeredKeyIds.contains($0.id) }
+    }
+
+    private var moreAccountLink: some View {
+        HStack(spacing: 6) {
+            LinkButton(title: String(localized: "Sign in one more account",
+                                     comment: "Agent Guide: add another account beside the ones the tool is signed in on"),
+                       size: 12) {
+                beginAddingAccount()
+            }
+            .disabled(isBusy)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 24)
+    }
+
+    private func beginAddingAccount() {
+        if AgentHome.takesFolders(agentKey: key) {
+            beginSigningIn(home: nextFolderIndex())
+            return
+        }
+        addingAccount = true
+        addingHome = nil
+        apiKey = ""
+        if accountOffers.contains(.membership) {
+            method = .subscription
+            // What kimi itself would use, as for a first sign-in.
+            selectKimiSite(KimiSite(region: actions.kimiRegion))
+        } else {
+            method = .apiKey
+            kimiSite = nil
+            kimiProviderId = keyProviders(forSite: nil).first?.id ?? kimiProviderId
+        }
+        showingSignIn = true
+    }
+
+    private func reloadAccounts() {
+        if AgentHome.takesFolders(agentKey: key) { homeAccounts.refresh() }
+        guard key == "kimi" else { return }
+        kimiCatalog.ensureLoaded()
+        kimiCatalog.reloadAccounts()
     }
 
     private func methodDescription(_ route: AgentSignIn.Route) -> String {
@@ -828,6 +1116,10 @@ struct AgentGuideCard: View {
         case ("kimi", .apiKey):
             return String(localized: "API key — paste a key from the provider picked below.",
                           comment: "Agent Guide sign-in choice")
+        case ("agy", .subscription):
+            return String(
+                localized: "Continue with Google — your Google account. \(label) opens its own sign-in page in your browser, which takes you on to accounts.google.com.",
+                comment: "Agent Guide: the Antigravity CLI's one way to sign in; 'Continue with Google' is the tool's own name for it; placeholder is the agent's name")
         default:
             return route.method.rawValue
         }
@@ -838,8 +1130,11 @@ struct AgentGuideCard: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Continue in your browser", comment: "Agent Guide: title of the browser notice sheet")
                 .sipFont(15, weight: .semibold)
-            Text(String(localized: "You're about to be taken to \(step.host) to sign in. Finish there and come back to SipAI — the row updates by itself. The tool stores its own login on this Mac; SipAI never sees your password or a token.",
-                        comment: "Agent Guide: body of the browser notice; placeholder is the website's host"))
+            Text(step.viaOwnPage
+                 ? String(localized: "\(label) is about to open its own sign-in page in your browser — it runs on this Mac — and take you on to \(step.host) to sign in. Finish there and come back to SipAI — the row updates by itself. The tool stores its own login on this Mac; SipAI never sees your password or a token.",
+                          comment: "Agent Guide: body of the browser notice for a tool that opens a sign-in page of its own first; placeholders are the agent's name and the website's host")
+                 : String(localized: "You're about to be taken to \(step.host) to sign in. Finish there and come back to SipAI — the row updates by itself. The tool stores its own login on this Mac; SipAI never sees your password or a token.",
+                          comment: "Agent Guide: body of the browser notice; placeholder is the website's host"))
                 .sipFont(13)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -922,6 +1217,9 @@ struct AgentGuideCard: View {
         case "kimi":
             return String(localized: "SipAI downloads Moonshot's installer from code.kimi.com and runs it. It installs to ~/.kimi-code/bin and adds that folder to your shell's PATH.",
                           comment: "Agent Guide: install confirmation body for Kimi Code")
+        case "agy":
+            return String(localized: "SipAI downloads Google's installer from antigravity.google and runs it. It installs to ~/.local/bin and adds that folder to your shell's PATH. About 320 MB.",
+                          comment: "Agent Guide: install confirmation body for the Antigravity CLI")
         default:
             return ""
         }

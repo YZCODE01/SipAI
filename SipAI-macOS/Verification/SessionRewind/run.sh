@@ -51,19 +51,24 @@ if ! swiftc -O -o "$out/rewind" \
   "$here/../AgentSessionFork/Stubs.swift" "$out/Extracted.swift" "$here/main.swift" \
   "$src/SipAI/Models/AttachmentInline.swift" \
   "$src/SipAI/Models/SkillModel.swift" \
+  "$src/SipAI/Models/SkillModel+Antigravity.swift" \
   "$src/SipAI/Models/ShellCommands.swift" \
   "$src/SipAI/Models/AgentSession.swift" \
+  "$src/SipAI/Models/AgentSessionScanner+Turns.swift" \
   "$src/SipAI/Models/AgentEventParsing.swift" \
   "$src/SipAI/Models/AgentSessionFork.swift" \
   "$src/SipAI/Models/CodexSessions.swift" \
+  "$src/SipAI/Models/CodexSessions+Homes.swift" \
   "$src/SipAI/Models/CodexRecordedTools.swift" \
   "$src/SipAI/Models/CodexEventParsing.swift" \
   "$src/SipAI/Models/CodexSessionFork.swift" \
+  "$src/SipAI/Models/AgentHomes.swift" \
   "$src/SipAI/Models/KimiSessions.swift" \
   "$src/SipAI/Models/KimiEventParsing.swift" \
   "$src/SipAI/Models/KimiSessionFork.swift" \
   "$src/SipAI/Models/AgentSessionRewind.swift" \
   "$src/SipAI/Models/AgentLaunchOptions.swift" \
+  "$src/SipAI/Models/AgentAccounts.swift" \
   "$src/SipAI/Models/KimiToolPolicy.swift" \
   "$src/SipAI/Models/ConfigManager.swift" \
   "$src/SipAI/Models/ProviderCatalog.swift" 2>"$out/build.log"; then

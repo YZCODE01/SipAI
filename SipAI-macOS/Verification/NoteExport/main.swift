@@ -119,7 +119,7 @@ do {
     ok("https becomes an anchor", good.contains("<a href=\"https://example.com\">link</a>"), good)
 
     let bad = html("A [bad](file:///etc/passwd) here.")
-    ok("file: gets no anchor", !bad.contains("<a href"), bad)
+    ok("file: is never an anchor the system opens", !bad.contains("href=\"file:"), bad)
     ok("…but keeps its label", bad.contains("bad"), bad)
 
     let mail = html("[write](mailto:a@b.com)")
@@ -155,6 +155,14 @@ do {
     ok("a relative path has no folder to open from: shown as text",
        !relative.contains("<a ") && relative.contains("notes <span class=\"sipai-file-path\">(docs/notes.md)</span>"),
        relative)
+
+    // The Antigravity CLI cites a file as a `file:` URL with a line range.
+    let cited = html("[AUDIT.txt](file:///Users/example-user/My%20Project/AUDIT.txt#L3-L9)")
+    ok("a file: URL opens the file through the app's own scheme, its lines shown after it",
+       cited.contains("href=\"sipai-file:/Users/example-user/My%20Project/AUDIT.txt\"")
+           && cited.contains(">(/Users/example-user/My Project/AUDIT.txt#L3-L9)</a>"), cited)
+    let remote = html("[share](file://fileserver.example/share/a.md)")
+    ok("a file: URL naming another host is no link", !remote.contains("<a ") && remote.contains("share"), remote)
 
     let hostile = html("[x](</tmp/a\"b onmouseover=\"alert(1).md>) and [y](</tmp/<script>.md>)")
     ok("a path cannot write markup", !hostile.contains("<script>") && !hostile.contains("\"b onmouseover"), hostile)

@@ -41,6 +41,7 @@ struct LeftSidebar: View {
     @State private var agentSessionsExpanded: Bool = false
     @State private var codexSessionsExpanded: Bool = false
     @State private var kimiSessionsExpanded: Bool = false
+    @State private var agySessionsExpanded: Bool = false
     @State private var localFilesExpanded: Bool = false
     @State private var notesExpanded: Bool = true
     @State private var expandedProjects: Set<String> = []
@@ -125,7 +126,7 @@ struct LeftSidebar: View {
         case .chatGroups:
             name = String(localized: "Chat groups",
                           comment: "Sidebar section header for chat groups")
-        case .files, .agentClaude, .agentCodex, .agentKimi:
+        case .files, .agentClaude, .agentCodex, .agentKimi, .agentAntigravity:
             return ""
         }
         return String(localized: "Hide “\(name)” from the sidebar?",
@@ -141,7 +142,7 @@ struct LeftSidebar: View {
                 case .notes: $0.showNotesSection = false
                 case .chats: $0.showChatsSection = false
                 case .chatGroups: $0.showChatGroupsSection = false
-                case .files, .agentClaude, .agentCodex, .agentKimi: break
+                case .files, .agentClaude, .agentCodex, .agentKimi, .agentAntigravity: break
                 }
             }
         }
@@ -215,6 +216,7 @@ struct LeftSidebar: View {
         case agentClaude = "agent_claude_code"
         case agentCodex = "agent_codex"
         case agentKimi = "agent_kimi"
+        case agentAntigravity = "agent_agy"
     }
 
     /// Every section in the user's dragged order, the ones not on screen
@@ -241,10 +243,9 @@ struct LeftSidebar: View {
         if config.dedicatedFolder != nil { present.append(.files) }
         if config.display.showChatsSection { present.append(.chats) }
         if config.display.showChatGroupsSection { present.append(.chatGroups) }
-        // ONE rule for all three agents, and a fourth joins it here: a
-        // section is earned by being LISTED — installed, signed in and
-        // not hidden (`AgentPresence`). An agent that is not lists
-        // nothing; Settings → Agent Initialization, reached through the
+        // ONE rule for every agent: a section is earned by being LISTED —
+        // installed, signed in and not hidden (`AgentPresence`). An agent
+        // that is not lists nothing; Settings → Agent Initialization, reached through the
         // ADD row below, is where it is installed, signed in or unhidden.
         //
         // Detection refreshes every few seconds, so installing or
@@ -253,14 +254,20 @@ struct LeftSidebar: View {
         if agents.presence(for: "claude_code").isListed { present.append(.agentClaude) }
         if agents.presence(for: "codex").isListed { present.append(.agentCodex) }
         if agents.presence(for: "kimi").isListed { present.append(.agentKimi) }
+        if agents.presence(for: "agy").isListed { present.append(.agentAntigravity) }
         return sectionOrder.filter(present.contains)
     }
 
-    /// "ADD AGENTS" / "ADD MORE AGENTS" — owed while any supported
-    /// agent is missing or signed out (`AgentAddRow.label`); nil when
-    /// every agent is listed or hidden, or any is still pending.
+    /// "ADD AGENTS" / "ADD MORE AGENTS" — owed while an agent SipAI can
+    /// install or sign in is missing or signed out (`AgentAddRow.label`);
+    /// nil when every agent is listed or hidden, or any is still pending.
     private var addRowLabel: AgentAddRow.Label? {
-        AgentAddRow.label(presences: AgentManager.registry.map { agents.presence(for: $0.key) })
+        AgentAddRow.label(AgentManager.registry.map { agent in
+            let canInstall = AgentInstallRoute.route(agentKey: agent.key) != nil
+            let canSignIn = !AgentSignIn.routes(agentKey: agent.key).isEmpty
+            return AgentAddRow.Entry(presence: agents.presence(for: agent.key),
+                                     canInstall: canInstall, canSignIn: canSignIn)
+        })
     }
 
     /// Always the LAST row of the column — the sections above it are
@@ -383,6 +390,9 @@ struct LeftSidebar: View {
         case .agentKimi:
             AgentSessionsSection(agentKey: "kimi",
                                  expanded: $kimiSessionsExpanded)
+        case .agentAntigravity:
+            AgentSessionsSection(agentKey: "agy",
+                                 expanded: $agySessionsExpanded)
         }
     }
 }

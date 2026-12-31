@@ -10,19 +10,28 @@
 // shape is not the measured one — a format that moved fails loud and
 // never rewrites a file it cannot read.
 //
-// Measured on kimi-code 2.0.1 over a throwaway `KIMI_CODE_HOME` against a
-// fake local provider (the harness reproduces every line):
+// Measured over a throwaway `KIMI_CODE_HOME` against a fake local
+// provider (the harness reproduces every line):
 //
 //   * A file SipAI wrote with the session's tool names → the next
-//     `--prompt --session` turn sent 0 tools (10 KB against 85 KB). A
-//     Chat only turn lists every name but the web lookups it keeps
-//     (`chatOnlyKeeps`), so it sends just those.
-//   * `["*"]` is NOT honoured (the normal tool set comes back), so the
-//     names must be spelled out — from the session's own
+//     `--prompt --session` turn runs none of them. A kimi before 2.9
+//     leaves them out of the request too (10 KB against 85 KB). From 2.9
+//     the list a session offers its model is fixed at its first request,
+//     so they stay in it, and a call to one is refused: `Tool "Bash" is
+//     disabled by the active tool policy`. A Chat only turn lists every
+//     name but the web lookups it keeps (`chatOnlyKeeps`).
+//   * A list kimi fixes while this file is in place leaves the session
+//     without its tools for good: `KimiSettledTools` gives them back.
+//   * `["*"]` is NOT honoured (the normal tool set comes back), so kimi's
+//     own tools must be spelled out — from the session's own
 //     `llm.tools_snapshot` wire record, the newest one of an ORDINARY
-//     turn: a Chat only turn records a snapshot of its kept web tools
+//     turn: a Chat only turn can record a snapshot of its kept web tools
 //     alone (an empty one where it kept none), and "newest" alone would
 //     hand the next Chat only turn that short list.
+//   * An MCP server's tools ARE matched by pattern, and must be: a
+//     snapshot names none whose server was added since, nor any for a
+//     model that loads tools by name — and a tool the file does not name
+//     runs (`alwaysOff`).
 //   * Removing the file restores the tools.
 //   * Kimi's own server writes the same file when a prompt carries
 //     `disabled_tools`, and the file OUTLIVES the server — a later
@@ -67,6 +76,11 @@ enum KimiToolPolicy {
     /// scheme is refused, and so is a host that is, or resolves to, a
     /// private or loopback address).
     static let chatOnlyKeeps: Set<String> = ["WebSearch", "FetchURL"]
+
+    /// Named in every list beside the session's own tools: every MCP
+    /// server's, the way to them for a model that loads tools by name, and
+    /// a tool kimi offers only as an experiment.
+    static let alwaysOff: [String] = ["mcp__*", "select_tools", "NotifyUser"]
 
     /// The one key the measured file carries.
     static let key = "disabledTools"
@@ -134,19 +148,58 @@ enum KimiToolPolicy {
     }
 
     /// What is written: the session's snapshot (else the store's, else
-    /// nothing) UNIONED with the measured list, less the web lookups
-    /// Chat only keeps, sorted, deduplicated. A name the model does not
+    /// nothing) UNIONED with the measured list and `alwaysOff`, less the
+    /// web lookups Chat only keeps, sorted, deduplicated. A name the model does not
     /// offer is harmless (measured), and the union means a tool the
     /// snapshot happened to omit — `ReadMediaFile` on a text-only model
     /// — is still off if kimi offers it later.
     static func namesToDisable(sessionSnapshot: [String]?, storeSnapshot: [String]?) -> [String] {
-        var set = Set(fallbackNames)
+        var set = Set(fallbackNames + alwaysOff)
         if let own = sessionSnapshot {
             set.formUnion(own)
         } else if let store = storeSnapshot {
             set.formUnion(store)
         }
         return set.subtracting(chatOnlyKeeps).sorted()
+    }
+
+    // MARK: - A tool that ran all the same
+
+    /// Reads a Chat only turn's record for a tool that ran although the file
+    /// switches it off. With the file in force every call but a web lookup
+    /// ends in an error; one that ended without got past it — a kimi that
+    /// reads the file another way, or a tool no list names — and print mode
+    /// approves every call itself, so the turn must not go on.
+    struct RanWatch {
+        private var called: [String: String] = [:]
+
+        /// The tool this record says ran, or nil.
+        mutating func feed(record: [String: Any]) -> String? {
+            guard record["type"] as? String == "context.append_loop_event",
+                  let event = record["event"] as? [String: Any],
+                  let id = event["toolCallId"] as? String
+            else { return nil }
+            switch event["type"] as? String {
+            case "tool.call":
+                called[id] = event["name"] as? String
+                return nil
+            case "tool.result":
+                let result = event["result"] as? [String: Any]
+                guard (result?["isError"] as? Bool) != true, let name = called[id],
+                      !chatOnlyKeeps.contains(name)
+                else { return nil }
+                return name
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// What a turn says when it is stopped over such a tool.
+    static func breachMessage(agentName: String, tool: String) -> String {
+        String(
+            localized: "SipAI stopped this turn: \(agentName) ran a tool that Chat only switches off (\(tool)). Chat only may not work with the version you have installed.",
+            comment: "Runner error: a Kimi Code Chat only turn was stopped because a tool ran that should have been refused; placeholders are the agent label and the tool's name")
     }
 
     // MARK: - The file's shape

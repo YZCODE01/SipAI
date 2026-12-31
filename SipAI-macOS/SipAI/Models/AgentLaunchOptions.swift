@@ -11,9 +11,30 @@ import Foundation
 /// The three optional flags a send can attach to `claude`.
 /// `nil` means "claude's own default" and emits no flag at all.
 struct AgentLaunchOptions: Equatable, Hashable {
-    var permissionMode: String? = nil
+    var permissionMode: String? = nil {
+        didSet {
+            guard permissionMode != oldValue else { return }
+            planAsksUser = permissionMode == AgentAskingMode.codexPlan
+                && oldValue == AgentAskingMode.codexAskForApproval
+        }
+    }
+    /// Codex's Plan was picked while the session was in Ask for approval:
+    /// the turn keeps that mode's permissions, so its requests go on coming
+    /// to the user (`CodexAppServer.askForApproval`), as in codex's
+    /// terminal, where Plan leaves the permissions alone. Set by the pick of
+    /// Plan and cleared by any other mode's; saved with the picks as
+    /// `plan_asks_user`.
+    var planAsksUser: Bool = false
     var model: String? = nil
-    var effort: String? = nil
+    var effort: String? = nil { didSet { effortBeforePersistent = nil } }
+    /// Codex's `/persistent` turned Persistent on for this session, and this
+    /// is the effort it was turned on over ("" for Default): what it goes
+    /// back to, and what a new session starts at (`forNewSession`), since
+    /// the command is the session's alone, as in Codex's terminal. Nil for
+    /// any other effort, a Persistent picked in the effort menu included:
+    /// setting `effort` clears it. Saved with the session's picks, as
+    /// `effort_before_persistent`, never with the agent's starting picks.
+    var effortBeforePersistent: String? = nil
     /// Full model id the session actually ran on ("claude-opus-5"),
     /// from the JSONL's assistant records or a live system.init event.
     /// Display-only: it feeds the chip's hover ("last ran as …") while
@@ -70,8 +91,8 @@ struct AgentLaunchOptions: Equatable, Hashable {
     /// "Non-stop" — the agent is never stopped to ask the user a question
     /// in the middle of a turn: a question it asks is answered at once —
     /// claude with words telling it to choose for itself and carry on
-    /// (`AgentQuestionReplies.nonStop`), codex and kimi with their own
-    /// "not answered" — and off, a question is drawn as a card and the
+    /// (`AgentQuestionReplies.nonStop`), codex, kimi and the Antigravity
+    /// CLI with their own "not answered" — and off, a question is drawn as a card and the
     /// turn waits for the answer. For any turn that can ask
     /// (`AgentAskingMode.asksQuestions`), and APP-SIDE only: nothing
     /// reaches the command line — the bridge reads it from the turn when a
@@ -95,6 +116,37 @@ struct AgentLaunchOptions: Equatable, Hashable {
     /// claude parents the message there. Set on the send's own copy and
     /// never persisted.
     var claudeResumeAt: String? = nil
+    /// Claude moved THIS send's session to another model by itself after a
+    /// refusal, and the user has picked no model since
+    /// (`ClaudeModelSwitch`): the send names no model, and claude's own
+    /// resume runs the one it switched to, as its terminal does. Set on the
+    /// send's own copy and never persisted.
+    var claudeFollowsModelSwitch: Bool = false
+    /// The model claude switched the session to, on the one send that
+    /// follows the switch and still names a model: an earlier message
+    /// edited in place (`claudeResumeAt`). Claude's resume at an entry runs
+    /// the model the conversation ran there — the one that refused, when
+    /// the entry is above the switch — where its terminal, gone back to an
+    /// earlier message, stays on the model it switched to. Set on the
+    /// send's own copy and never persisted.
+    var claudeSwitchedModel: String? = nil
+    /// The model THIS send names where its pick is Default and claude had
+    /// switched the session's model: a send naming none would leave claude's
+    /// resume to restore the switched model, so it names the default claude
+    /// is configured with — `default` (claude's own) where nothing configures
+    /// one, since that word passes over the settings' `model`. Set on the
+    /// send's own copy and never persisted.
+    var claudeDefaultModel: String? = nil
+    /// THIS send continues a Claude session another account or an API key
+    /// began, on the current sign-in (`ClaudeAccountSwitch`): the one send
+    /// made from claude's refusal. Set on the send's own copy and never
+    /// persisted.
+    var claudeAllowAccountSwitch: Bool = false
+    /// THIS send starts a new session that is claude's own copy of the
+    /// session with this id (`ClaudeAccountSwitch`): the conversation goes
+    /// on there, on the current sign-in, and that session is left as it was.
+    /// Set on the send's own copy and never persisted.
+    var claudeCopyOf: String? = nil
 
     /// Flag list for an agent invocation. Blank values are skipped.
     /// Branches per agent: the three CLIs spell all three options
@@ -104,6 +156,10 @@ struct AgentLaunchOptions: Equatable, Hashable {
         switch agentKey {
         case "codex": return codexFlags()
         case "kimi": return kimiFlags()
+        // An agy turn states its mode, model and level over its front end
+        // (`AntigravityAcpTurn`); its process takes only the flag that asks
+        // nothing (`AntigravityAcp.arguments`).
+        case "agy": return []
         case "claude_code": break
         default: return []
         }
@@ -115,16 +171,27 @@ struct AgentLaunchOptions: Equatable, Hashable {
         if let mode = permissionMode, !mode.isEmpty, !chatOnly {
             argv += ["--permission-mode", mode]
         }
-        if let model = model, !model.isEmpty {
+        if claudeFollowsModelSwitch {
+            // No model named: claude's own resume runs the one it switched
+            // to — except where the send goes back to an earlier message,
+            // which names it (`claudeSwitchedModel`).
+            if let switched = claudeSwitchedModel, !switched.isEmpty {
+                argv += ["--model", switched]
+            }
+        } else if let model = model, !model.isEmpty {
             argv += ["--model", model]
+        } else if let named = claudeDefaultModel, !named.isEmpty {
+            argv += ["--model", named]
         }
         if let effort = effort, !effort.isEmpty {
             argv += ["--effort", effort]
         }
-        if fastMode {
+        if fastMode, (claudeSwitchedModel ?? model)?.contains(ClaudeModelCatalog.fastModeRetired) != true {
             // The SDK opt-in. Print mode answers `sdk_opt_in_required`
             // for fast mode unless the setting arrives on the FLAG
             // layer — the same key in `settings.json` does not count.
+            // Claude still asks for it on a model that no longer has it,
+            // and the API answers that with an error.
             argv += ["--settings", Self.claudeFastModeSettings]
         }
         return argv
@@ -156,7 +223,9 @@ struct AgentLaunchOptions: Equatable, Hashable {
         if let model = model, !model.isEmpty {
             argv += ["-m", model]
         }
-        if let effort = effort, !effort.isEmpty {
+        // Persistent never travels with Chat only (`CodexPersistent`): the
+        // one question is answered on `codex exec`, which nothing wakes.
+        if let effort = effort, !effort.isEmpty, !(chatOnly && effort == "persistent") {
             // Codex has no dedicated effort flag; it travels as a
             // config override.
             argv += ["-c", "model_reasoning_effort=\(effort)"]
@@ -204,7 +273,9 @@ struct AgentLaunchOptions: Equatable, Hashable {
     ///
     /// Speed follows the task, never the composer. Claude's fast mode
     /// travels as the task says; claude refuses it on a model or a
-    /// provider without it, at no cost. A codex pick travels VERBATIM as
+    /// provider without it, at no cost — but not on the model Anthropic
+    /// ended it for, where the run does not ask
+    /// (`ConfigManager.claudeSendOptions`). A codex pick travels VERBATIM as
     /// `-c service_tier=` — a picked speed always does, as it does from
     /// the composer — and no pick passes nothing, so the run gets what
     /// `codex exec` resolves by itself: the config's tier for the task's
@@ -244,7 +315,8 @@ struct AgentLaunchOptions: Equatable, Hashable {
                 options.serviceTier = tier
                 options.codexServiceTierOverride = tier
             }
-        case "kimi":
+        case "kimi", "agy":
+            // Neither has a speed of its own.
             break
         case "claude_code":
             options.fastMode = fastMode
@@ -285,7 +357,13 @@ extension AgentLaunchOptions {
         var out = self
         if let effort = out.effort, !effort.isEmpty,
            let levels = offer.efforts, !levels.contains(effort) {
-            out.effort = nil
+            // A Persistent `/persistent` turned on goes back to the effort
+            // under it, as the command itself does.
+            out.effort = out.effortBeforePersistent.flatMap { levels.contains($0) ? $0 : nil }
+        }
+        if let before = out.effortBeforePersistent, !before.isEmpty,
+           let levels = offer.efforts, !levels.contains(before) {
+            out.effortBeforePersistent = ""
         }
         if out.fastMode, offer.fastMode == false {
             out.fastMode = false
@@ -322,10 +400,13 @@ struct NewSessionChipEdits: Equatable {
 
         func differs(_ a: AgentLaunchOptions, _ b: AgentLaunchOptions) -> Bool {
             switch self {
-            case .mode: return a.permissionMode != b.permissionMode || a.chatOnly != b.chatOnly
+            case .mode:
+                return a.permissionMode != b.permissionMode || a.planAsksUser != b.planAsksUser
+                    || a.chatOnly != b.chatOnly
             case .nonStop: return a.nonStop != b.nonStop
             case .model: return a.model != b.model
-            case .effort: return a.effort != b.effort
+            case .effort:
+                return a.effort != b.effort || a.effortBeforePersistent != b.effortBeforePersistent
             case .speed: return a.fastMode != b.fastMode || a.serviceTier != b.serviceTier
             }
         }
@@ -334,6 +415,7 @@ struct NewSessionChipEdits: Equatable {
             switch self {
             case .mode:
                 target.permissionMode = source.permissionMode
+                target.planAsksUser = source.planAsksUser
                 target.chatOnly = source.chatOnly
             case .nonStop:
                 target.nonStop = source.nonStop
@@ -342,6 +424,7 @@ struct NewSessionChipEdits: Equatable {
                 target.modelFullId = source.modelFullId
             case .effort:
                 target.effort = source.effort
+                target.effortBeforePersistent = source.effortBeforePersistent
             case .speed:
                 target.fastMode = source.fastMode
                 target.serviceTier = source.serviceTier
@@ -520,11 +603,17 @@ enum ChatOnlyMode {
     }
 
     /// Apply a picked row. Chat only clears the permission mode; any
-    /// other row — Default included — clears Chat only.
+    /// other row — Default included — clears Chat only. Chat only also
+    /// ends Codex's Persistent effort (`CodexPersistent`), back to the one
+    /// `/persistent` was turned on over: a Chat only message is one
+    /// question, answered.
     static func select(_ value: String?, into options: inout AgentLaunchOptions) {
         if value == rowValue {
             options.chatOnly = true
             options.permissionMode = nil
+            if options.effort == "persistent" {
+                options.effort = options.effortBeforePersistent.flatMap { $0.isEmpty ? nil : $0 }
+            }
         } else {
             options.chatOnly = false
             options.permissionMode = value
@@ -550,8 +639,13 @@ enum ChatOnlyMode {
 /// (`isCodexFixed`), which never ask. Kimi's Never Ask and Chat only keep
 /// the agent's headless command (`kimi --prompt`, `codex exec`).
 enum AgentAskingMode {
+    /// Codex's own "Ask for approval": it works in the folder, and the user
+    /// answers what it asks for beyond that — where codex's own default may
+    /// have a model of codex's answer instead (`CodexApprovalReview`).
+    static let codexAskForApproval = "codex-ask-for-approval"
     /// Codex's Plan collaboration mode, with codex's own default
-    /// permissions, as codex's own clients run it.
+    /// permissions, as codex's own clients run it — or Ask for approval's,
+    /// picked from there (`AgentLaunchOptions.planAsksUser`).
     static let codexPlan = "codex-plan"
     /// Kimi's Ask When Needed (`yolo`).
     static let kimiAskWhenNeeded = "kimi-yolo"
@@ -560,8 +654,18 @@ enum AgentAskingMode {
     /// Kimi's Never Ask: its headless run, which approves every tool call
     /// itself and is told not to ask (`kimi --prompt`). Not an asking mode.
     static let kimiNeverAsk = "kimi-never-ask"
+    /// The Antigravity CLI's own modes beside its Default, each the ACP
+    /// mode of its name (`AntigravityAcp.modeId`): Accept edits, Auto (where
+    /// the account offers it) and Plan. Every agy turn, Default included,
+    /// runs through `agy acp`.
+    static let agyAcceptEdits = "agy-accept-edits"
+    static let agyAuto = "agy-auto"
+    static let agyPlan = "agy-plan"
+    /// agy's `--dangerously-skip-permissions`: nothing is asked. A flag of
+    /// the `agy acp` process, not a mode of the session.
+    static let agySkipPermissions = "agy-skip-permissions"
 
-    static let codex: [String] = [codexPlan]
+    static let codex: [String] = [codexAskForApproval, codexPlan]
     static let kimi: [String] = [kimiAskWhenNeeded, kimiPlan]
 
     /// Values written for rows that are no longer offered: codex's Agent
@@ -621,7 +725,7 @@ enum AgentAskingMode {
         if agentKey == "kimi" {
             return mode == kimiNeverAsk && frontEnd == .unavailable ? "" : mode
         }
-        if agentKey != "codex", !listedModes.contains(mode) {
+        if agentKey == "claude_code", !listedModes.contains(mode) {
             if mode == "default", listedModes.contains("manual") { return "manual" }
             if mode == "manual", listedModes.contains("default") { return "default" }
         }
@@ -670,22 +774,27 @@ enum AgentAskingMode {
     /// asking modes, and Default where Default runs through kimi's front
     /// end in a mode that asks — not where kimi's own configured default
     /// is Never Ask (`kimiDefaultPermission` `auto`), in which a question
-    /// never reaches the user (measured). Codex: Plan, and Default where
-    /// Default runs through codex's front end — where an MCP server's form
-    /// or link stops the turn as a question does (`McpElicitation`);
+    /// never reaches the user (measured). Codex: its asking modes, and
+    /// Default where Default runs through codex's front end — an MCP
+    /// server's form or link stops the turn as a question does, in each
+    /// (`McpElicitation`);
     /// never a fixed mode, where codex declines those itself on either
-    /// front end (measured), and nothing ever stops the turn. Any other
-    /// agent: no — a turn SipAI cannot run asks nothing.
+    /// front end (measured), and nothing ever stops the turn. The
+    /// Antigravity CLI: every mode — its question tool is offered in each:
+    /// a mode of agy's decides how much it asks before it acts, never which
+    /// tools it has. Any other agent: no — a turn SipAI cannot run asks
+    /// nothing.
     static func asksQuestions(agentKey: String, mode: String?, chatOnly: Bool,
                               frontEndOffered: Bool = false,
                               kimiDefaultPermission: String? = nil) -> Bool {
         if chatOnly { return false }
         switch agentKey {
         case "claude_code": return true
-        case "codex": return mode == codexPlan || (mode == nil && frontEndOffered)
+        case "codex": return isAsking(mode, agentKey: agentKey) || (mode == nil && frontEndOffered)
         case "kimi":
             return isAsking(mode, agentKey: agentKey)
                 || (mode == nil && frontEndOffered && kimiDefaultPermission != "auto")
+        case "agy": return true
         default: return false
         }
     }
@@ -693,7 +802,10 @@ enum AgentAskingMode {
     /// The mode's name on the chip and its row: the agent's own.
     static func title(for mode: String) -> String {
         switch mode {
-        case codexPlan, kimiPlan:
+        case codexAskForApproval:
+            return String(localized: "Ask for approval",
+                          comment: "Codex mode chip label, codex's own name for it: the user approves what codex asks for")
+        case codexPlan, kimiPlan, agyPlan:
             return String(localized: "Plan",
                           comment: "Permission-mode chip label for plan")
         case kimiAskWhenNeeded:
@@ -701,6 +813,15 @@ enum AgentAskingMode {
                           comment: "Kimi mode chip label: kimi's own Ask When Needed permission mode")
         case kimiNeverAsk:
             return KimiCapabilities.neverAskTitle
+        case agyAcceptEdits:
+            return String(localized: "Accept edits",
+                          comment: "Antigravity CLI mode chip label, in agy's own words: file edits in the workspace run without asking")
+        case agyAuto:
+            return String(localized: "Auto",
+                          comment: "Permission-mode chip label for auto")
+        case agySkipPermissions:
+            return String(localized: "Skip permissions",
+                          comment: "Antigravity CLI mode chip label for agy's --dangerously-skip-permissions: every tool call runs without asking")
         default:
             return mode
         }
@@ -716,6 +837,17 @@ enum AgentAskingMode {
     /// item, and the thread's sticky collaboration mode.
     static let codexVersionFloor = "0.159.3"
 
+    /// The codex Ask for approval was measured on, and the first whose own
+    /// default has a model of its own answer in the user's place. On an
+    /// older one Default asks the user already.
+    static let codexAskForApprovalFloor = "0.180.0"
+
+    /// The Antigravity CLI every agy turn was measured on: its ACP server's
+    /// permission requests, the session's own options for the model and its
+    /// thinking level, the context figures it sends, and the words of a
+    /// turn that failed.
+    static let agyVersionFloor = "1.5.9"
+
     /// Whether the installed CLI can run an asking mode — read off what the
     /// app has learnt of it, never assumed.
     enum Availability: Equatable {
@@ -726,10 +858,12 @@ enum AgentAskingMode {
     }
 
     /// Whether the installed CLI has its front end at all — what an asking
-    /// mode needs, and what Default needs to run through it. Positive, as
-    /// Chat only's gate is: below the floor there is none.
+    /// mode needs, what Default needs to run through it, and what every
+    /// Antigravity CLI turn needs. Positive, as Chat only's gate is: below
+    /// the floor there is none.
     static func frontEndAvailability(agentKey: String, kimiVersion: String?,
-                                     codexVersion: String? = nil) -> Availability {
+                                     codexVersion: String? = nil,
+                                     agyVersion: String? = nil) -> Availability {
         switch agentKey {
         case "kimi":
             guard let kimiVersion else { return .pending }
@@ -738,6 +872,10 @@ enum AgentAskingMode {
         case "codex":
             guard let codexVersion else { return .pending }
             return ChatOnlyAvailability.versionAtLeast(codexVersion, codexVersionFloor)
+                ? .offered : .unavailable
+        case "agy":
+            guard let agyVersion else { return .pending }
+            return ChatOnlyAvailability.versionAtLeast(agyVersion, agyVersionFloor)
                 ? .offered : .unavailable
         default:
             return .unavailable
@@ -754,6 +892,10 @@ enum AgentAskingMode {
         let frontEnd = frontEndAvailability(agentKey: agentKey, kimiVersion: kimiVersion,
                                             codexVersion: codexVersion)
         guard frontEnd == .offered else { return frontEnd }
+        if mode == codexAskForApproval {
+            return ChatOnlyAvailability.versionAtLeast(codexVersion ?? "", codexAskForApprovalFloor)
+                ? .offered : .unavailable
+        }
         if mode == codexPlan {
             guard let codexModes else { return .pending }
             return codexModes.contains("plan") ? .offered : .unavailable
@@ -840,12 +982,17 @@ enum AgentAskingMode {
 }
 
 /// Which front end a turn runs through. A pure function of the send, so
-/// the rule compiles headless: Chat only never takes an asking driver —
-/// it has nothing to ask — an asking mode always does, and Default and
-/// codex's fixed modes do wherever the installed CLI has the front end
-/// (`frontEndOffered`): that is where codex's and kimi's own default
-/// settings live, and where a codex turn takes its speed per message.
-/// Without it, they keep the headless command.
+/// the rule compiles headless: codex's and kimi's Chat only never takes an
+/// asking driver — it has nothing to ask — an asking mode always does, and
+/// Default and codex's fixed modes do wherever the installed CLI has the
+/// front end (`frontEndOffered`): that is where codex's and kimi's own
+/// default settings live, and where a codex turn takes its speed per
+/// message. Without it, they keep the headless command. The Antigravity CLI
+/// has no headless route here: a headless `agy -p` refuses what Default
+/// would ask and ends the turn on it, so every agy turn runs through
+/// `agy acp`, Chat only included, and one without it does not run. Which
+/// sends the runner reads `frontEndOffered` for is
+/// `AgentTurnDriver.readsFrontEnd`.
 enum AgentTurnDriver: Equatable {
     case claudePrint
     case codexExec
@@ -854,13 +1001,14 @@ enum AgentTurnDriver: Equatable {
     /// A kimi draft's first Chat only turn, through kimi's local server.
     case kimiWeb
     case kimiAcp
+    case agyAcp
     /// An agent this app has no route for. The runner refuses the turn
     /// with words and spawns nothing: run as another CLI's turn, it would
     /// get that CLI's flags and its output that CLI's parser.
     case unsupported
 
     /// Whether the turn is a JSON-RPC conversation with its child.
-    var speaksJSONRPC: Bool { self == .codexAppServer || self == .kimiAcp }
+    var speaksJSONRPC: Bool { self == .codexAppServer || self == .kimiAcp || self == .agyAcp }
 
     static func pick(agentKey: String, options: AgentLaunchOptions,
                      isNewSession: Bool, frontEndOffered: Bool = false) -> AgentTurnDriver {
@@ -878,6 +1026,11 @@ enum AgentTurnDriver: Equatable {
             // never asks either (`KimiAcp.modeId(for:…loadingSkill:)`).
             if frontEndOffered, !options.skillTriggers.isEmpty { return .kimiAcp }
             return frontEnd ? .kimiAcp : .kimiPrint
+        case "agy":
+            // Every agy turn, Chat only included: a Chat only turn runs
+            // through `agy acp` too, with the variable SipAI's plugin reads
+            // (`AntigravityChatOnly`).
+            return frontEndOffered ? .agyAcp : .unsupported
         case "claude_code":
             return .claudePrint
         default:
@@ -1049,10 +1202,13 @@ enum ChatOnlyArgv {
 
     /// Every switch as `-c`, because `exec resume` takes `-c` and not
     /// every long flag, and every send after the first resumes. Measured
-    /// under a clean home: this set leaves ONE local tool, `apply_patch`,
-    /// which no flag removes — and which `sandbox_mode="read-only"` +
-    /// `approval_policy="never"` REFUSE ("patch rejected: writing is
-    /// blocked by read-only sandbox", nothing written).
+    /// under a clean home: this set leaves ONE tool that could touch a
+    /// file, `apply_patch`, which no flag removes — and which
+    /// `sandbox_mode="read-only"` + `approval_policy="never"` REFUSE
+    /// ("patch rejected: writing is blocked by read-only sandbox", nothing
+    /// written). A newer model is given it inside `exec`, a tool that runs
+    /// a script with no files, commands or network of its own, beside a
+    /// clock and the user's own MCP resources.
     ///
     /// Web search stays ON, as `"live"`: codex's hosted search tool,
     /// run by the provider, never on this Mac — the request carries
@@ -1065,10 +1221,21 @@ enum ChatOnlyArgv {
     /// (the binary's own log line: "keeping constrained value")
     /// rather than failing the turn.
     ///
-    /// Codex ignores an unknown `-c` key SILENTLY (measured: three
-    /// unknown keys, three ordinary turns, nothing on stderr), which is
-    /// why the row is gated on the installed codex NAMING the switches
-    /// (`ChatOnlyAvailability`) rather than on "no error".
+    /// A key codex does not know is no safe way to ask: an older codex
+    /// ignores it and runs the turn, and one from 0.175 refuses the whole
+    /// turn before it starts — its `-c` takes the keys of a fixed list, a
+    /// feature it has since dropped (`skill_search`) included, whose
+    /// switch then does nothing. So the row is gated on the installed
+    /// codex NAMING the switches (`ChatOnlyAvailability`), and a switch
+    /// newer than that list could not ride here.
+    ///
+    /// A model that brings its own version of the subagent tools (GPT-6)
+    /// keeps them: `features.multi_agent` leaves them in place, and the one
+    /// key that takes them away (`agents.enabled`) codex keeps for the
+    /// THREAD, not the message — sent here, it would leave every later turn
+    /// of the session without subagents, an agent turn in codex's own
+    /// terminal included. An agent such a message starts has the message's
+    /// own limits: no command, nothing that reads a file, its edits refused.
     static let codexToolSwitches: [String] = [
         "-c", "features.shell_tool=false",
         "-c", "features.unified_exec=false",
@@ -1259,8 +1426,10 @@ enum ChatOnlyImages {
 
 /// Whether the Chat only row is OFFERED, per agent, over what the app's
 /// scrapers already hold about the INSTALLED CLI. Every flag above is
-/// version-specific, and one CLI accepts an unknown switch silently
-/// (codex), so the rule is positive: the installed binary must NAME what
+/// version-specific, and an unknown switch says nothing useful on codex —
+/// an older one takes it silently and runs the turn with its tools, a
+/// newer one refuses the whole turn — so the rule is positive: the
+/// installed binary must NAME what
 /// the turn relies on. Below the gate the row is absent and a saved
 /// `chat_only` pick is ignored for that send. Newer versions than the
 /// floors are accepted; the harness's live section after every upgrade
@@ -1273,6 +1442,10 @@ enum ChatOnlyAvailability {
     /// The version the tool-policy file and the server routes were
     /// measured on.
     static let kimiVersionFloor = "2.0.1"
+    /// The Antigravity CLI the hook of SipAI's plugin was measured on
+    /// (`AntigravityChatOnly`): applied over `agy acp`, its tool's name read
+    /// off agy's input, a plugin turned off in agy's own config.
+    static let agyVersionFloor = "1.5.14"
     /// The two features whose switches carry the whole shape; a `codex
     /// features list` that does not name them is a codex that does not
     /// have them.
@@ -1288,9 +1461,13 @@ enum ChatOnlyAvailability {
         /// `--replay-user-messages` is listed — a turn can take a message
         /// while it works (`ClaudeSteer`).
         var listsReplayUserMessages: Bool = false
+        /// `--autocompact` is listed — claude has an auto-compact window,
+        /// states it during a turn and sets it per model
+        /// (`ClaudeAutoCompact`).
+        var listsAutocompact: Bool = false
     }
 
-    /// Scrape the two flags off the help text. A flag is "listed" when
+    /// Scrape the flags off the help text. A flag is "listed" when
     /// it opens a line as an option — `  --tools <tools...>` — not when
     /// another option's description merely mentions it.
     static func claudeHelp(fromHelpText text: String) -> ClaudeHelp {
@@ -1303,7 +1480,8 @@ enum ChatOnlyAvailability {
         }
         return ClaudeHelp(listsTools: listed("--tools"),
                           listsSnapshot: listed("--system-prompt-snapshot"),
-                          listsReplayUserMessages: listed(ClaudeSteer.replayFlag))
+                          listsReplayUserMessages: listed(ClaudeSteer.replayFlag),
+                          listsAutocompact: listed("--autocompact"))
     }
 
     /// `--thinking-display` is not in `--help`, so it is probed: handed a
@@ -1369,7 +1547,8 @@ enum ChatOnlyAvailability {
                         claudeHelp: ClaudeHelp?,
                         codexVersion: String?,
                         codexFeatures: Set<String>?,
-                        kimiVersion: String?) -> Bool {
+                        kimiVersion: String?,
+                        agyVersion: String? = nil) -> Bool {
         switch agent {
         case "claude_code":
             return claudeHelp?.listsTools == true
@@ -1379,6 +1558,8 @@ enum ChatOnlyAvailability {
             return codexRequiredFeatures.isSubset(of: features)
         case "kimi":
             return versionAtLeast(kimiVersion, kimiVersionFloor)
+        case "agy":
+            return versionAtLeast(agyVersion, agyVersionFloor)
         default:
             return false
         }
@@ -1394,7 +1575,8 @@ enum ChatOnlyAvailability {
                           claudeHelp: ClaudeHelp?,
                           codexVersion: String?,
                           codexFeatures: Set<String>?,
-                          kimiVersion: String?) -> Bool {
+                          kimiVersion: String?,
+                          agyVersion: String? = nil) -> Bool {
         switch agent {
         case "claude_code":
             return claudeHelp != nil
@@ -1403,6 +1585,8 @@ enum ChatOnlyAvailability {
             return codexFeatures != nil || !versionAtLeast(codexVersion, codexVersionFloor)
         case "kimi":
             return kimiVersion != nil
+        case "agy":
+            return agyVersion != nil
         default:
             // Nothing to read: `offered` answers no for an agent it does
             // not name, and that answer is final.
@@ -1626,7 +1810,7 @@ enum AgentSlashCommands {
 /// (`AgentAskingMode.isCodexFixed`), stating `sandbox` and an approval
 /// policy of `never` instead (`CodexAppServer.fixedPermissions`) — which
 /// codex enforces exactly as it enforces this argv (measured: the same
-/// files written or refused, the same folder trust recorded, an MCP
+/// files written or refused, no folder marked as trusted, an MCP
 /// server's asks declined by codex itself).
 enum CodexCapabilities {
     /// (mode value, `codex exec` argv, the sandbox codex's app-server
@@ -1636,18 +1820,21 @@ enum CodexCapabilities {
         ("workspace-write",
          ["-c", "sandbox_mode=workspace-write", "-c", "approval_policy=never"],
          "workspace-write",
-         "edit files in the workspace; never asks"),
+         String(localized: "edit files in the workspace; never asks",
+                comment: "Hint under the Codex Workspace Write mode row")),
         ("read-only",
          ["-c", "sandbox_mode=read-only", "-c", "approval_policy=never"],
          "read-only",
-         "look but don't touch"),
+         String(localized: "look but don't touch",
+                comment: "Hint under the Codex Read Only mode row")),
         ("full-access",
          // The one FLAG both `exec` and `exec resume` take verbatim: no
          // sandbox and no approvals, what `danger-full-access` and
          // `never` state through the app-server.
          ["--dangerously-bypass-approvals-and-sandbox"],
          "danger-full-access",
-         "no sandbox, no approvals"),
+         String(localized: "no sandbox, no approvals",
+                comment: "Hint under the Codex Full Access mode row")),
     ]
 
     // NB: no `effortLevels` here. A hardcoded list goes stale in both
@@ -1953,7 +2140,10 @@ enum ShellCommandSupport {
         case "codex":
             guard let codexVersion else { return .pending }
             return ChatOnlyAvailability.versionAtLeast(codexVersion, codexFloor) ? .runs : .needsNewer
-        case "kimi":
+        case "kimi", "agy":
+            // Neither offers an app a way to run one: its terminal's `!`
+            // is the terminal's alone, and over its front end the line
+            // reaches the model as words.
             return .noRoute
         default:
             return nil
@@ -2079,6 +2269,10 @@ enum CodexCommand: Equatable {
     /// Review code (`review/start`), after the user picks what in codex's
     /// own review picker.
     case review
+    /// Codex's terminal's `/persistent` (`CodexPersistent`): no turn, the
+    /// chips it leaves. Typed in the session view, where the model's levels
+    /// are known; `parse` never answers it.
+    case persistent(AgentLaunchOptions)
 
     /// The command a message is, typed alone.
     static func parse(_ text: String) -> CodexCommand? {
@@ -2228,6 +2422,9 @@ struct KimiModel: Identifiable, Equatable {
     /// observed-only model), and the tooltip falls back to its
     /// constant.
     var maxContextSize: Int? = nil
+    /// `provider` — the account the model runs on (`AgentAccount.provider`).
+    /// nil for a model kimi's config does not name.
+    var provider: String? = nil
 
     var id: String { slug }
 }
@@ -2249,6 +2446,13 @@ final class KimiCatalog: ObservableObject {
     /// what Default amounts to (whether it can ask at all); a turn reads
     /// the file itself (`readDefaultPermissionMode`).
     @Published private(set) var defaultPermissionMode: String? = nil
+    /// The accounts kimi runs on, side by side in its config.toml: its
+    /// membership and a key per provider (`KimiCatalog.readAccounts`).
+    /// Written by `ensureLoaded` and `reloadAccounts` alone.
+    @Published var accounts: [AgentAccount] = []
+    /// The newest account read's number: an older read landing after a
+    /// newer one must not put back what the newer one replaced.
+    static var accountsGeneration = 0
 
     /// Effort levels valid for a given model, fast → deep.
     ///
@@ -2346,12 +2550,17 @@ final class KimiCatalog: ObservableObject {
         let fingerprint = Self.configFingerprint()
         guard !loading, fingerprint != loadedFingerprint else { return }
         loading = true
+        Self.accountsGeneration += 1
+        let generation = Self.accountsGeneration
+        let readAccounts = AgentAccountSources.kimi
         Task.detached(priority: .utility) {
             let found = Self.harvest()
+            let accounts = readAccounts?() ?? []
             await MainActor.run {
                 self.models = found.models
                 self.defaultModel = found.defaultModel
                 self.defaultPermissionMode = found.defaultPermissionMode
+                if generation == Self.accountsGeneration { self.accounts = accounts }
                 // Stamped with the fingerprint READ BEFORE the harvest:
                 // a config rewritten mid-harvest must leave the two
                 // disagreeing, so the next appearance re-reads rather
@@ -2474,6 +2683,7 @@ final class KimiCatalog: ObservableObject {
         var efforts: [String: [String]] = [:]
         var defaultEfforts: [String: String] = [:]
         var contextSizes: [String: Int] = [:]
+        var providers: [String: String] = [:]
         var beforeFirstHeader = true
         var currentModel: String? = nil
         for rawLine in text.components(separatedBy: .newlines) {
@@ -2517,6 +2727,8 @@ final class KimiCatalog: ObservableObject {
                 } else if let window = TomlScalar.integer(
                     line, key: "max_context_size"), window > 0 {
                     contextSizes[model] = window
+                } else if let provider = TomlScalar.string(line, key: "provider") {
+                    providers[model] = provider
                 }
                 continue
             }
@@ -2539,7 +2751,8 @@ final class KimiCatalog: ObservableObject {
                       displayName: displayNames[$0] ?? $0,
                       efforts: efforts[$0] ?? [],
                       defaultEffort: defaultEfforts[$0],
-                      maxContextSize: contextSizes[$0])
+                      maxContextSize: contextSizes[$0],
+                      provider: providers[$0])
         })
     }
 
@@ -2831,12 +3044,20 @@ enum ContextWindowResolver {
                         numeratorModel: String?,
                         recordedWindow: Int,
                         aliasToId: (String) -> String?,
+                        compactionWindow: (String) -> Int?,
                         binaryWindow: (String) -> Int?,
                         learnedWindow: (String) -> Int?,
                         catalogWindow: (String?) -> Int?) -> Int? {
         func claudeWindow(_ id: String?) -> Int? {
             guard let id, !id.isEmpty else { return nil }
-            // The shipped table first — it names every model the picker
+            // The window claude says it works within first — its
+            // auto-compact window, or the whole window with auto-compact
+            // off (`ClaudeAutoCompact`). Claude compacts at it, and its own
+            // `/context` and status line count against it; divided by the
+            // model's whole window instead, a 1M model reads a third full
+            // the moment claude compacts.
+            if let w = compactionWindow(id), w > 0 { return w }
+            // The shipped table next — it names every model the picker
             // offers and needs no turn to have run. The learned value
             // is what covers the ids it does not carry.
             if let w = binaryWindow(id), w > 0 { return w }
@@ -3252,9 +3473,12 @@ enum ClaudeModelCatalog {
     /// Streamed in chunks with an overlap, never mapped: claude's
     /// updater writes into its versions directory IN PLACE (a version
     /// file can sit empty for hours while its download completes), and a
-    /// mapped page under a writer is a SIGBUS. Each id is searched followed by
-    /// a quote, as the table spells it — `claude-fable-5` alone would
-    /// match inside `claude-fable-5-1`. A dated id (`…-4-5-20251001`)
+    /// mapped page under a writer is a SIGBUS. An id counts where it ENDS:
+    /// no digit and no dash after it — `claude-fable-5` alone would match
+    /// inside `claude-fable-5-1`. What does follow depends on the build: a
+    /// quote in a program that holds its source, the next string in one
+    /// compiled ahead of time, which keeps its strings run together. A
+    /// dated id (`…-4-5-20251001`)
     /// is also tried undated, which is how the table spells those.
     /// Cached by (path, size, mtime): one read per binary.
     nonisolated static func idsNamedByBinary(at path: String,
@@ -3271,14 +3495,27 @@ enum ClaudeModelCatalog {
         var probes: [String: [Data]] = [:]
         var longest = 0
         for id in asked {
-            var spellings = [id + "\""]
+            var spellings = [id]
             let tokens = id.split(separator: "-")
             if let last = tokens.last, last.count == 8, last.allSatisfy(\.isNumber) {
-                spellings.append(tokens.dropLast().joined(separator: "-") + "\"")
+                spellings.append(tokens.dropLast().joined(separator: "-"))
             }
             let datas = spellings.map { Data($0.utf8) }
             probes[id] = datas
-            longest = max(longest, datas.map(\.count).max() ?? 0)
+            // One byte more: what follows an id decides it.
+            longest = max(longest, (datas.map(\.count).max() ?? 0) + 1)
+        }
+        let endsIn: (Data, Data) -> Bool = { id, window in
+            var from = window.startIndex
+            while let hit = window.range(of: id, in: from..<window.endIndex) {
+                if hit.upperBound < window.endIndex {
+                    let next = window[hit.upperBound]
+                    let goesOn = next == UInt8(ascii: "-") || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(next)
+                    if !goesOn { return true }
+                }
+                from = hit.upperBound
+            }
+            return false
         }
         var named: Set<String> = []
         if let handle = FileHandle(forReadingAtPath: path) {
@@ -3290,7 +3527,7 @@ enum ClaudeModelCatalog {
                 var window = carry
                 window.append(chunk)
                 for (id, datas) in probes where !named.contains(id) {
-                    if datas.contains(where: { window.range(of: $0) != nil }) {
+                    if datas.contains(where: { endsIn($0, window) }) {
                         named.insert(id)
                     }
                 }
@@ -3379,7 +3616,10 @@ enum ClaudeModelCatalog {
     // MARK: Baked catalog (the alias table claude resolves through)
 
     /// The model catalog claude ships INSIDE its executable — what
-    /// `--model opus` will run, read off the binary that will run it.
+    /// `--model opus` will run, read off the binary that will run it. A
+    /// claude compiled ahead of time holds no table that can be read and
+    /// states its models instead (`ClaudeStatedModels`): the same catalog,
+    /// with the model its Default row runs.
     ///
     /// This is the authority for a picker row's name. It needs no turn
     /// to have run and no state file to have been written: the instant
@@ -3416,6 +3656,10 @@ enum ClaudeModelCatalog {
         let aliasPerProvider: [String: [String: String]]
         let latestPerFamily: [String: String]
         let best: String?
+        /// What a send naming no model runs when nothing configures one —
+        /// stated by claude for this sign-in, so nil in a table read off
+        /// the program, and the mark of a catalog that was stated.
+        let defaultModel: String?
 
         private let byCatalogId: [String: Entry]
         private let byWireId: [String: Entry]
@@ -3424,7 +3668,8 @@ enum ClaudeModelCatalog {
 
         init(entries: [Entry], aliasDefault: [String: String],
              aliasPerProvider: [String: [String: String]],
-             latestPerFamily: [String: String], best: String?) {
+             latestPerFamily: [String: String], best: String?, defaultModel: String? = nil) {
+            self.defaultModel = defaultModel
             self.entries = entries
             self.aliasDefault = aliasDefault
             self.aliasPerProvider = aliasPerProvider
@@ -3456,12 +3701,13 @@ enum ClaudeModelCatalog {
         }
     }
 
-    private struct CatalogScan {
+    struct CatalogScan {
         let key: String
         let catalog: BinaryCatalog?
     }
-    nonisolated private static let catalogLock = NSLock()
-    nonisolated(unsafe) private static var catalogCache: CatalogScan? = nil
+    /// Written too by `ClaudeStatedModels`, with what claude states.
+    nonisolated static let catalogLock = NSLock()
+    nonisolated(unsafe) static var catalogCache: CatalogScan? = nil
 
     /// The catalog baked into the executable at `path`, or nil when it
     /// carries none (an older binary) or the shape moved.
@@ -4020,12 +4266,17 @@ enum ClaudeModelCatalog {
         }
     }
 
+    /// The model Anthropic has ended fast mode for: the API
+    /// answers a fast request for it with an error, with no fall back to
+    /// standard speed, while claude goes on asking for it.
+    static let fastModeRetired = "opus-4-8"
+
     /// Whether a model takes claude's fast mode, decided the way claude
     /// decides it: the `fast_mode` capability of the catalog entry for a
     /// model the table names, else claude's own fallback for one it does
-    /// not — an Opus 4.8 or Opus 5 id. nil when nothing resolves the
-    /// model (a Default never observed), which the switch reads as
-    /// allowed; claude then reports on it itself.
+    /// not — an Opus 5 id — and never for `fastModeRetired`. nil when
+    /// nothing resolves the model (a Default never observed), which the
+    /// switch reads as allowed; claude then reports on it itself.
     ///
     /// A table that lists `fast_mode` for no model has renamed the flag,
     /// so its lists say nothing either way and the fallback answers —
@@ -4033,13 +4284,14 @@ enum ClaudeModelCatalog {
     nonisolated static func fastModeSupported(forId id: String?,
                                               catalog: BinaryCatalog?) -> Bool? {
         guard let id, !id.isEmpty else { return nil }
+        let bare = ClaudeModelDisplay.splitVariant(id).id.lowercased()
+        if bare.contains(fastModeRetired) { return false }
         if let catalog, catalog.listsCapability("fast_mode"),
            let entry = catalog.entry(forId: id),
            let listed = entry.capabilities {
             return listed.contains { $0.lowercased() == "fast_mode" }
         }
-        let bare = ClaudeModelDisplay.splitVariant(id).id.lowercased()
-        return bare.contains("opus-4-8") || bare.contains("opus-5")
+        return bare.contains("opus-5")
     }
 
     // MARK: The child's environment
@@ -4200,7 +4452,7 @@ enum ClaudeModelCatalog {
     enum AliasSource: Equatable {
         /// `ANTHROPIC_DEFAULT_<FAMILY>_MODEL`, verbatim, as claude takes it.
         case environment
-        /// The catalog baked into the installed binary.
+        /// The installed claude: the catalog in its program, or stated.
         case binary
         /// What a turn under this alias was last observed to run.
         case observed
@@ -4246,9 +4498,10 @@ enum ClaudeModelCatalog {
     /// environment, with `observed` answering the map for an alias.
     ///
     /// The empty alias is claude's Default and is not in the catalog's
-    /// alias table: claude's `best` is one FAMILY per account (fable
-    /// where the account has it, opus otherwise), then that family's
-    /// current resolution. The observed `""` id records the family, so
+    /// alias table. A claude that states its models states this one too.
+    /// For one read off its program, claude's `best` is one FAMILY per
+    /// account (fable where the account has it, opus otherwise), then that
+    /// family's current resolution. The observed `""` id records the family, so
     /// its family is resolved like any alias and the observed id is
     /// what answers when the table cannot — which keeps the Default
     /// row from naming the version a Default send last happened to
@@ -4259,6 +4512,9 @@ enum ClaudeModelCatalog {
         let catalog = installedCatalog()
         let alias = ClaudeModelDisplay.splitVariant(raw).id.lowercased()
         if alias.isEmpty {
+            if let stated = catalog?.defaultModel, !stated.isEmpty {
+                return Resolution(id: stated, source: .binary)
+            }
             guard let recorded = observed(""), !recorded.isEmpty else { return nil }
             if let family = ClaudeModelDisplay.familyAlias(of: recorded),
                let resolved = resolve(alias: family, catalog: catalog,
@@ -4571,19 +4827,33 @@ final class ClaudeCapabilities: ObservableObject {
         }
     }
 
-    /// The binary whose baked catalog the model names are read from,
-    /// published once the pass that read it lands. Nothing draws the
-    /// value; observers re-render on it, which is what moves every row
-    /// from the observed fallback onto the binary's names without a
-    /// scan on the main thread.
+    /// The pass the model names were read in (its `scrapedKey`), published
+    /// once that pass lands. Nothing draws the value; observers re-render
+    /// on it, which is what moves every row from the observed fallback
+    /// onto the installed claude's names without a scan on the main thread.
     @Published private(set) var catalogKey: String? = nil
 
-    /// `ClaudeModelCatalog.binaryKey` of the binary the lists describe.
-    /// A key, not a Bool: the composer appearance that follows an
-    /// update compares two stats and re-scrapes only when the binary
-    /// moved, and a missing binary keys to nothing and is looked for
-    /// again next time.
+    /// What the lists describe: `ClaudeModelCatalog.binaryKey` of the
+    /// binary, then what makes claude's own answer about its models
+    /// another one (`signIn`) and the models it is asked about. A key, not
+    /// a Bool: the composer appearance that follows an update compares two
+    /// stats and re-scrapes only when one of those moved, and a missing
+    /// binary keys to nothing and is looked for again next time.
     private var scrapedKey: String? = nil
+
+    /// Asks the claude at a path for its models — those of its menu and the
+    /// ones named last — and keeps its answer as the catalog of that binary
+    /// (`ClaudeStatedModels.learn`), in the environment it is handed.
+    /// Installed at launch: the headless harnesses compile this file without
+    /// it, and read the table alone.
+    static var askModels: (@Sendable (String, [String: String]?, [String])
+        -> (answered: Bool, catalog: ClaudeModelCatalog.BinaryCatalog?))? = nil
+
+    /// What makes claude's answer about its models another one, in any
+    /// words: who it is signed in as, and what its own settings switch
+    /// (`ClaudeStatedModels.answerKey`). Installed at launch beside
+    /// `askModels`.
+    static var signIn: (() -> String)? = nil
 
     /// The config the "Other models" recompute writes through, set once
     /// at launch. Weak, like `AgentManager`'s.
@@ -4604,26 +4874,34 @@ final class ClaudeCapabilities: ObservableObject {
     /// nothing moved.
     ///
     /// The same detached pass reads the binary's baked catalog
-    /// (`ClaudeModelCatalog.binaryCatalog`), which leaves the table
-    /// cached for every name lookup after it, appends any alias the
-    /// catalog names that `--help` only listed by example, and
+    /// (`ClaudeModelCatalog.binaryCatalog`) — or asks claude for it — which
+    /// leaves the table cached for every name lookup after it, appends any
+    /// alias the catalog names that `--help` only listed by example, and
     /// recomputes "Other models" against the new resolution.
     func ensureLoaded() {
         guard let binary = AgentManager.binaryPath(for: "claude_code"),
-              let key = ClaudeModelCatalog.binaryKey(at: binary),
-              key != scrapedKey else { return }
+              let stamp = ClaudeModelCatalog.binaryKey(at: binary) else { return }
+        // What SipAI offers or has seen run: claude is asked about each.
+        let known = Self.modelAliasFallback + (config?.agentModelObservedIds() ?? []).sorted()
+        let key = ([stamp, Self.signIn?() ?? ""] + known).joined(separator: "|")
+        guard key != scrapedKey else { return }
         scrapedKey = key
         let makeEnvironment = CLIScrapeEnvironment.provider
+        let askModels = Self.askModels
         Task.detached(priority: .utility) {
             // The binary's two tables FIRST, before the spawns. A body
             // pass that asks for a name or a context window before they
             // are cached scans the executable on the calling thread —
             // `cachedBinaryCatalog` refuses to, the window table does not
             // — and the two spawns below take a second or two each.
-            let catalog = ClaudeModelCatalog.binaryCatalog(at: binary)
+            let table = ClaudeModelCatalog.binaryCatalog(at: binary)
             _ = ClaudeModelCatalog.windowTable(at: binary)
             let resumeAt = Self.executable(binary, names: Self.resumeSessionAtFlag)
             let environment = await makeEnvironment?()
+            // No table, or one claude stated for an earlier sign-in.
+            let asks = table == nil || table?.defaultModel != nil
+            let stated = asks ? askModels?(binary, environment, known) : nil
+            let catalog = stated?.catalog ?? table
             let help = Self.helpText(binary: binary, environment: environment)
             let modes = help.isEmpty ? [] : Self.scrapePermissionModes(help)
             let efforts = help.isEmpty ? [] : Self.scrapeEffortLevels(help)
@@ -4648,7 +4926,8 @@ final class ClaudeCapabilities: ObservableObject {
                 // by the same key, so a retry costs one spawn), rather
                 // than leaving the chips on their fallbacks — and the
                 // Chat only row hidden — for the rest of the launch.
-                if help.isEmpty { self.scrapedKey = nil }
+                // So is a claude that did not say which models it has.
+                if help.isEmpty || stated?.answered == false { self.scrapedKey = nil }
                 if chatOnly != self.chatOnlyHelp { self.chatOnlyHelp = chatOnly }
                 if !modes.isEmpty {
                     let ordered = Self.ordered(modes).map(AgentPermissionMode.init)
@@ -5612,8 +5891,9 @@ final class CodexCatalog: ObservableObject {
     @Published private(set) var catalogStamp: CodexCatalogStamp? = nil
 
     /// The feature names the installed `codex features list` prints —
-    /// what `ChatOnlyAvailability` gates the Chat only row on, since
-    /// codex takes an unknown `-c features.*` key silently. Token-free
+    /// what `ChatOnlyAvailability` gates the Chat only row on, since an
+    /// older codex takes an unknown `-c features.*` key silently and a
+    /// newer one refuses the turn over it. Token-free
     /// (no model, no network), read once per BINARY (`featuresKey`, the
     /// same link-plus-target stamp the claude scrape keys on) so an
     /// update is re-read at the next composer appearance. nil until

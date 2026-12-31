@@ -63,6 +63,12 @@ protocol AgentRPCTurn: AnyObject {
     /// was listed under (`BackgroundTaskEntry.id`). False when it could
     /// not be asked.
     func stopBackgroundTask(id: String, peer: JSONRPCLinePeer) async -> Bool
+
+    /// Whether the child starts its background work in process groups of
+    /// its own, which nothing the child is told and no signal to its own
+    /// group reaches: Stop then ends those groups after the child has gone
+    /// (`ChildProcessGroups`).
+    var endsBackgroundGroupsOnStop: Bool { get }
 }
 
 enum AgentRPCTurnDefaults {
@@ -108,6 +114,7 @@ extension AgentRPCTurn {
     /// second prompt while one runs): the message waits for the turn's end.
     func steer(text: String, peer: JSONRPCLinePeer) async -> String? { "" }
     func stopBackgroundTask(id: String, peer: JSONRPCLinePeer) async -> Bool { false }
+    var endsBackgroundGroupsOnStop: Bool { false }
 }
 
 /// What a driver may do to its runner — only while its turn is the
@@ -129,8 +136,9 @@ protocol AgentRPCHost: AnyObject {
     /// so the chips, the clock and the context chip treat them alike.
     func emit(_ events: [StreamEvent])
 
-    /// The state of the connection, in the agent's own words
-    /// ("Reconnecting… 2/5"); nil clears it. Never a transcript row.
+    /// What the turn waits on that is no row of its own, in the agent's own
+    /// words: the connection ("Reconnecting… 2/5"), codex's reviewer
+    /// ("Reviewing approval request"). nil clears it. Never a transcript row.
     func setNotice(_ text: String?)
 
     /// The context chip's numbers, from the agent's own usage report.
@@ -174,8 +182,11 @@ protocol AgentRPCHost: AnyObject {
     func setSteerable(_ on: Bool)
 
     /// The agent took a message steered into the turn (`text`, as it was
-    /// sent): the moment its row belongs in the transcript.
-    func steerTaken(text: String)
+    /// sent): the moment its row belongs in the transcript. `opensTurn`:
+    /// the agent records it as a message of its own rather than inside the
+    /// turn's work, and it is drawn so — as its record is drawn when the
+    /// conversation is opened again.
+    func steerTaken(text: String, opensTurn: Bool)
 
     /// The agent is summarising the conversation, as asked (`/compact`).
     /// The same state a compaction the agent starts by itself shows.
@@ -193,7 +204,7 @@ extension AgentRPCHost {
     func noteTurnFailed(_ message: String) {}
     func setAwaitedBackgroundTasks(_ tasks: [BackgroundTaskEntry]) {}
     func setSteerable(_ on: Bool) {}
-    func steerTaken(text: String) {}
+    func steerTaken(text: String, opensTurn: Bool) {}
     func setCompacting(_ on: Bool) {}
     func noteSpeed(asked: String, served: Bool) {}
 }

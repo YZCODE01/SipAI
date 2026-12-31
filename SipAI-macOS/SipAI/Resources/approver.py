@@ -169,6 +169,15 @@ def _split_session_id(raw: str) -> tuple[str | None, str | None]:
 
 # ── MCP JSON-RPC plumbing ─────────────────────────────────────────────────
 
+def _open_stdio() -> None:
+    """Read and write UTF-8, and live through bytes that are not, whatever
+    locale Claude Code was started with: under a UTF-8 one Python reads
+    strictly, and one malformed byte would end this process — unanswered, and
+    every later approval of the turn with it."""
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8", errors="surrogateescape")
+
+
 def _send(obj: dict) -> None:
     """Write one JSON-RPC message as a single line on stdout."""
     line = json.dumps(obj, ensure_ascii=False)
@@ -520,6 +529,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _open_stdio()
     if "--permission-context" in sys.argv[1:]:
         sys.exit(hook_main())
     if "--elicitation" in sys.argv[1:]:

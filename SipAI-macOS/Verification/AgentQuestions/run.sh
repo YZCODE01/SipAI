@@ -84,7 +84,7 @@ PLIST
 # The cards' shared rules (the keyboard's grid, what a bridge request may
 # carry) live beside the question rules; a checkout older than them has
 # no such file and needs none.
-sources=("$here/Stubs.swift" "$questions" "$bridge" "$src/SipAI/Models/SkillModel.swift")
+sources=("$here/Stubs.swift" "$questions" "$bridge" "$src/SipAI/Models/SkillModel.swift" "$src/SipAI/Models/SkillModel+Antigravity.swift")
 # An MCP server's forms and links are drawn by McpElicitation.swift, which
 # the bridge leans on; a checkout older than them has no such file.
 mcp="$src/SipAI/Models/McpElicitation.swift"
@@ -104,13 +104,19 @@ if ! swiftc -O -o "$out/reader" \
   "$here/../KimiCode/Stubs.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
   "$here/reader/main.swift" 2>"$out/reader-build.log"; then

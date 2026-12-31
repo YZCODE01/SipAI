@@ -37,7 +37,8 @@ func codeOnly(_ text: String) -> String {
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("cxwin-\(UUID().uuidString)", isDirectory: true)
 try! FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 // MARK: - 1. The parsers — codex's arithmetic, over fixtures
 
@@ -287,16 +288,19 @@ let launch = codeOnly(source("SipAI/Models/AgentLaunchOptions.swift"))
 
 check("the chip's hint carries the glyph accessory",
       composer.contains("hintAccessory: contextWindowHelpGlyph"))
-check("the glyph is codex-only and needs a known window",
-      composer.contains("guard isCodex, let window = contextWindowTokens, window > 0 else { return nil }"))
+// Claude Code's chip has a "?" of its own, opening claude's card
+// (Verification/ClaudeContextWindow); kimi's and agy's have none.
+check("the glyph needs a known window, and on a codex session opens codex's topic",
+      composer.contains("guard let window = contextWindowTokens, window > 0,")
+      && composer.contains("let topic: HelpTopic = isCodex ? .codexContextWindow\n                : isClaude ? .claudeContextWindow : nil"))
 check("the glyph opens the Help topic",
-      composer.contains("HelpTopic.codexContextWindow.open()"))
+      composer.contains("topic.open()"))
 check("the bubble is hit-testable only with an accessory",
       composer.contains(".allowsHitTesting(hintAccessory != nil)"))
 check("the bubble is held while the cursor is over it",
       composer.contains("bubbleHovered = inside") && composer.contains("if hovered || bubbleHovered {"))
 check("the glyph folds the bubble BEFORE opening the sheet (no hover-exit arrives under one)",
-      composer.contains("collapse()\n                HelpTopic.codexContextWindow.open()")
+      composer.contains("collapse()\n                topic.open()")
       && composer.contains("hintAccessory(collapseHint)"))
 check("a write during an in-flight harvest is re-read when that harvest lands",
       launch.contains("if loading {\n            pendingReload = true")

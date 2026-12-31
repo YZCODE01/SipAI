@@ -75,6 +75,15 @@ if let probeMode = env["SIPAI_CHATONLY_SCRAPE_PROBE"] {
 
 // MARK: - Helpers
 
+/// This run's folder in the temp folder, where every other is made. Removed
+/// at exit: `exit` runs no `defer`, and a tool still shutting down can write
+/// back a folder a section has already removed.
+let runFolder = URL(fileURLWithPath: NSTemporaryDirectory())
+    .appendingPathComponent("sipai-chatonly-\(UUID().uuidString.prefix(8))", isDirectory: true)
+try? FileManager.default.createDirectory(at: runFolder, withIntermediateDirectories: true)
+atexit { try? FileManager.default.removeItem(at: runFolder) }
+SipaiPaths.dataDir = runFolder.appendingPathComponent("data", isDirectory: true)
+
 func real(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
 
 func lines(of url: URL) -> [String] {
@@ -129,9 +138,10 @@ final class FakeServer {
     private let process: Process
     private var counter = 0
 
-    init?(script: [String: Any]? = nil, anthropicScript: [String: Any]? = nil, chatDelay: Double = 0,
-          think: Bool = false) {
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+    init?(script: [String: Any]? = nil, anthropicScript: [String: Any]? = nil,
+          chatScript: [[String: Any]]? = nil, chatDelay: Double = 0, think: Bool = false,
+          responsesScript: [[String: Any]]? = nil) {
+        let dir = runFolder
             .appendingPathComponent("sipai-chatonly-fake-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         recordDir = dir.appendingPathComponent("rec", isDirectory: true)
@@ -145,6 +155,16 @@ final class FakeServer {
             let file = dir.appendingPathComponent("anthropic-script.json")
             try? JSONSerialization.data(withJSONObject: anthropicScript).write(to: file)
             args += ["--anthropic-script", file.path]
+        }
+        if let chatScript {
+            let file = dir.appendingPathComponent("chat-script.json")
+            try? JSONSerialization.data(withJSONObject: chatScript).write(to: file)
+            args += ["--chat-script", file.path]
+        }
+        if let responsesScript {
+            let file = dir.appendingPathComponent("responses-script.json")
+            try? JSONSerialization.data(withJSONObject: responsesScript).write(to: file)
+            args += ["--responses-script", file.path]
         }
         if chatDelay > 0 { args += ["--chat-delay", String(chatDelay)] }
         if think { args.append("--think") }
@@ -426,6 +446,8 @@ check("codex: web search stays on, LIVE — a TOP-LEVEL key, never tools.web_sea
       cValues(codexResumed).contains("web_search=\"live\"") && !cValues(codexResumed).contains { $0.hasPrefix("tools.web_search") })
 check("codex: `flags(for:)` drops the sandbox preset under Chat only",
       { var o = chat; o.permissionMode = "full-access"; return !o.flags(for: "codex").contains("--dangerously-bypass-approvals-and-sandbox") }())
+check("codex: the key that would take a GPT-6 model's subagent tools away is never sent — codex keeps it for the whole session (section (k))",
+      !(codexFirst + codexResumed).contains { $0.contains("agents.enabled") || $0.contains("subagents") })
 check("codex: nothing on a Default turn", ChatOnlyArgv.codex(options: plain, bornPlain: true, personaFile: "/x").isEmpty)
 check("kimi: argv unchanged (the shape is the file and the server)",
       ChatOnlyArgv.kimi(options: chat).isEmpty && chat.flags(for: "kimi").isEmpty)
@@ -478,13 +500,38 @@ if let kept = keepRequest(sampleRequest, as: "self-test") {
 // ====================================================================
 print("2. CODEX over the fake Responses provider (throwaway CODEX_HOME)")
 
-func codexHome(port: Int) -> URL {
-    let home = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("sipai-chatonly-codex-\(UUID().uuidString.prefix(8))", isDirectory: true)
-    try? fm.createDirectory(at: home, withIntermediateDirectories: true)
+/// The installed codex's version.
+let installedCodex: String? = binary("codex").flatMap {
+    run($0, ["--version"]).out.split(whereSeparator: \.isWhitespace).last.map(String.init)
+}
+
+/// The tools a request offers by name, wherever codex puts them: the
+/// request's `tools`, and the `additional_tools` item of its `input` a
+/// newer model takes them from — there under the group each belongs to.
+/// For a thread's FIRST request: a later one also holds the earlier turns'
+/// items, and codex then sends only what changed (a later item, and a
+/// message naming what is "no longer available"), so every item read
+/// together says what the thread was ever offered, not what this turn is.
+/// A later turn is judged by what codex runs (`startsAgent`, below).
+func offeredTools(codexBody b: [String: Any]) -> [String] {
+    let grouped = ((b["input"] as? [[String: Any]]) ?? []).filter { $0["type"] as? String == "additional_tools" }
+        .flatMap { ($0["tools"] as? [[String: Any]]) ?? [] }
+        .flatMap { group -> [String] in
+            let name = (group["name"] as? String) ?? (group["type"] as? String) ?? "?"
+            guard let inner = group["tools"] as? [[String: Any]] else { return [name] }
+            return inner.map { "\(name).\(($0["name"] as? String) ?? "?")" }
+        }
+    return toolNames(codexBody: b) + grouped
+}
+
+/// Write `home`'s config: the stand-in at `port` as its provider, and
+/// `model`, or none for codex's own default. Written again over a home
+/// that holds a thread, it has that thread's next turn answered by another
+/// stand-in — one scripted for that turn alone.
+func pointCodexHome(_ home: URL, port: Int, model: String?) {
     let config = """
     model_provider = "fake"
-    model = "gpt-5.5"
+    \(model.map { "model = \"\($0)\"" } ?? "")
 
     [model_providers.fake]
     name = "fake"
@@ -493,6 +540,14 @@ func codexHome(port: Int) -> URL {
 
     """
     try? config.write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+}
+
+/// A home whose config names `model`, or none: codex's own default.
+func codexHome(port: Int, model: String? = "gpt-5.5") -> URL {
+    let home = runFolder
+        .appendingPathComponent("sipai-chatonly-codex-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try? fm.createDirectory(at: home, withIntermediateDirectories: true)
+    pointCodexHome(home, port: port, model: model)
     return home
 }
 
@@ -540,16 +595,25 @@ if let codex = binary("codex"), let server = FakeServer() {
           firstTools == ["apply_patch"], firstTools.joined(separator: ","))
     check("first turn: the hosted web search rides along, live (one {type: web_search, external_web_access: true})",
           liveWebSearch(codexBody: firstBody), String(describing: hostedTools(codexBody: firstBody)))
-    // Codex ignores a `-c` key it does not know — and newer codex SAYS
-    // so, as an `item.completed` error item ("Codex is ignoring N
-    // unrecognized configuration settings…", each key named). A key of
-    // OURS in that list is a switch codex renamed: the tool it was
-    // meant to turn off is back on, under a chip saying Chat only. An
-    // older codex prints nothing either way, and this passes vacuously.
-    check("first turn: codex recognises every Chat only switch (no 'unrecognized configuration settings' warning)",
-          !first.out.lowercased().contains("unrecognized configuration settings"),
-          first.out.components(separatedBy: "\n").first { $0.lowercased().contains("unrecognized") }
-              .map { String($0.prefix(240)) } ?? "")
+    // A switch codex does not know is no switch. An older codex names such
+    // a key in a warning item and runs on; one from 0.175 refuses the turn,
+    // and takes a feature's key from a fixed list whether or not it still
+    // has the feature. So its own list of features is asked: a name of OURS
+    // missing from it is a switch codex renamed, and the tool it was meant
+    // to turn off is back on under a chip saying Chat only.
+    let listing = run(codex, ["features", "list"], environment: e).out
+    let stages = Dictionary(listing.split(separator: "\n").compactMap { line -> (String, String)? in
+        let words = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+        guard words.count >= 3, let name = words.first else { return nil }
+        return (name, words.dropFirst().dropLast().joined(separator: " "))
+    }, uniquingKeysWith: { a, _ in a })
+    let switched = expectedSwitches.filter { $0.hasPrefix("features.") }
+        .map { String($0.dropFirst("features.".count).prefix { $0 != "=" }) }
+    check("first turn: codex recognises every Chat only switch (its own list has each feature, and no 'unrecognized configuration settings' warning)",
+          !stages.isEmpty && switched.allSatisfy { stages[$0] != nil }
+            && !first.out.lowercased().contains("unrecognized configuration settings"),
+          "not listed: \(switched.filter { stages[$0] == nil })")
+    note("features this codex has since removed, whose switch does nothing: \(switched.filter { stages[$0] == "removed" })")
     let firstInstructions = instructions(codexBody: firstBody)
     check("first turn: the instructions are codex's own (≥ 20,000 chars) — born plain",
           firstInstructions.text.count >= 20_000,
@@ -603,21 +667,216 @@ if let codex = binary("codex"), let server = FakeServer() {
           !ChatOnlyArgv.codex(options: chat, bornPlain: false, personaFile: personaFile.path)
             .contains { $0.contains("model_instructions_file") })
 
-    // (g, §7.7) Unknown `-c` keys never fail the turn — the reason the gate
-    // is POSITIVE. An older codex ignored them in silence; a newer one
-    // still ignores them and runs the turn, but emits a warning item
-    // naming each key. Either way "no refusal" proves nothing about
-    // whether a switch took, so the row is offered only where the
-    // installed codex NAMES the features it switches off.
+    // (g) An unknown `-c` key: an older codex ignores it and runs the turn,
+    // one from 0.175 refuses the turn before it starts. Either way the
+    // row is offered only where the installed codex NAMES the features it
+    // switches off, and every key SipAI sends must be one codex takes —
+    // each turn above is the check of that.
     server.clear()
     let unknown = run(codex, base + ["-c", "features.no_such=false", "-c", "no_such_top=1", "-c", "tools.x.enabled=false", "one"],
                       cwd: cwd, environment: e)
-    check("unknown -c keys: codex runs the turn anyway (exit 0, a thread) — no refusal to lean on",
-          unknown.status == 0 && threadId(unknown.out) != nil,
-          String(unknown.out.prefix(200)))
-    note("this codex " + (unknown.out.lowercased().contains("unrecognized configuration settings")
-        ? "WARNS about unknown -c keys (an item.completed error item) and still runs the turn"
-        : "ignores unknown -c keys in silence"))
+    if ChatOnlyAvailability.versionAtLeast(installedCodex, "0.175.0") {
+        check("an unknown -c key fails the turn before anything is sent, naming the key — so a switch codex does not take would stop every Chat only message",
+              unknown.status != 0 && unknown.out.contains("features.no_such") && server.requests().isEmpty,
+              String(unknown.out.prefix(200)))
+    } else {
+        check("unknown -c keys: codex runs the turn anyway (exit 0, a thread) — no refusal to lean on",
+              unknown.status == 0 && threadId(unknown.out) != nil, String(unknown.out.prefix(200)))
+    }
+
+    // (i) Codex's own default model. A newer one brings its own version of
+    // the subagent tools, which the feature switch leaves in place (section
+    // (k) holds why nothing else is sent), and takes every other tool
+    // inside a script tool, `exec`.
+    let defaultHome = codexHome(port: server.port, model: nil)
+    let de = ["CODEX_HOME": defaultHome.path]
+    func isSubagentTool(_ name: String) -> Bool {
+        name.hasPrefix("collaboration.") || name.hasSuffix("spawn_agent") || name.hasSuffix("list_agent_models")
+    }
+    let chatArgs = ChatOnlyArgv.codex(options: chat, bornPlain: false, personaFile: personaFile.path)
+    server.clear()
+    let onDefault = run(codex, base + chatArgs + ["one word"], cwd: cwd, environment: de)
+    let defaultBody = server.body(server.newest())
+    let defaultModel = (defaultBody["model"] as? String) ?? "?"
+    let defaultTools = offeredTools(codexBody: defaultBody)
+    check("codex's own default model (\(defaultModel)): no command, no file to read in a Chat only message",
+          onDefault.status == 0 && !defaultTools.isEmpty
+            && !defaultTools.contains {
+                $0.hasSuffix("exec_command") || $0.hasSuffix("write_stdin")
+                    || $0.hasSuffix("view_image") || $0.contains("computer")
+            }, defaultTools.joined(separator: ","))
+    let ownSubagentTools = defaultTools.filter(isSubagentTool)
+    note(ownSubagentTools.isEmpty ? "\(defaultModel) brings no subagent tools of its own"
+                                  : "\(defaultModel) keeps its own subagent tools: \(ownSubagentTools.joined(separator: ", "))")
+    // …and what its script tool reaches: nothing that reads a file or runs
+    // a command, and the one tool that edits is refused.
+    if defaultTools.contains(where: { $0 == "exec" || $0.hasSuffix(".exec") }) {
+        func scripted(_ input: String) -> (out: String, cwd: URL)? {
+            let call: [String: Any] = ["type": "custom_tool_call", "name": "exec", "call_id": "call_harness_2", "id": "ctc_harness_2",
+                                       "input": input]
+            guard let fake = FakeServer(script: call) else { return nil }
+            defer { fake.stop() }
+            let home = codexHome(port: fake.port, model: nil)
+            defer { try? fm.removeItem(at: home) }
+            let folder = runFolder.appendingPathComponent("sipai-chatonly-exec-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            _ = run(codex, base + chatArgs + ["go"], cwd: folder, environment: ["CODEX_HOME": home.path])
+            let outputs = fake.requests().flatMap { (fake.body($0)["input"] as? [[String: Any]]) ?? [] }
+                .filter { $0["type"] as? String == "custom_tool_call_output" }
+            let text = outputs.last.map { output -> String in
+                (output["output"] as? String)
+                    ?? ((output["output"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+            }
+            return (text ?? "", folder)
+        }
+        let known: Set<String> = ["apply_patch", "clock__curr_time", "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource"]
+        let listed = scripted("text('NAMES ' + JSON.stringify(ALL_TOOLS.map(t => t.name)))")
+        let names = (listed?.out.range(of: "NAMES ").map { String(listed?.out[$0.upperBound...] ?? "") })
+            .flatMap { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String] } ?? []
+        check("…its script tool reaches an edit, a clock and the user's own MCP resources, and nothing else (a tool codex adds there fails HERE)",
+              !names.isEmpty && Set(names).isSubset(of: known), names.isEmpty ? String((listed?.out ?? "").prefix(200)) : names.joined(separator: ","))
+        let wrote = scripted("try { text(await tools.apply_patch('*** Begin Patch\\n*** Add File: from-exec.txt\\n+hi\\n*** End Patch\\n')) } catch (e) { text('REFUSED ' + e) }")
+        check("…and the edit is refused, with nothing written",
+              (wrote?.out ?? "").contains("rejected")
+                && wrote.map { !fm.fileExists(atPath: $0.cwd.appendingPathComponent("from-exec.txt").path) } == true,
+              String((wrote?.out ?? "").prefix(200)))
+        for folder in [listed?.cwd, wrote?.cwd].compactMap({ $0 }) { try? fm.removeItem(at: folder) }
+    } else {
+        note("\(defaultModel) has no script tool")
+    }
+    try? fm.removeItem(at: defaultHome)
+
+    // (k) The subagent tools a newer model brings stay in Chat only, for
+    // what taking them away would cost: codex keeps that choice for the
+    // THREAD, so one Chat only message would leave every later agent turn of
+    // the session without subagents, in codex's own terminal too. Judged by
+    // what codex RUNS — the stand-in asks to start an agent, as a model
+    // offered the tools could. And what an agent started by a Chat only
+    // message can do is what the message can: no command, nothing that reads
+    // a file, its edits refused.
+    if !ownSubagentTools.isEmpty {
+        let spawn: [String: Any] = [
+            "type": "function_call", "namespace": "collaboration", "name": "spawn_agent", "call_id": "call_harness_3",
+            "arguments": "{\"task_name\":\"sub_one\",\"message\":\"say ok\",\"fork_turns\":\"none\"}",
+        ]
+        /// A thread begun by an ordinary message on codex's own default
+        /// model, in a home of its own.
+        func agentThread() -> (home: URL, folder: URL, id: String)? {
+            let home = codexHome(port: server.port, model: nil)
+            let folder = home.appendingPathComponent("cwd", isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let born = run(codex, base + ["one"], cwd: folder, environment: ["CODEX_HOME": home.path])
+            guard let id = threadId(born.out) else { return nil }
+            return (home, folder, id)
+        }
+        /// A resumed turn on `thread`, answered by `fake`.
+        func resume(_ thread: (home: URL, folder: URL, id: String), _ switches: [String], by fake: FakeServer) {
+            pointCodexHome(thread.home, port: fake.port, model: nil)
+            _ = run(codex, ["exec", "resume", "--json", "--skip-git-repo-check"] + switches + [thread.id, "go"],
+                    cwd: thread.folder, environment: ["CODEX_HOME": thread.home.path])
+        }
+        /// Whether a resumed turn whose model asks to start an agent starts
+        /// one — codex answers the call with the new agent's task name — or
+        /// nil when codex answered no call at all.
+        func startsAgent(_ thread: (home: URL, folder: URL, id: String), _ switches: [String]) -> Bool? {
+            guard let asking = FakeServer(script: spawn) else { return nil }
+            defer { asking.stop() }
+            resume(thread, switches, by: asking)
+            let answers = asking.requests().flatMap { (asking.body($0)["input"] as? [[String: Any]]) ?? [] }
+                .filter { $0["type"] as? String == "function_call_output" }
+                .map { ($0["output"] as? String) ?? String(describing: $0["output"] ?? "") }
+            return answers.isEmpty ? nil : answers.contains { $0.contains("task_name") }
+        }
+        let inChatOnly = ChatOnlyArgv.codex(options: chat, bornPlain: true, personaFile: personaFile.path)
+        if let thread = agentThread(), let switched = agentThread() {
+            resume(thread, inChatOnly, by: server)
+            let after = startsAgent(thread, [])
+            check("after a Chat only message the session's next agent turn can still start an agent",
+                  after == true, after == true ? "" : after == nil ? "codex answered no call" : "the call is refused")
+            // The tripwire for the day the switch can be used.
+            if ChatOnlyAvailability.versionAtLeast(installedCodex, "0.175.0") {
+                resume(switched, inChatOnly + ["-c", "agents.enabled=false"], by: server)
+                let without = startsAgent(switched, [])
+                check("…where agents.enabled=false on that message would have left it none (a codex that no longer keeps the choice fails HERE: the switch can then ride a Chat only message)",
+                      without == false, without == false ? "" : without == nil ? "codex answered no call" : "the agent started")
+            }
+            for home in [thread.home, switched.home] { try? fm.removeItem(at: home) }
+        } else {
+            check("a thread on codex's own default model, to resume", false)
+        }
+        // The agent's own turn: its one user message is codex's account of
+        // its surroundings, which is what its script is keyed on.
+        let reach = "text('NAMES ' + JSON.stringify(ALL_TOOLS.map(t => t.name))); "
+            + "try { text(await tools.apply_patch('*** Begin Patch\\n*** Add File: from-agent.txt\\n+hi\\n*** End Patch\\n')) } "
+            + "catch (e) { text('REFUSED ' + e) }"
+        let turns: [[String: Any]] = [
+            ["marker": "START-ONE", "steps": [
+                ["function_call": ["namespace": "collaboration", "name": "spawn_agent",
+                                   "arguments": ["task_name": "sub_one", "message": "go", "fork_turns": "none"]]],
+                ["function_call": ["namespace": "collaboration", "name": "wait_agent", "arguments": ["timeout_ms": 20_000]]],
+                ["text": "done"],
+            ]],
+            ["marker": "<environment_context>", "steps": [["custom_tool_call": ["name": "exec", "input": reach]], ["text": "ok"]]],
+        ]
+        if let acting = FakeServer(responsesScript: turns) {
+            let home = codexHome(port: acting.port, model: nil)
+            let folder = home.appendingPathComponent("cwd", isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            _ = run(codex, base + chatArgs + ["START-ONE go"], cwd: folder, environment: ["CODEX_HOME": home.path])
+            let answers = acting.requests().flatMap { (acting.body($0)["input"] as? [[String: Any]]) ?? [] }
+                .filter { $0["type"] as? String == "custom_tool_call_output" }
+                .map { output -> String in
+                    (output["output"] as? String)
+                        ?? ((output["output"] as? [[String: Any]]) ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
+                }
+            let said = answers.first { $0.contains("NAMES ") } ?? ""
+            check("an agent a Chat only message starts has no command and nothing that reads a file, and its edit is refused",
+                  !said.isEmpty && !["exec_command", "write_stdin", "view_image"].contains { said.contains("\"\($0)\"") }
+                    && said.contains("rejected") && !fm.fileExists(atPath: folder.appendingPathComponent("from-agent.txt").path),
+                  said.isEmpty ? "the agent never ran its script" : String(said.prefix(300)))
+            acting.stop()
+            try? fm.removeItem(at: home)
+        }
+    }
+
+    // (j) A resumed thread keeps the model and the effort its last turn ran
+    // unless the command names others (from 0.178; an older codex went back
+    // to the config's): what the chips show on Default is named.
+    let firstRun = run(codex, base + ["-m", defaultModel, "-c", "model_reasoning_effort=high", "one"], cwd: cwd, environment: e)
+    if let tid = threadId(firstRun.out), defaultModel != "gpt-5.5" {
+        func resumed(_ named: AgentLaunchOptions) -> String {
+            server.clear()
+            _ = run(codex, ["exec", "resume", "--json", "--skip-git-repo-check"] + named.flags(for: "codex")
+                    + ChatOnlyArgv.codex(options: named, bornPlain: true, personaFile: personaFile.path)
+                    + [tid, "again"], cwd: cwd, environment: e)
+            // The turn's own request is the last: codex first has the old
+            // model sum the conversation up when the two differ.
+            let body = server.body(server.newest())
+            return "\((body["model"] as? String) ?? "-")/\(((body["reasoning"] as? [String: Any])?["effort"] as? String) ?? "-")"
+        }
+        let unnamed = resumed(chat)
+        note("control: a resumed Chat only message that names nothing runs \(unnamed) — the thread's last turn ran \(defaultModel)/high, the config names gpt-5.5")
+        var named = chat
+        named.model = "gpt-5.5"
+        named.effort = "low"
+        let ran = resumed(named)
+        check("a resumed Chat only message runs the model and the effort it names, whatever the thread's last turn ran",
+              ran == "gpt-5.5/low", ran)
+    } else {
+        skip("a resumed thread's model", "codex's own default model is the config's")
+    }
+    // In the tool's own folder alone: another account's has a config of its
+    // own, which the catalog does not read. Named from this one, a model
+    // that differs is a switch — codex has the old model sum the
+    // conversation up first, as above — at every move between Chat only and
+    // another mode, whose turns run what codex answers for their own folder.
+    check("runner: a resumed codex exec names the model and the effort the chips show on Default, in the tool's own folder alone",
+          source("SipAI/Models/AgentRunner.swift").contains("let stated = resuming && home.isOwn ? CodexCatalog.shared.stating(options, folder: cwd.path) : options\n        args.append(contentsOf: stated.flags(for: agentKey))")
+            && source("SipAI/Models/CodexCatalog+Stated.swift").contains("folderModel: turnDefaultModel(forFolder: folder),"))
+    check("…and never the effort that keeps a task going by itself on a Chat only message, whoever named it: left off the command, codex would repeat the thread's last",
+          source("SipAI/Models/CodexCatalog+Stated.swift").contains("func asked(_ level: String?) -> String? { options.chatOnly && level == \"persistent\" ? nil : level }")
+            && source("SipAI/Models/CodexCatalog+Stated.swift").contains("model: options.model, effort: asked(options.effort),")
+            && source("SipAI/Models/CodexCatalog+Stated.swift").contains("folderEffort: asked(configuredEffort(forFolder: folder)),"))
     server.stop()
 
     // (b) apply_patch under read-only/never is REFUSED and writes nothing.
@@ -756,7 +1015,7 @@ func initTools(_ out: String) -> [String]? {
 }
 
 if let claude = binary("claude_code"), let server = FakeServer() {
-    let home = URL(fileURLWithPath: NSTemporaryDirectory())
+    let home = runFolder
         .appendingPathComponent("sipai-chatonly-claude-\(UUID().uuidString.prefix(8))", isDirectory: true)
     let cfg = home.appendingPathComponent("cfg", isDirectory: true)
     let cwd = home.appendingPathComponent("cwd", isDirectory: true)
@@ -934,13 +1193,13 @@ check("kimi from \(KimiWebTurn.Binding.atCreationFloor) binds a new session at c
       && KimiWebTurn.Binding.of(kimiVersion: "2.7.0") == .atCreation
       && KimiWebTurn.Binding.of(kimiVersion: "2.5.2") == .onFirstPrompt
       && KimiWebTurn.Binding.of(kimiVersion: nil) == .onFirstPrompt)
-let bodiesCwd = URL(fileURLWithPath: NSTemporaryDirectory())
+let bodiesCwd = runFolder
 let createdBound = KimiWebTurn.createSessionBody(cwd: bodiesCwd, model: "m", binding: .atCreation)
 let promptedBound = KimiWebTurn.promptBody(text: "t", model: "m", disabledTools: ["Bash"], binding: .atCreation)
-check("…bound at creation: agent_config carries the profile and the model, and the prompt names neither, nor any tool",
+check("…bound at creation: agent_config carries the profile and the model, and the prompt names neither, only the tools to switch off",
       (createdBound["agent_config"] as? [String: String]) == ["profile": KimiWebTurn.profileName, "model": "m"]
-      && promptedBound["profile"] == nil && promptedBound["model"] == nil && promptedBound["disabled_tools"] == nil
-      && promptedBound["content"] != nil)
+      && promptedBound["profile"] == nil && promptedBound["model"] == nil
+      && (promptedBound["disabled_tools"] as? [String]) == ["Bash"] && promptedBound["content"] != nil)
 let createdUnbound = KimiWebTurn.createSessionBody(cwd: bodiesCwd, model: "m", binding: .onFirstPrompt)
 let promptedUnbound = KimiWebTurn.promptBody(text: "t", model: "m", disabledTools: ["Bash"], binding: .onFirstPrompt)
 check("…bound on the first prompt: no agent_config, and the prompt carries the profile and the model",
@@ -950,7 +1209,7 @@ check("…bound on the first prompt: no agent_config, and the prompt carries the
       && (promptedUnbound["disabled_tools"] as? [String]) == ["Bash"])
 
 func kimiHome(port: Int) -> URL {
-    let home = URL(fileURLWithPath: NSTemporaryDirectory())
+    let home = runFolder
         .appendingPathComponent("sipai-chatonly-kimi-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try? fm.createDirectory(at: home, withIntermediateDirectories: true)
     let config = """
@@ -1014,28 +1273,165 @@ func kimiSessionDir(home: URL, id: String) -> URL? {
 
 /// A new session's first prompt goes to the server the runner sends it to
 /// (`AgentRunner.runKimiWebTurn`): on a kimi that binds at creation the
-/// session the server made is closed, its policy file written, and a fresh
-/// server opens it — kimi applies the file when it opens the session, and
-/// not a prompt's own list to that prompt's turn. The same server on a
-/// kimi that binds on the first prompt; nil when the reopening failed.
-func serverForFirstPrompt(_ server: KimiWebServerCall.Session, kimi: String, home: URL, cwd: URL,
-                          sessionId: String, disabled: [String],
+/// session the server made is closed and a fresh server opens it — kimi
+/// takes the tools a session offers when it opens it, and may keep that
+/// list for good. The same server on a kimi that binds on the first
+/// prompt; nil when the reopening failed.
+func serverForFirstPrompt(_ server: KimiWebServerCall.Session, kimi: String, cwd: URL,
                           binding: KimiWebTurn.Binding) async -> KimiWebServerCall.Session? {
     guard binding == .atCreation else { return server }
     await server.shutdown()
-    guard let dir = kimiSessionDir(home: home, id: sessionId),
-          (try? KimiToolPolicy.write(names: disabled, to: KimiToolPolicy.disabledFile(sessionDir: dir))) != nil,
-          case .started(let reopened) = await KimiWebServerCall.Session.start(binary: kimi, scratchDirectory: cwd)
+    guard case .started(let reopened) = await KimiWebServerCall.Session.start(binary: kimi, scratchDirectory: cwd)
     else { return nil }
     return reopened
 }
 
-if let kimi = binary("kimi"), let server = FakeServer() {
+/// One scripted turn: on a message holding `marker` the model calls `tool`
+/// once, then answers in words. What a Chat only turn may do is what
+/// RUNS, not what its request lists: a kimi from 2.9 lists every tool a
+/// session started with and refuses the call.
+func kimiCall(_ marker: String, _ tool: String, _ arguments: [String: Any]) -> [String: Any] {
+    ["marker": marker, "steps": [["tool_calls": [["id": "call_\(marker)", "name": tool, "arguments": arguments]]],
+                                 ["text": "done"]]]
+}
+/// …the command a marker's Bash call runs, leaving a file named for it.
+func kimiWrites(_ marker: String) -> [String: Any] {
+    kimiCall(marker, "Bash", ["command": "echo ran > \(marker).txt"])
+}
+/// The results of a print-mode turn's tool calls, as kimi prints them.
+func kimiToolResults(_ out: String) -> [String] {
+    out.split(separator: "\n").map { object(String($0)) }.filter { $0["role"] as? String == "tool" }
+        .map { $0["content"] as? String ?? String(describing: $0["content"] ?? "") }
+}
+func kimiRefused(_ out: String) -> Bool {
+    let results = kimiToolResults(out)
+    return !results.isEmpty && results.allSatisfy { $0.contains("is disabled by the active tool policy") }
+}
+/// The names of a wire's newest record of `type` (`tools.settled`, …).
+func kimiRecordedTools(_ wire: URL, type: String) -> [String]? {
+    lines(of: wire).last { $0.hasPrefix("{\"type\":\"\(type)\"") }
+        .map { ((object($0)["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String } }
+}
+
+// MARK: the rules, over records in kimi's own shape
+
+do {
+    let dir = runFolder.appendingPathComponent("sipai-chatonly-settled-\(UUID().uuidString.prefix(8))", isDirectory: true)
+    try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    func tool(_ name: String, _ more: String = "") -> String {
+        "{\"name\":\"\(name)\",\"description\":\"About \(name) \u{201C}quoted\u{201D} /a/path\",\"parameters\":{\"type\":\"object\",\"properties\":{}}\(more)}"
+    }
+    let initial = "{\"type\":\"tool_select.initialized\",\"agentId\":\"main\",\"tools\":["
+        + [tool("Bash", ",\"source\":\"builtin\",\"origin\":\"initial\""), tool("FetchURL", ",\"source\":\"builtin\""),
+           tool("mcp__notes__write_note", ",\"source\":\"mcp\",\"disclosure\":\"deferred\"")].joined(separator: ",")
+        + "],\"time\":1}"
+    let narrow = "{\"type\":\"tools.settled\",\"agentId\":\"main\",\"tools\":[\(tool("FetchURL"))],\"time\":2}"
+    let whole = "{\"type\":\"tools.settled\",\"agentId\":\"main\",\"tools\":[\(tool("Bash")),\(tool("FetchURL"))],\"time\":3}"
+    let quoting = #"{"type":"context.append_message","agentId":"main","message":{"role":"user","content":"{\"type\":\"tools.settled\",\"tools\":[]}"},"time":4}"#
+    func wire(_ name: String, _ records: [String], ending: String = "\n") -> URL {
+        let url = dir.appendingPathComponent(name)
+        try? (records.joined(separator: "\n") + ending).write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+    let broken = wire("broken.jsonl", [initial, narrow, quoting])
+    let gave = KimiSettledTools.giveBack(wire: broken, now: Date(timeIntervalSince1970: 5))
+    let after = lines(of: broken)
+    check("a session whose list of tools was made with them switched off is given the ones it started with: one record more, kimi's own",
+          gave && after.count == 4 && Array(after.prefix(3)) == [initial, narrow, quoting]
+            && kimiRecordedTools(broken, type: "tools.settled") == ["Bash", "FetchURL", "mcp__notes__write_note"],
+          after.last ?? "")
+    let given = object(after.last ?? "")
+    let entries = (given["tools"] as? [[String: Any]]) ?? []
+    check("…each tool with the name, the description and the parameters kimi recorded, a tool loaded by name still marked so, and nothing else",
+          (after.last ?? "").hasPrefix("{\"type\":\"tools.settled\",\"agentId\":\"main\",\"tools\":[")
+            && (given["time"] as? NSNumber)?.int64Value == 5000
+            && entries.map { $0.keys.sorted() } == [["description", "name", "parameters"], ["description", "name", "parameters"],
+                                                    ["deferred", "description", "name", "parameters"]]
+            && entries.first?["description"] as? String == "About Bash \u{201C}quoted\u{201D} /a/path",
+          String(describing: entries))
+    check("…once: the next look finds the list whole", !KimiSettledTools.giveBack(wire: broken) && lines(of: broken).count == 4)
+    let cut = wire("cut.jsonl", [initial, narrow, "{\"type\":\"turn.pro"], ending: "")
+    check("…on a line of its own when the record was cut off mid-line",
+          KimiSettledTools.giveBack(wire: cut) && lines(of: cut).count == 4 && lines(of: cut)[2] == "{\"type\":\"turn.pro")
+    // Kimi's own undo cuts the record back to an earlier turn, and a list
+    // appended after that turn goes with what it cuts: the list made with the
+    // tools off is the newest again, though not the last in the file.
+    let undo = [#"{"type":"agent.switched","agentId":"main","branch":"b1","reason":"undo","base":{"branch":"main","line":2},"turns":1,"legacyUndoLine":5,"time":6}"#,
+                #"{"type":"context.undo","agentId":"main","count":1,"time":6}"#,
+                #"{"type":"context.undone","agentId":"main","turns":1,"fromTurnId":1,"time":6}"#]
+    let undone = wire("undone.jsonl", [initial, narrow, whole] + undo)
+    check("…and once more after kimi's own undo, which can take a list given back with the turns it cuts",
+          KimiSettledTools.giveBack(wire: undone) && lines(of: undone).count == 7
+            && kimiRecordedTools(undone, type: "tools.settled") == ["Bash", "FetchURL", "mcp__notes__write_note"],
+          lines(of: undone).last ?? "")
+    check("…once for that undo: the next look finds the list after it", !KimiSettledTools.giveBack(wire: undone) && lines(of: undone).count == 7)
+    for (what, records) in [
+        ("a list made with the tools on", [initial, whole]), ("a short list made whole since", [initial, narrow, whole]),
+        ("an undo in a session whose list was never short", [initial, whole] + undo),
+        ("no list yet (an older kimi's session)", [initial, quoting]), ("no record of the tools it started with", [narrow]),
+        ("a session that started with the web lookups alone", [initial.replacingOccurrences(of: "\(tool("Bash", ",\"source\":\"builtin\",\"origin\":\"initial\"")),", with: "")
+            .replacingOccurrences(of: ",\(tool("mcp__notes__write_note", ",\"source\":\"mcp\",\"disclosure\":\"deferred\""))", with: ""), narrow]),
+        ("a tool in a shape SipAI does not know", [initial.replacingOccurrences(of: "\"description\":\"About Bash", with: "\"about\":\"About Bash"), narrow]),
+    ] {
+        let url = wire("untouched.jsonl", records)
+        check("…and nothing is written for \(what)", !KimiSettledTools.giveBack(wire: url) && lines(of: url) == records)
+    }
+    check("names(fromWire:) skips a Chat only turn's own short snapshot for the last ORDINARY turn's",
+          KimiToolPolicy.names(fromWire: wire("snapshots.jsonl", [
+              #"{"type":"llm.tools_snapshot","agentId":"main","tools":[{"name":"Bash"},{"name":"Zeta"}]}"#,
+              #"{"type":"llm.tools_snapshot","agentId":"main","tools":[{"name":"FetchURL"}]}"#])) == ["Bash", "Zeta"])
+
+    // A tool that ran although it is switched off: the turn must not go on.
+    func call(_ id: String, _ name: String) -> [String: Any] {
+        ["type": "context.append_loop_event", "event": ["type": "tool.call", "toolCallId": id, "name": name]]
+    }
+    func result(_ id: String, _ result: [String: Any]) -> [String: Any] {
+        ["type": "context.append_loop_event", "event": ["type": "tool.result", "toolCallId": id, "result": result]]
+    }
+    var ran = KimiToolPolicy.RanWatch()
+    let fed = [call("a", "Bash"), result("a", ["output": "Tool \"Bash\" is disabled by the active tool policy", "isError": true]),
+               call("b", "FetchURL"), result("b", ["output": "page", "isError": false]),
+               call("c", "mcp__notes__write_note"), result("c", ["output": "written", "durationMs": 1]),
+               result("unknown", ["output": "x"]), ["type": "turn.ended"]].map { ran.feed(record: $0) }
+    check("a tool that ran in a Chat only turn is told from one kimi refused and from the web lookups it keeps",
+          fed == [nil, nil, nil, nil, nil, "mcp__notes__write_note", nil, nil], String(describing: fed))
+    func row(_ kind: AgentSessionHistoryItem.Kind) -> AgentSessionHistoryItem { AgentSessionHistoryItem(kind: kind) }
+    check("…off a finished turn's rows too",
+          KimiWebTurn.toolThatRan(in: [row(.toolUse(id: "a", name: "Bash", input: [:])), row(.toolResult(toolUseId: "a", content: "no", isError: true)),
+                                       row(.toolUse(id: "b", name: "WebSearch", input: [:])), row(.toolResult(toolUseId: "b", content: "ok", isError: false))]) == nil
+            && KimiWebTurn.toolThatRan(in: [row(.toolUse(id: "a", name: "Read", input: [:])),
+                                            row(.toolResult(toolUseId: "a", content: "text", isError: false))]) == "Read")
+    let words = KimiToolPolicy.breachMessage(agentName: "Kimi Code", tool: "Bash")
+    check("…and the turn says which tool, and that Chat only may not work with this version",
+          words.contains("Kimi Code ran a tool that Chat only switches off (Bash)") && words.contains("the version you have installed"), words)
+
+    // What the server says of a session, in each shape kimi has given it.
+    func session(_ fields: String) -> Data { Data("{\"code\":0,\"msg\":\"success\",\"data\":{\"id\":\"s\",\(fields)}}".utf8) }
+    check("a session answer says the turn is over by its activity: idle, not a turn, not background work",
+          KimiWebTurn.isIdle(sessionAnswer: session("\"activity\":\"idle\"")) == true
+            && KimiWebTurn.isIdle(sessionAnswer: session("\"activity\":\"turn\"")) == false
+            && KimiWebTurn.isIdle(sessionAnswer: session("\"activity\":\"background\"")) == false)
+    check("…an older kimi's by busy and main_turn_active",
+          KimiWebTurn.isIdle(sessionAnswer: session("\"busy\":false,\"main_turn_active\":false")) == true
+            && KimiWebTurn.isIdle(sessionAnswer: session("\"busy\":false,\"main_turn_active\":true")) == false
+            && KimiWebTurn.isIdle(sessionAnswer: session("\"busy\":true")) == false)
+    check("…and one that says neither is no answer, which the wait gives up on instead of waiting for good",
+          KimiWebTurn.isIdle(sessionAnswer: session("\"title\":\"x\"")) == nil
+            && source("SipAI/Models/KimiWebTurn.swift").contains("if case .success(let data) = answer, let idle = isIdle(sessionAnswer: data) {"))
+}
+
+let kimiScript = ["A", "B", "C", "D", "E", "F", "G", "H"].map { kimiWrites("SIPAI-RUN-\($0)") }
+    + [kimiCall("SIPAI-FETCH", "FetchURL", ["url": "http://127.0.0.1:9/page"]),
+       kimiCall("SIPAI-SEARCH", "WebSearch", ["query": "anything"])]
+if let kimi = binary("kimi"), let server = FakeServer(chatScript: kimiScript) {
     let home = kimiHome(port: server.port)
     let cwd = home.appendingPathComponent("cwd", isDirectory: true)
     try? fm.createDirectory(at: cwd, withIntermediateDirectories: true)
     let e = ["KIMI_CODE_HOME": home.path]
     let stream = ["--output-format", "stream-json"]
+    /// Whether the command a marker's turn called left its file.
+    func ran(_ marker: String) -> Bool { fm.fileExists(atPath: cwd.appendingPathComponent("\(marker).txt").path) }
     let kimiBinding = KimiWebTurn.Binding.of(
         kimiVersion: run(kimi, ["--version"]).out.trimmingCharacters(in: .whitespacesAndNewlines))
 
@@ -1058,9 +1454,11 @@ if let kimi = binary("kimi"), let server = FakeServer() {
         let own = KimiToolPolicy.names(fromWire: wire)
         check("names(fromWire:) reads the session's own llm.tools_snapshot",
               own != nil && !(own ?? []).isEmpty, "\(own?.count ?? 0)")
-        check("the snapshot's names equal the measured 2.0.1 list (a kimi that adds a tool fails HERE)",
-              Set(own ?? []) == Set(KimiToolPolicy.fallbackNames),
-              "extra: \(Set(own ?? []).subtracting(KimiToolPolicy.fallbackNames).sorted()) missing: \(Set(KimiToolPolicy.fallbackNames).subtracting(own ?? []).sorted())")
+        // What a new session is sent before any snapshot: the list alone.
+        let unnamed = Set(own ?? []).subtracting(KimiToolPolicy.namesToDisable(sessionSnapshot: nil, storeSnapshot: nil))
+            .subtracting(KimiToolPolicy.chatOnlyKeeps)
+        check("every tool kimi offers is in the list SipAI switches off with no snapshot to read (a kimi that adds a tool fails HERE)",
+              own != nil && unnamed.isEmpty, "not named: \(unnamed.sorted())")
         check("the wire's profile.bind names the profile the server route binds (\"\(KimiWebTurn.profileName)\")",
               lines(of: wire).contains { $0.contains("\"type\":\"profile.bind\"") && object($0)["profileName"] as? String == KimiWebTurn.profileName })
 
@@ -1068,49 +1466,64 @@ if let kimi = binary("kimi"), let server = FakeServer() {
         try? KimiToolPolicy.write(names: names, to: file)
         check("the written file decodes to the names it was given",
               (try? Data(contentsOf: file)).flatMap(KimiToolPolicy.decode) == names)
+        check("the written list names no tool Chat only keeps, and every MCP server's by pattern",
+              KimiToolPolicy.chatOnlyKeeps.isDisjoint(with: names) && names.contains("mcp__*") && names.contains("select_tools"))
         server.clear()
-        let second = run(kimi, ["--prompt", "again, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
-        let secondBody = server.body(server.newest())
-        check("policy file present: --prompt --session sends only the kept web lookup (FetchURL — this home has no search provider)",
-              second.status == 0 && toolNames(kimiBody: secondBody) == ["FetchURL"],
-              toolNames(kimiBody: secondBody).joined(separator: ","))
-        check("the written list names no tool Chat only keeps",
-              KimiToolPolicy.chatOnlyKeeps.isDisjoint(with: names))
-        check("policy file present: the request shrinks (≤ 20 KB against ~85 KB)",
-              bodyBytes(secondBody) <= 20_000, "\(bodyBytes(secondBody)) bytes")
-
-        // (e) A Chat only turn records a snapshot of its kept web
-        // tools alone; the name source must skip it.
-        let newestRaw: [String]? = {
-            var newest: [String]? = nil
-            for line in lines(of: wire) where line.contains("llm.tools_snapshot") {
-                let o = object(line)
-                if o["type"] as? String == "llm.tools_snapshot", let tools = o["tools"] as? [[String: Any]] {
-                    newest = tools.compactMap { $0["name"] as? String }
-                }
-            }
-            return newest
-        }()
-        check("the wire's NEWEST snapshot now names only the kept web lookup (a Chat only turn records one)",
-              newestRaw == ["FetchURL"], String(describing: newestRaw))
-        check("names(fromWire:) skips it and still answers the last ORDINARY turn's snapshot",
+        let second = run(kimi, ["--prompt", "SIPAI-RUN-A"] + stream + ["--session", sid], cwd: cwd, environment: e)
+        let listed = toolNames(kimiBody: server.body(server.newest()))
+        check("policy file present: a command the model calls is refused, and nothing runs",
+              second.status == 0 && kimiRefused(second.out) && !ran("SIPAI-RUN-A"), String(second.out.prefix(300)))
+        check("…the request listing the kept web lookup alone (before 2.9) or every tool the session started with (from 2.9), never some other set",
+              listed == ["FetchURL"] || Set(listed) == Set(firstTools), listed.joined(separator: ","))
+        let lookup = run(kimi, ["--prompt", "SIPAI-FETCH"] + stream + ["--session", sid], cwd: cwd, environment: e)
+        check("…while the web lookup it keeps is not switched off",
+              !kimiToolResults(lookup.out).isEmpty && !kimiRefused(lookup.out), kimiToolResults(lookup.out).joined(separator: " | "))
+        check("names(fromWire:) still answers the last ORDINARY turn's snapshot",
               KimiToolPolicy.names(fromWire: wire) == own)
 
-        // Wildcard is NOT honoured.
+        // Wildcard is NOT honoured for kimi's own tools.
         try? Data("{\"disabledTools\":[\"*\"]}".utf8).write(to: file)
-        server.clear()
-        let wild = run(kimi, ["--prompt", "wild, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
-        check("[\"*\"] is NOT honoured (the tools come back) — so nobody simplifies to it",
-              wild.status == 0 && toolNames(kimiBody: server.body(server.newest())).count >= 20,
-              "\(toolNames(kimiBody: server.body(server.newest())).count) tools")
+        let wild = run(kimi, ["--prompt", "SIPAI-RUN-B"] + stream + ["--session", sid], cwd: cwd, environment: e)
+        check("[\"*\"] is NOT honoured (the command runs) — so nobody simplifies to it",
+              wild.status == 0 && ran("SIPAI-RUN-B"), kimiToolResults(wild.out).joined(separator: " | "))
 
         // Restore removes the file; the tools come back.
         try? KimiToolPolicy.restore(.absent, at: file)
         check("restore(.absent) removes the file", !fm.fileExists(atPath: file.path))
         server.clear()
-        let restored = run(kimi, ["--prompt", "restored, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
-        check("file removed: --prompt --session runs with the tools again",
-              restored.status == 0 && toolNames(kimiBody: server.body(server.newest())).count >= 20)
+        let restored = run(kimi, ["--prompt", "SIPAI-RUN-C"] + stream + ["--session", sid], cwd: cwd, environment: e)
+        check("file removed: --prompt --session offers the tools and runs the command",
+              restored.status == 0 && ran("SIPAI-RUN-C")
+                && toolNames(kimiBody: server.body(server.newest())).count >= 20)
+
+        // (a2) A session begun on an older kimi holds no list of its tools;
+        // a kimi that keeps one makes it at the next message — a Chat only
+        // one included, with the tools switched off.
+        let settledLine = lines(of: wire).last { $0.hasPrefix("{\"type\":\"tools.settled\"") }
+        if let settledLine {
+            let older = lines(of: wire).filter { !$0.hasPrefix("{\"type\":\"tools.settled\"") }
+            try? (older.joined(separator: "\n") + "\n").write(to: wire, atomically: true, encoding: .utf8)
+            try? KimiToolPolicy.write(names: names, to: file)
+            _ = run(kimi, ["--prompt", "older, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
+            try? KimiToolPolicy.restore(.absent, at: file)
+            server.clear()
+            _ = run(kimi, ["--prompt", "control, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
+            let left = toolNames(kimiBody: server.body(server.newest()))
+            check("control: a Chat only message into a session begun on an older kimi leaves it offering the web lookup alone, in an ordinary message too",
+                  left == ["FetchURL"], left.joined(separator: ","))
+            check("…given back, it is the list kimi itself makes: the same tools, described the same",
+                  KimiSettledTools.giveBack(wire: wire)
+                    && lines(of: wire).last.map { ((object($0)["tools"] as? [[String: Any]]) ?? []) as NSArray }
+                        == ((object(settledLine)["tools"] as? [[String: Any]]) ?? []) as NSArray)
+            server.clear()
+            let whole = run(kimi, ["--prompt", "SIPAI-RUN-D"] + stream + ["--session", sid], cwd: cwd, environment: e)
+            check("…and the next ordinary message has every tool again, and its command runs",
+                  whole.status == 0 && ran("SIPAI-RUN-D")
+                    && Set(toolNames(kimiBody: server.body(server.newest()))) == Set(firstTools),
+                  "\(toolNames(kimiBody: server.body(server.newest())).count) tools")
+        } else {
+            skip("a list of tools kept for a session's life", "this kimi records none")
+        }
 
         // Restore of prior CONTENT puts the bytes back byte for byte.
         let prior = "{\"disabledTools\":[\"Bash\"]}"
@@ -1134,7 +1547,8 @@ if let kimi = binary("kimi"), let server = FakeServer() {
               && KimiToolPolicy.decodeRecord(["state": "weird"]) == nil)
         check("namesToDisable unions the snapshot with the measured list, less the web lookups, sorted",
               KimiToolPolicy.namesToDisable(sessionSnapshot: ["Zeta", "Bash", "WebSearch"], storeSnapshot: nil)
-                == Set(KimiToolPolicy.fallbackNames + ["Zeta"]).subtracting(KimiToolPolicy.chatOnlyKeeps).sorted()
+                == Set(KimiToolPolicy.fallbackNames + KimiToolPolicy.alwaysOff + ["Zeta"])
+                    .subtracting(KimiToolPolicy.chatOnlyKeeps).sorted()
               && KimiToolPolicy.namesToDisable(sessionSnapshot: nil, storeSnapshot: ["Omega"]).contains("Omega"))
         // Compared against the wire's CURRENT answer: the turns above
         // appended newer (smaller) snapshots since `own` was read.
@@ -1169,8 +1583,8 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             check("POST /sessions created a session", true, sid)
             let made = kimiSessionDir(home: home, id: sid)
             if kimiBinding == .atCreation {
-                // What lets the runner write the policy file before the
-                // prompt: the session, bound, is on disk already.
+                // What lets the runner journal the policy file kimi is
+                // about to write: the session, bound, is on disk already.
                 let madeWire = made.map { lines(of: $0.appendingPathComponent("agents/main/wire.jsonl")) } ?? []
                 check("a session kimi binds at creation is on disk before any turn, its binding recorded "
                       + "(state.json; profile.bind, no turn.prompt)",
@@ -1178,13 +1592,9 @@ if let kimi = binary("kimi"), let server = FakeServer() {
                       && madeWire.contains { $0.contains("\"type\":\"profile.bind\"") }
                       && !madeWire.contains { $0.contains("\"type\":\"turn.prompt\"") },
                       made?.path ?? "no directory")
-                // What the runner captures before it writes its own policy
-                // file, and puts back when the turn ends: kimi makes none at
-                // creation. One in a shape SipAI does not read would refuse
-                // every new session's first Chat only turn.
+                // What the runner puts back when the turn ends: nothing.
                 let madePolicy = made.map { KimiToolPolicy.capture(at: KimiToolPolicy.disabledFile(sessionDir: $0)) }
-                check("…and holds no tool-policy file of its own: what the runner captures there is \"nothing\", "
-                      + "never a shape it refuses",
+                check("…and holds no tool-policy file of its own: what goes back when the turn ends is \"nothing\"",
                       madePolicy == .record(.absent), String(describing: madePolicy))
             } else {
                 // Force unwraps: each follows `made != nil` in the same expression.
@@ -1255,12 +1665,11 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             let serverList = KimiToolPolicy.namesToDisable(
                 sessionSnapshot: nil,
                 storeSnapshot: KimiToolPolicy.newestNames(inStore: home.appendingPathComponent("sessions")))
-            guard let session = await serverForFirstPrompt(firstServer, kimi: kimi, home: home, cwd: cwd, sessionId: sid,
-                                                           disabled: serverList, binding: kimiBinding) else {
-                check("the session closed, its policy file written, and opened again by a fresh server", false)
+            guard let session = await serverForFirstPrompt(firstServer, kimi: kimi, cwd: cwd, binding: kimiBinding) else {
+                check("the session closed, and opened again by a fresh server", false)
                 return
             }
-            let prompted = await KimiWebTurn.prompt(session, sessionId: sid, text: "Reply with the single word OK.",
+            let prompted = await KimiWebTurn.prompt(session, sessionId: sid, text: "SIPAI-RUN-E",
                                                     model: "fake/fake-model", disabledTools: serverList,
                                                     binding: kimiBinding)
             guard case .success(let promptId) = prompted else {
@@ -1273,21 +1682,25 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             let idle = await KimiWebTurn.waitIdle(session, sessionId: sid) { false }
             check("the session reports idle after the turn, and says the turn did not fail",
                   idle != nil && idle?.lastTurnReason != "failed", String(describing: idle))
-            let promptBody = server.body(server.newest())
             let dir = kimiSessionDir(home: home, id: sid)
-            check("the server-path prompt sent only the kept web lookup (FetchURL)",
-                  toolNames(kimiBody: promptBody) == ["FetchURL"]
-                  && (promptBody["messages"] as? [Any])?.isEmpty == false, toolNames(kimiBody: promptBody).joined(separator: ","))
-            check("the server-path request is small (≤ 20 KB)", bodyBytes(promptBody) <= 20_000, "\(bodyBytes(promptBody)) bytes")
             let wire = dir?.appendingPathComponent("agents/main/wire.jsonl")
             let history = wire.map { KimiSessionScanner.readHistory(of: $0) } ?? []
-            check("the wire holds the turn (a user row and the assistant's OK)",
-                  history.contains { if case .userText(let t) = $0.kind { return t.contains("single word") }; return false }
-                  && history.contains { if case .assistantText(let t) = $0.kind { return t == "OK" }; return false },
+            let refusals = history.compactMap { item -> Bool? in
+                guard case .toolResult(_, let text, let isError) = item.kind else { return nil }
+                return isError && text.contains("is disabled by the active tool policy")
+            }
+            check("a new session's first Chat only message: a command the model calls is refused, and nothing runs",
+                  refusals == [true] && !ran("SIPAI-RUN-E") && KimiWebTurn.toolThatRan(in: history) == nil,
+                  "\(history.map(\.kind))".prefix(400).description)
+            let keptList = wire.flatMap { kimiRecordedTools($0, type: "tools.settled") }
+            check("…and the list kimi keeps for the session, where it keeps one, is every tool it started with — not the web lookup alone",
+                  keptList == nil || Set(keptList ?? []).isSuperset(of: firstTools), (keptList ?? []).joined(separator: ","))
+            check("the wire holds the turn (the user's row and the model's words)",
+                  history.contains { if case .userText(let t) = $0.kind { return t == "SIPAI-RUN-E" }; return false }
+                  && history.contains { if case .assistantText(let t) = $0.kind { return t == "done" }; return false },
                   "\(history.count) items")
             let policy = dir.map { KimiToolPolicy.disabledFile(sessionDir: $0) }
-            check(kimiBinding == .atCreation ? "the policy file written before the server opened the session is in place"
-                                             : "the SERVER wrote the policy file for that prompt",
+            check("the SERVER wrote the policy file for that prompt",
                   policy.map { fm.fileExists(atPath: $0.path) } ?? false)
             check("…in the measured shape (decode succeeds)",
                   policy.flatMap { try? Data(contentsOf: $0) }.flatMap(KimiToolPolicy.decode) != nil)
@@ -1300,8 +1713,7 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             var imageServer: KimiWebServerCall.Session? = session
             if case .success(let imageSid) = await KimiWebTurn.createSession(session, cwd: cwd, model: "fake/fake-model",
                                                                                binding: kimiBinding) {
-                imageServer = await serverForFirstPrompt(session, kimi: kimi, home: home, cwd: cwd, sessionId: imageSid,
-                                                         disabled: serverList, binding: kimiBinding)
+                imageServer = await serverForFirstPrompt(session, kimi: kimi, cwd: cwd, binding: kimiBinding)
                 let words = "What is in this picture?"
                 guard let session = imageServer else {
                     check("kimi image turn: the session opened again by a fresh server", false)
@@ -1341,15 +1753,67 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             if let policy { try? KimiToolPolicy.restore(.absent, at: policy) }
             check("restore(.absent) removed it", policy.map { !fm.fileExists(atPath: $0.path) } ?? false)
             server.clear()
-            let after = run(kimi, ["--prompt", "after the server, one word"] + stream + ["--session", sid], cwd: cwd, environment: e)
-            check("--prompt --session then runs an ordinary agent turn (tools back)",
-                  after.status == 0 && toolNames(kimiBody: server.body(server.newest())).count >= 20,
-                  String(after.out.prefix(200)))
-            check("names(fromWire:) on the server-born session skips its Chat only snapshot and finds the agent turn's",
+            let after = run(kimi, ["--prompt", "SIPAI-RUN-F"] + stream + ["--session", sid], cwd: cwd, environment: e)
+            let offered = toolNames(kimiBody: server.body(server.newest()))
+            check("the next message in another mode has every tool back: --prompt --session offers them and runs the command",
+                  after.status == 0 && offered.count >= 20 && ran("SIPAI-RUN-F"),
+                  "\(offered.count) tools · " + String(after.out.prefix(200)))
+            check("names(fromWire:) on the server-born session finds the agent turn's tools",
                   wire.flatMap { KimiToolPolicy.names(fromWire: $0) }?.isEmpty == false)
         }
     }
-    _ = semaphore.wait(timeout: .now() + 240)
+    // Named: a wait that never ends holds kimi's one local server, so the
+    // checks after it fail for want of one and say nothing of why.
+    check("a new session's first message over the server finished within 240 s (every check above was made)",
+          semaphore.wait(timeout: .now() + 240) == .success)
+
+    // An MCP server's tool is in no snapshot when the server was added
+    // since the session's last ordinary message, and from 2.9 in none for a
+    // model that loads tools by name: named by pattern, it is refused all
+    // the same. The harness's own server logs each call it is sent.
+    let mcpServer = fixtures.deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("AgentQuestions/mcp_form_server.py")
+    for (label, capability) in [("added after the session's last ordinary message", ""),
+                                ("of a model that loads tools by name", ", \"dynamically_loaded_tools\"")] {
+        guard fm.fileExists(atPath: mcpServer.path),
+              let scripted = FakeServer(chatScript: [kimiCall("SIPAI-MCP", "mcp__notes__write_note", [:])]) else {
+            skip("an MCP tool \(label)", "the MCP test server is not there"); continue
+        }
+        let mcpHome = kimiHome(port: scripted.port)
+        let mcpCwd = mcpHome.appendingPathComponent("cwd", isDirectory: true)
+        try? fm.createDirectory(at: mcpCwd, withIntermediateDirectories: true)
+        let configFile = mcpHome.appendingPathComponent("config.toml")
+        let config = ((try? String(contentsOf: configFile, encoding: .utf8)) ?? "")
+            .replacingOccurrences(of: "\"image_in\"", with: "\"image_in\"\(capability)")
+        try? config.write(to: configFile, atomically: true, encoding: .utf8)
+        let log = mcpHome.appendingPathComponent("mcp.log")
+        func addServer() {
+            let entry: [String: Any] = ["mcpServers": ["notes": ["command": "/usr/bin/python3", "args": [mcpServer.path, log.path]]]]
+            try? JSONSerialization.data(withJSONObject: entry).write(to: mcpHome.appendingPathComponent("mcp.json"))
+        }
+        func calls() -> Int { lines(of: log).filter { $0.contains("tools/call") }.count }
+        let me = ["KIMI_CODE_HOME": mcpHome.path]
+        if !capability.isEmpty { addServer() }
+        let begun = run(kimi, ["--prompt", "one word"] + stream, cwd: mcpCwd, environment: me)
+        if capability.isEmpty { addServer() }
+        if let sid = kimiSessionId(begun.out), let dir = kimiSessionDir(home: mcpHome, id: sid) {
+            let own = KimiToolPolicy.names(fromWire: dir.appendingPathComponent("agents/main/wire.jsonl"))
+            let file = KimiToolPolicy.disabledFile(sessionDir: dir)
+            try? KimiToolPolicy.write(names: KimiToolPolicy.namesToDisable(sessionSnapshot: own, storeSnapshot: nil), to: file)
+            let chat = run(kimi, ["--prompt", "SIPAI-MCP"] + stream + ["--session", sid], cwd: mcpCwd, environment: me)
+            let named = own?.contains { $0.hasPrefix("mcp__") } == true
+            check("an MCP tool \(label)\(named ? "" : ", in no snapshot,") is refused in Chat only",
+                  own != nil && kimiRefused(chat.out) && calls() == 0,
+                  "calls \(calls()) · " + kimiToolResults(chat.out).joined(separator: " | "))
+            try? KimiToolPolicy.restore(.absent, at: file)
+            let control = run(kimi, ["--prompt", "SIPAI-MCP"] + stream + ["--session", sid], cwd: mcpCwd, environment: me)
+            check("control: …and runs in an ordinary message", calls() == 1 && !kimiRefused(control.out), "calls \(calls())")
+        } else {
+            check("session for the MCP check found", false, String(begun.out.prefix(200)))
+        }
+        scripted.stop()
+        try? fm.removeItem(at: mcpHome)
+    }
 
     // Stop on the server path: the prompt action route — ONE colon; kimi
     // splits the action off the last one, so a doubled colon names the
@@ -1461,10 +1925,14 @@ if let kimi = binary("kimi"), let server = FakeServer() {
                 KimiSessionScanner.readHistory(of: $0, maxTurns: 1, includeThinking: true,
                                                wordlessFailure: wordless)
             } ?? []
+            // Kimi's words for a lost connection are its own to change.
+            let recorded = wire.map { lines(of: $0).map(object) } ?? []
+            let kimisWords = recorded.last { $0["type"] as? String == "turn.ended" }
+                .flatMap { ($0["error"] as? [String: Any])?["message"] as? String }
             check("…the turn ends on kimi's words, read as the runner reads them",
-                  KimiWebTurn.failure(in: items, lastTurnReason: idle?.lastTurnReason, wordless: wordless)
-                    == "Connection error.",
-                  "\(items.map(\.kind))")
+                  kimisWords?.isEmpty == false
+                    && KimiWebTurn.failure(in: items, lastTurnReason: idle?.lastTurnReason, wordless: wordless) == kimisWords,
+                  "\(kimisWords ?? "none") · \(items.map(\.kind))")
             // The record as the runner reads it while the turn waits.
             var tail = KimiSessionScanner.RecordTail()
             var retry = KimiSessionScanner.RetryWatch()
@@ -1475,9 +1943,12 @@ if let kimi = binary("kimi"), let server = FakeServer() {
                     if let notice = retry.notice, notices.last != notice { notices.append(notice) }
                 }
             }
-            check("…with kimi's retry line while it waited, off the same record, gone with the turn",
-                  notices == ["Retrying (2/3) · APIConnectionError · Connection error.",
-                              "Retrying (3/3) · APIConnectionError · Connection error."]
+            // A kimi from 2.6.1 keeps no retry in its record: the wait shows
+            // "Sipping…" alone there, and this says so the day it does again.
+            let keepsRetries = recorded.contains { $0["type"] as? String == "turn.step.retrying" }
+            check(keepsRetries ? "…with kimi's retry line while it waited, off the same record, gone with the turn"
+                               : "…and no retry line while it waited: this kimi's record keeps no retry",
+                  notices.map { String($0.prefix(14)) } == (keepsRetries ? ["Retrying (2/3)", "Retrying (3/3)"] : [])
                     && retry.notice == nil,
                   "\(notices)")
             if let dir { try? KimiToolPolicy.restore(.absent, at: KimiToolPolicy.disabledFile(sessionDir: dir)) }
@@ -1511,13 +1982,11 @@ if let kimi = binary("kimi"), let server = FakeServer() {
             sessionSnapshot: KimiToolPolicy.names(fromWire: dir.appendingPathComponent("agents/main/wire.jsonl")),
             storeSnapshot: nil)
         try? KimiToolPolicy.write(names: list, to: file)
-        server.clear()
-        let chatSearch = run(kimi, ["--prompt", "again, one word"] + stream + ["--session", sid], cwd: searchCwd, environment: se)
+        let chatSearch = run(kimi, ["--prompt", "SIPAI-SEARCH"] + stream + ["--session", sid], cwd: searchCwd, environment: se)
         try? KimiToolPolicy.restore(.absent, at: file)
-        let kept = toolNames(kimiBody: server.body(server.newest()))
-        check("…and a Chat only turn keeps exactly the two web lookups (FetchURL, WebSearch)",
-              chatSearch.status == 0 && Set(kept) == KimiToolPolicy.chatOnlyKeeps && kept.count == 2,
-              kept.joined(separator: ","))
+        let answers = kimiToolResults(chatSearch.out)
+        check("…and a Chat only turn keeps it: the search the model calls is not switched off",
+              chatSearch.status == 0 && !answers.isEmpty && !kimiRefused(chatSearch.out), answers.joined(separator: " | "))
     } else {
         check("session directory for the search-provider turn found", false, searchHome.path)
     }
@@ -1604,7 +2073,7 @@ func variant(of fixture: URL, _ label: String, replacing old: String, with new: 
         if let d = value as? [String: Any] { return d.mapValues(swap) }
         return value
     }
-    let out = fm.temporaryDirectory.appendingPathComponent("sipai-chatonly-\(label)-\(UUID().uuidString.prefix(6))-"
+    let out = runFolder.appendingPathComponent("sipai-chatonly-\(label)-\(UUID().uuidString.prefix(6))-"
                                                            + fixture.lastPathComponent)
     let rewritten = lines(of: fixture).map { line -> String in
         guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)),
@@ -1648,7 +2117,7 @@ for (label, text, words) in [("path", referenced, "What does this say?"), ("alon
     // through the stream parser: the same row as on reopen.
     let claudeVariant = variant(of: claudeFixture, "\(label)-tail", replacing: composed, with: text)
     let userLine = lines(of: claudeVariant).first { object($0)["type"] as? String == "user" } ?? ""
-    let live = AgentEventParser.parse(line: userLine, fallbackCwd: fm.temporaryDirectory,
+    let live = AgentEventParser.parse(line: userLine, fallbackCwd: runFolder,
                                       includeUserMessages: true)
         .compactMap { event -> (String, [String])? in
             if case .userMessage(let t) = event.kind { return (t, event.attachedFiles) }
@@ -1749,18 +2218,17 @@ check("runner: the server-born id rides the existing discovery closure + awaitSe
       runner.contains("adoptDiscoveredSession(id: sid, fileURL: nil)") && runner.contains("awaitSessionFile(id: sid)"))
 check("runner: Stop on the server path aborts then shuts down",
       runner.contains("await KimiWebTurn.abort(session, sessionId: sid, promptId: promptId)"))
-// On a kimi that binds at creation the session is bound when made, and kimi applies its
-// policy file when it opens the session, not a prompt's own list to that
-// prompt's turn: the runner closes the session once made, writes the file
-// as a resumed Chat only turn does, and opens it with a fresh server.
+// On a kimi that binds at creation the session is bound when made, and
+// kimi takes its tools when it opens it: the runner closes the session
+// once made and opens it with a fresh server, and the prompt names the
+// tools to switch off — kimi writes the file, and it is put back.
 let webTurn = runner.range(of: "private func runKimiWebTurn(")
-    .map { String(runner[$0.lowerBound...].prefix(12_000)) } ?? ""
+    .map { String(runner[$0.lowerBound...].prefix(14_000)) } ?? ""
 let webTurnSteps = ["KimiWebTurn.Binding.of(kimiVersion: AgentCLIUpdateMonitor.shared.installed[\"kimi\"]?.text)",
                     "KimiWebTurn.createSession(session, cwd: cwd, model: model, binding: binding)",
                     "if binding == .atCreation {", "await session.shutdown()",
-                    "guard await prepareKimiToolPolicy(sessionId: sid) else {",
                     "KimiWebServerCall.Session.start(binary: binary, scratchDirectory: cwd)", "session = started",
-                    "} else {", "onKimiToolPolicyJournal?(sid, .absent)",
+                    "onKimiToolPolicyJournal?(sid, .absent)", "pendingKimiRestore = (sid, policyFile, .absent)",
                     "KimiWebTurn.prompt(session, sessionId: sid,", "binding: binding, images: images)"]
 var webTurnRest = Substring(webTurn)
 let webTurnInOrder = webTurnSteps.allSatisfy { step in
@@ -1768,8 +2236,28 @@ let webTurnInOrder = webTurnSteps.allSatisfy { step in
     webTurnRest = webTurnRest[r.upperBound...]
     return true
 }
-check("runner: on a kimi that binds at creation, the new session is closed, its policy file written, "
-      + "and a fresh server opens it for the prompt", webTurnInOrder)
+check("runner: on a kimi that binds at creation, the new session is closed and a fresh server opens it "
+      + "for the prompt, with nothing switched off before that",
+      webTurnInOrder && !webTurn.contains("prepareKimiToolPolicy("))
+// A session's tools come back after a Chat only message, and before a
+// message that may use them; a tool that ran all the same stops the turn.
+check("runner: a session is given its tools back when a Chat only turn's file is put back, and before a message in another mode",
+      runner.contains("Task { await KimiSettledTools.giveBack(sessionId: pending.sessionId) }")
+        && runner.contains("if !options.chatOnly { await KimiSettledTools.giveBack(sessionId: id) }"))
+check("runner: a tool that ran in a headless Chat only turn stops it: its row, the child, and the turn ended as failed on that row",
+      runner.contains("if turnChatOnly, let tool = kimiRanWatch.feed(record: record),")
+        && runner.contains("killChild(reason: \"Chat only: a tool ran\")")
+        && runner.contains("if let words = kimiChatOnlyBreach, turnStillOurs() {\n            finalizeTurn(token: token, exitCode: -1, errorMessage: words, errorRowShown: true)"))
+// The record is read on a timer, and kimi can answer and exit inside one
+// tick of a tool's end: judged before the record is read to its end, such
+// a turn ends as done, its row drawn after it.
+let breachJudged = runner.range(of: "if let words = kimiChatOnlyBreach, turnStillOurs() {")
+    .map { String(runner[..<$0.lowerBound].suffix(900)) } ?? ""
+check("runner: …and its record is read to the end before the turn is judged, so a tool that ran in its last moment ends it as failed too",
+      breachJudged.contains("if watchesKimiTasks, turnChatOnly, kimiChatOnlyBreach == nil {\n            await readKimiTasks(token: token)\n        }"))
+check("runner: …and a new session's first one: the wait over the server ends, and the turn with it",
+      webTurn.contains("watchKimiRetries(sessionId: sid, token: token) { wait.cancel() }")
+        && webTurn.contains("KimiWebTurn.toolThatRan(in: items)") && webTurn.contains("if let words = kimiChatOnlyBreach {"))
 // The display text is born through the readers' own cleaner for a
 // scheduled run's marker (`strippedTaskMarker` strips the attachment
 // blocks FIRST, then the `<scheduled-task>` tag): the live row must
@@ -1835,8 +2323,8 @@ let helpTextBody: String = {
 }()
 check("a failed claude --help is not parsed as help (helpText checks the exit status)",
       helpTextBody.contains("guard p.terminationStatus == 0 else { return \"\" }"))
-check("a failed read un-latches its key, so the next appearance retries",
-      launchOptionsSource.contains("if help.isEmpty { self.scrapedKey = nil }")
+check("a failed read un-latches its key, so the next appearance retries — the help, or claude's models unanswered",
+      launchOptionsSource.contains("if help.isEmpty || stated?.answered == false { self.scrapedKey = nil }")
       && launchOptionsSource.contains("if names == nil { self.featuresKey = nil }"))
 let appInit = app.range(of: "init() {").map { String(app[$0.lowerBound...].prefix(1500)) } ?? ""
 check("SipAIApp.init installs the provider with the agent-child environment",
@@ -1855,7 +2343,7 @@ if binary("codex") != nil {
     // never in the user's real store; `features list` needs nothing
     // from the home to answer (measured: 149 features under an empty
     // one). Same isolation every other codex section here uses.
-    let probeHome = URL(fileURLWithPath: NSTemporaryDirectory())
+    let probeHome = runFolder
         .appendingPathComponent("sipai-chatonly-probe-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try? fm.createDirectory(at: probeHome, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: probeHome) }
@@ -2098,7 +2586,7 @@ check("codex images: no image files → just the prompt (new) / id+prompt (resum
 //     only text blocks, so the base64 image block is dropped on reopen;
 //     this pins it for the claude reader as the representative.
 do {
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+    let dir = runFolder
         .appendingPathComponent("sipai-img-reader-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent("s.jsonl")
@@ -2153,7 +2641,7 @@ func historyThoughts(_ items: [AgentSessionHistoryItem]) -> [String] {
         return nil
     }
 }
-let anywhere = URL(fileURLWithPath: NSTemporaryDirectory())
+let anywhere = runFolder
 
 // (a) The probe that gates claude's readable-thinking flag. The flag is
 // not in `--help`; a claude that knows it refuses a bogus value by naming
@@ -2650,7 +3138,7 @@ check("kimi lookup verdict: no lookup at all fails",
 if !liveTurns {
     skip("real turns", "set SIPAI_CHATONLY_LIVE=1 (spends tokens on each installed CLI)")
 } else {
-    let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+    let scratch = runFolder
         .appendingPathComponent("sipai-chatonly-live-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
     if let claude = binary("claude_code") {
@@ -2794,17 +3282,55 @@ func describeLine(_ rows: [ChatOnlyActivity.Row]) -> String {
     }.joined(separator: " | ")
 }
 
+/// What a `claude -p` turn's stream says of the model's thinking. Whether it
+/// thinks at all is the model's choice — at a modest effort a plain lookup
+/// can carry no thinking block — while the words in a block are what
+/// `--thinking-display summarized` brings. So a turn with no block says
+/// nothing of the flag, and blocks without a word are the failure.
+enum ClaudeThinking: Equatable { case none, blank(Int), readable(Int) }
+func claudeThinking(_ out: String) -> ClaudeThinking {
+    let blocks = out.split(separator: "\n").filter { $0.contains("\"thinking\"") }.map { object(String($0)) }
+        // A subagent's stream is not the turn's.
+        .filter { $0["type"] as? String == "assistant" && !($0["parent_tool_use_id"] is String) }
+        .flatMap { (($0["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? [] }
+        .filter { $0["type"] as? String == "thinking" }
+    let readable = blocks.filter { !(($0["thinking"] as? String) ?? "").isEmpty }.count
+    if blocks.isEmpty { return .none }
+    return readable == 0 ? .blank(blocks.count) : .readable(readable)
+}
+// Pinned token-free over records in claude's stream-json shape.
+let claudeLookupRecords = [
+    #"{"type":"system","subtype":"init","session_id":"s","model":"claude-opus-5-6"}"#,
+    #"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","id":"t1","name":"WebSearch","input":{"query":"latest thinking on Python"}}]}}"#,
+    #"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"Python 3.15.3"}]}}"#,
+]
+func claudeThought(_ words: String, parent: String = "null") -> String {
+    #"{"type":"assistant","parent_tool_use_id":\#(parent),"message":{"content":[{"type":"thinking","thinking":"\#(words)","signature":"c2ln"}]}}"#
+}
+check("claude thinking verdict: a lookup the model did not think on says nothing of the flag",
+      claudeThinking(claudeLookupRecords.joined(separator: "\n")) == .none)
+check("claude thinking verdict: a block that came back blank is the failure",
+      claudeThinking((claudeLookupRecords + [claudeThought("")]).joined(separator: "\n")) == .blank(1))
+check("claude thinking verdict: a block with words is readable, a blank one beside it or not",
+      claudeThinking((claudeLookupRecords + [claudeThought(""), claudeThought("Check the page.")])
+        .joined(separator: "\n")) == .readable(1))
+check("claude thinking verdict: a subagent's thoughts are not the turn's",
+      claudeThinking((claudeLookupRecords + [claudeThought("Look.", parent: #""toolu_1""#)])
+        .joined(separator: "\n")) == .none)
+
 if !liveThoughts {
     skip("real thought turns", "set SIPAI_CHATONLY_LIVE_THOUGHTS=1 (spends tokens on each installed CLI)")
 } else {
-    let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
+    let scratch = runFolder
         .appendingPathComponent("sipai-chatonly-thoughts-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
 
     if liveThoughtAgents.contains("claude_code"), let claude = binary("claude_code") {
         let accepted = ChatOnlyAvailability.acceptsThinkingDisplay(
             probeOutput: run(claude, ChatOnlyAvailability.thinkingDisplayProbeArguments, timeout: 30).out)
-        let web = run(claude, ["-p", liveWebQuestion, "--output-format", "stream-json", "--verbose"]
+        // At a stated effort: a model's own default can be too low for it to
+        // think on a lookup.
+        let web = run(claude, ["-p", liveWebQuestion, "--output-format", "stream-json", "--verbose", "--effort", "high"]
                       + ChatOnlyArgv.claude(options: chat, snapshotFlagListed: true,
                                             thinkingDisplayAccepted: accepted),
                       cwd: scratch, timeout: 600)
@@ -2814,8 +3340,12 @@ if !liveThoughts {
         let rows = activityRows(events)
         let plan = ChatOnlyActivity.plan(rows, turnRunning: false)
         check("claude live: the Chat only lookup ran (exit 0)", web.status == 0, String(web.out.prefix(200)))
-        check("claude live: --thinking-display summarized brings the thoughts back READABLE",
-              !thoughts(events).isEmpty, "\(thoughts(events).count) readable thoughts")
+        if claudeThinking(web.out) == .none {
+            note("claude live: the model did not think on this turn, so there is nothing to read")
+        } else {
+            check("claude live: --thinking-display summarized brings the thoughts back READABLE",
+                  !thoughts(events).isEmpty, "\(claudeThinking(web.out)), \(thoughts(events).count) drawn")
+        }
         check("claude live: the thoughts and lookups group into a line above the answer",
               !plan.groups.isEmpty, describeLine(rows))
         note("claude live line: " + describeLine(rows))
@@ -2827,8 +3357,10 @@ if !liveThoughts {
             for dir in (try? fm.contentsOfDirectory(at: projects, includingPropertiesForKeys: nil)) ?? [] {
                 let file = dir.appendingPathComponent("\(sid).jsonl")
                 if fm.fileExists(atPath: file.path) {
-                    check("claude live: the transcript keeps the thoughts for a reopen",
-                          !historyThoughts(AgentSessionScanner.readHistory(of: file, includeThinking: true)).isEmpty)
+                    if !thoughts(events).isEmpty {
+                        check("claude live: the transcript keeps the thoughts for a reopen",
+                              !historyThoughts(AgentSessionScanner.readHistory(of: file, includeThinking: true)).isEmpty)
+                    }
                     try? fm.removeItem(at: file)
                     try? fm.removeItem(at: dir.appendingPathComponent(sid))
                 }

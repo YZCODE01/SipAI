@@ -159,8 +159,8 @@ check("the three agents' rewind answers, unchanged",
                                       kimiVersion: "99.0.0") == .offered)
 check("no branch writer for it",
       !AgentSessionFork.hasWriter(agentKey: unknown) && !AgentSessionFork.hasWriter(agentKey: ""))
-check("a writer for each of the three",
-      ["claude_code", "codex", "kimi"].allSatisfy { AgentSessionFork.hasWriter(agentKey: $0) })
+check("a writer for each of the four",
+      ["claude_code", "codex", "kimi", "agy"].allSatisfy { AgentSessionFork.hasWriter(agentKey: $0) })
 check("a branch of it is refused with words",
       AgentSessionFork.ForkError.agentNotSupported.errorDescription?.isEmpty == false)
 check("no rename written into its store",
@@ -182,10 +182,11 @@ check("the three agents' folders, unchanged",
         == "/p/proj/.codex/skills"
         && SkillRoots.ownFolder(agent: SkillAgent.kimi, scope: .folder, env: env, projectRoot: project)?.path
         == "/p/proj/.kimi-code/skills")
-check("the scan reads the three agents' folders in their order, unchanged",
+check("the scan reads the three agents' folders in their order, unchanged, and the Antigravity CLI's after them",
       SkillRoots.scanRoots(env: env, folder: nil, fileExists: { _ in false })
         .filter { $0.kind == .own }.map(\.url.path)
-        == ["/h/.claude/skills", "/h/.codex/skills", "/h/.kimi-code/skills"])
+        == ["/h/.claude/skills", "/h/.codex/skills", "/h/.kimi-code/skills", "/h/.gemini/config/skills",
+            "/h/.gemini/antigravity-cli/skills", "/h/.gemini/skills"])
 check("its skill is named bare, never in claude's spelling",
       SkillAgent.invocation(of: "review", agent: unknown) == "review")
 check("the three agents' spellings, unchanged",

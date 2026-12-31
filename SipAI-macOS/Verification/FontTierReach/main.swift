@@ -658,6 +658,24 @@ if let settings = lines(of: "SipAI/Views/Settings/SettingsView.swift") {
     }
 }
 
+/// The Help cards that live in files of their own take the same rhythm.
+if let card = lines(of: "SipAI/Views/Settings/ClaudeContextWindowCard.swift") {
+    let code = card.map(codeOnly)
+    func hits(_ pattern: String) -> [String] {
+        let re = try! NSRegularExpression(pattern: pattern)
+        return code.filter { re.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+    }
+    let fixedSpacing = hits(#"\.lineSpacing\(\s*[0-9.]+\s*\)"#)
+    check(fixedSpacing.isEmpty, "Claude's context-window card: no line spacing of its own",
+          "\(fixedSpacing.count): \(fixedSpacing.first ?? "")")
+    let fixedGaps = hits(#"(\.padding\(\.(horizontal|vertical|top|bottom|leading|trailing), [0-9.]+\)|[sS]pacing: [1-9][0-9.]*[,)]|\.frame\(width: [0-9.]+[,)]|cornerRadius: [0-9.]+\))"#)
+    check(fixedGaps.isEmpty, "Claude's context-window card: no unscaled gaps",
+          "\(fixedGaps.count): \(fixedGaps.first ?? "")")
+    check(code.contains { $0.contains("FAQAnswer(text: text)") }
+          && code.contains { $0.contains("HelpRhythm.vertical(fontScale, lineSpacingFactor)") },
+          "Claude's context-window card: its paragraphs are the one FAQAnswer, its gaps the Help rhythm")
+}
+
 /// The Settings help sentence names the new reach, in both languages.
 if let catalog = try? String(contentsOfFile: sourceRoot + "/SipAI/Resources/Localizable.xcstrings", encoding: .utf8) {
     let old = "Applies to the sidebar and chat/agent content."

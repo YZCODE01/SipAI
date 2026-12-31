@@ -91,6 +91,31 @@ enum KimiPlanRefusals {
     static let defaultsKey = "kimiPlanRefusedModels"
 }
 
+/// The key and the forget: what the Antigravity CLI last answered it
+/// offers. The real type sits in AntigravityCatalog.swift, which this
+/// harness does not compile.
+@MainActor
+final class AntigravityCatalog {
+    static let shared = AntigravityCatalog()
+    static let defaultsKey = "antigravitySessionOptions"
+    func forget() {
+        CallLog.record("antigravity.forget")
+    }
+}
+
+/// The plugin SipAI adds to the Antigravity CLI for Chat only. The real
+/// type sits in AntigravityChatOnly.swift, which this harness does not
+/// compile; here a removal is recorded, and can be made to fail.
+enum AntigravityChatOnly {
+    static var removeSucceeds = true
+    static var pluginFolder: URL { URL(fileURLWithPath: "/stub/.gemini/config/plugins/sipai-chat-only") }
+    @discardableResult
+    static func remove() -> Bool {
+        CallLog.record("antigravity.chatOnlyPlugin.remove")
+        return removeSucceeds
+    }
+}
+
 @MainActor
 final class UsageMonitor {
     static let shared = UsageMonitor()

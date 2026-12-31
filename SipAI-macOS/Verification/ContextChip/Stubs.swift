@@ -27,6 +27,9 @@ enum ClaudeSessionStatusStore {
 /// The runner is not compiled here; the readers only need the event
 /// shapes and the one string the interrupted marker uses.
 struct StreamEvent {
+    /// The claude record the event was drawn from (the real one's
+    /// `recordUuid`), which the parser stamps on a record's events.
+    var recordUuid: String? = nil
     /// The real one marks a `!` command's row; the readers pass it.
     var shellCommand: Bool = false
     let kind: StreamEventKind
@@ -162,4 +165,12 @@ enum CodexConfigWrite {
 extension CodexConfigRead {
     static func run(binary: String, cwd: String) async
     -> (config: [String: Any]?, requirements: [String: Any]?) { (nil, nil) }
+}
+
+extension StreamEvent {
+    /// The real one's copy of an event onto the claude record it came from.
+    init(copying event: StreamEvent, recordUuid: String?) {
+        self = event
+        self.recordUuid = recordUuid
+    }
 }

@@ -23,7 +23,8 @@ let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
                             isDirectory: true)
 try! FileManager.default.createDirectory(at: tmp,
                                          withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 /// One claude-format turn: a user record and an assistant record, the
 /// assistant padded to `padBytes` so a fixture can outgrow the byte
@@ -295,25 +296,39 @@ check("reload forgets the outgoing session's reach",
 // goes through the type's representation per byte, and in a build without
 // optimisation it cost the sidebar's whole-store scan nine times its old
 // length.
-print("\nAgentSession.swift — the walk's byte scans")
-let scannerPath = URL(fileURLWithPath: CommandLine.arguments[1])
+print("\nAgentSession.swift, AgentSessionScanner+Turns.swift — the walk's byte scans")
+let modelsPath = URL(fileURLWithPath: CommandLine.arguments[1])
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("Models/AgentSession.swift").path
-guard let scanner = try? String(contentsOfFile: scannerPath, encoding: .utf8) else {
-    print("  FAIL cannot read AgentSession.swift")
+    .appendingPathComponent("Models")
+guard let scanner = try? String(contentsOf: modelsPath.appendingPathComponent("AgentSession.swift"),
+                                encoding: .utf8),
+      let turns = try? String(contentsOf: modelsPath.appendingPathComponent("AgentSessionScanner+Turns.swift"),
+                              encoding: .utf8) else {
+    print("  FAIL cannot read AgentSession.swift and AgentSessionScanner+Turns.swift")
     exit(1)
 }
-let walkBody: String = {
-    guard let start = scanner.range(of: "static func conversationTail(") else { return "" }
-    let rest = scanner[start.upperBound...]
-    if let end = rest.range(of: "\n    static func ") { return String(rest[..<end.lowerBound]) }
+/// A function's body: from its signature to the next declaration at the
+/// type's level.
+func body(of signature: String, in source: String) -> String {
+    guard let start = source.range(of: signature) else { return "" }
+    let rest = source[start.upperBound...]
+    if let end = rest.range(of: "\n    static func ") ?? rest.range(of: "\n    private static ") {
+        return String(rest[..<end.lowerBound])
+    }
     return String(rest)
-}()
+}
+// Every claude reader that walks back from the end goes through one walk:
+// `conversationTail` keeps what it hands over, the turn readers stop at
+// the newest turn's opener.
+let walkBody = body(of: "static func walkConversationBackwards(", in: turns)
+let tailBody = body(of: "static func conversationTail(", in: scanner)
 check("the walk finds newlines through Foundation, never a per-byte collection walk",
       !walkBody.isEmpty && walkBody.contains("options: .backwards")
         && !walkBody.contains("lastIndex(of:"))
+check("…conversationTail keeps its lines from that walk, with no loop of its own",
+      tailBody.contains("walkConversationBackwards(") && !tailBody.contains("options: .backwards"))
 check("…and joins what it kept by appending, never through a byte sequence",
-      !walkBody.isEmpty && walkBody.contains("text.append(") && !walkBody.contains("joined(separator:"))
+      !tailBody.isEmpty && tailBody.contains("text.append(") && !tailBody.contains("joined(separator:"))
 
 print("\n\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

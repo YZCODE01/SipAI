@@ -141,7 +141,7 @@ enum ChatOnlyActivity {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
         switch name {
-        case "WebSearch":
+        case "WebSearch", "search_web":
             return .search(query: value("query"))
         case "WebFetch", "FetchURL":
             return .read(url: value("url"))
@@ -169,8 +169,10 @@ enum ChatOnlyActivity {
     /// nil for a tool the line counts as "a tool". Each agent spells them
     /// its own way (claude `file_path`, kimi `path`; codex names a row
     /// after its item's type — live, and reopened from codex's record of
-    /// it — and after its call where an older codex recorded nothing), and
-    /// the three spellings settle into the same words.
+    /// it — and after its call where an older codex recorded nothing; the
+    /// Antigravity CLI names its tools `read_file`, `run_command`, with
+    /// `Path` and `CommandLine`), and the spellings settle into the same
+    /// words.
     static func agentStep(forToolNamed name: String, input: [String: Any]) -> Step? {
         func value(_ keys: String...) -> String {
             for key in keys {
@@ -184,12 +186,17 @@ enum ChatOnlyActivity {
         switch name {
         case "Read", "ReadMediaFile", "NotebookRead":
             return .readFile(path: value("file_path", "path", "notebook_path"))
+        case "read_file":
+            return .readFile(path: value("Path"))
         case "image_view", "view_image":
             // Codex viewing an image; a reopened call codex kept no record
             // of names the file as `command`.
             return .readFile(path: value("path", "command"))
         case "Edit", "MultiEdit", "Write", "NotebookEdit":
             let path = value("file_path", "path", "notebook_path")
+            return .edit(paths: path.isEmpty ? [] : [path])
+        case "write_file", "edit_file":
+            let path = value("Path")
             return .edit(paths: path.isEmpty ? [] : [path])
         case "file_change", "patch_apply":
             let paths = (input["changes"] as? [Any] ?? []).compactMap { ($0 as? [String: Any])?["path"] as? String }
@@ -199,13 +206,17 @@ enum ChatOnlyActivity {
         case "Bash", "command_execution", "shell", "local_shell_call", "exec_command",
              "shell_command":
             return .command(value("command", "cmd"))
+        case "run_command":
+            return .command(value("CommandLine"))
         case "Grep", "Glob":
             return .findInFiles(pattern: value("pattern"))
         case "Task", "Agent", "AgentSwarm", "spawn_agent":
             return .agent(description: value("description", "prompt", "message", "command"))
+        case "invoke_subagent":
+            return .agent(description: value("Prompt", "Role"))
         case "TodoWrite", "TodoList", "todo_list", "update_plan":
             return .todo
-        case "AskUserQuestion", "request_user_input":
+        case "AskUserQuestion", "request_user_input", "ask_question":
             return .question
         case "ExitPlanMode":
             return .plan

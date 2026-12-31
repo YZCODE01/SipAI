@@ -79,9 +79,12 @@ enum LinkTargetShield {
 
 /// A markdown link whose target is a file on this Mac rather than a web
 /// address: `[words](/full/path:12)`, `[words](</path with spaces/a.md>)`,
-/// `[words](relative/path.md)`. Codex's own instructions tell its model to
-/// cite every file it mentions in the first two shapes; Claude Code writes
-/// the third.
+/// `[words](relative/path.md)`, `[words](file:///full/path#L10-L20)`.
+/// Codex's own instructions tell its model to cite every file it mentions
+/// in the first two shapes; Claude Code writes the third; the Antigravity
+/// CLI the fourth. A `file:` URL is read as the path it names and goes the
+/// way a plain path goes — never to the system as a `file:` URL, which
+/// macOS opens with whatever claims the file.
 ///
 /// The words alone would hide where the link goes, so the path is drawn
 /// after them the way Codex's terminal prints it: relative to the session's
@@ -93,19 +96,27 @@ struct FileLinkTarget: Equatable {
     /// escapes decoded — what is shown after the words.
     let written: String
     /// `written` without its line number (`:12`, `:12:5`, `#L12`,
-    /// `#L12C5`): the line is shown and not used.
+    /// `#L12C5`) or range of lines (`#L10-L20`): the line is shown and not
+    /// used.
     let path: String
 
     /// Nil for a target that names no file: a web address or any other
-    /// scheme (those go through `MarkdownInline.safeLink`), an anchor, a
-    /// protocol-relative address, an empty target.
+    /// scheme but `file:` (those go through `MarkdownInline.safeLink`), a
+    /// `file:` URL naming another host, an anchor, a protocol-relative
+    /// address, an empty target.
     init?(_ raw: String) {
         var target = raw.trimmingCharacters(in: .whitespaces)
         if target.hasPrefix("<"), target.hasSuffix(">") { target = String(target.dropFirst().dropLast()) }
-        guard !target.isEmpty, !target.hasPrefix("#"), !target.hasPrefix("//"),
-              Self.match(Self.scheme, in: target) == nil
-        else { return nil }
-        let decoded = target.contains("%") ? (target.removingPercentEncoding ?? target) : target
+        let decoded: String
+        if target.range(of: Self.fileScheme, options: [.regularExpression, .caseInsensitive]) != nil {
+            guard let local = Self.localPath(ofFileURL: target) else { return nil }
+            decoded = local
+        } else {
+            guard !target.isEmpty, !target.hasPrefix("#"), !target.hasPrefix("//"),
+                  Self.match(Self.scheme, in: target) == nil
+            else { return nil }
+            decoded = target.contains("%") ? (target.removingPercentEncoding ?? target) : target
+        }
         let line = Self.match(Self.lineNumber, in: decoded)
         let path = line.map { String(decoded[..<$0.lowerBound]) } ?? decoded
         guard !path.isEmpty else { return nil }
@@ -116,7 +127,33 @@ struct FileLinkTarget: Equatable {
     /// `name:` ahead of any slash is a URL's scheme — except `name:12`,
     /// which is a file and its line.
     private static let scheme = #"^[A-Za-z][A-Za-z0-9+.-]*:(?!\d+(?::\d+)?$)"#
-    private static let lineNumber = #"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?)$"#
+    /// The `file:` scheme, by the same rule: `file:12` is a file named
+    /// `file` and its line.
+    private static let fileScheme = #"^file:(?!\d+(?::\d+)?$)"#
+    private static let lineNumber = #"(?::\d+(?::\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$"#
+
+    /// The path a `file:` URL names, escapes decoded, with a `#L…` line
+    /// reference after it kept: `file:///path`, `file://localhost/path` or
+    /// `file:/path`. Nil for a URL naming another host (no file on this
+    /// Mac) or carrying a query; any other fragment is dropped.
+    private static func localPath(ofFileURL url: String) -> String? {
+        var rest = url.dropFirst("file:".count)
+        if rest.hasPrefix("//") {
+            rest = rest.dropFirst(2)
+            let host = rest.prefix { $0 != "/" }
+            guard host.isEmpty || host.lowercased() == "localhost" else { return nil }
+            rest = rest.dropFirst(host.count)
+        }
+        guard rest.hasPrefix("/"), !rest.contains("?") else { return nil }
+        var line = ""
+        if let hash = rest.firstIndex(of: "#") {
+            let fragment = "#" + rest[rest.index(after: hash)...]
+            if match(lineNumber, in: fragment)?.lowerBound == fragment.startIndex { line = fragment }
+            rest = rest[..<hash]
+        }
+        let path = String(rest)
+        return (path.contains("%") ? (path.removingPercentEncoding ?? path) : path) + line
+    }
 
     private static func match(_ pattern: String, in text: String) -> Range<String.Index>? {
         text.range(of: pattern, options: .regularExpression)

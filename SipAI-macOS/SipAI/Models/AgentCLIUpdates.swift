@@ -351,6 +351,9 @@ struct AgentCLIRelease {
         case npmLatestJSON
         /// The version on its own, as text.
         case plainText
+        /// Google's release manifest for the Antigravity CLI,
+        /// `{version, url, sha512}`: its `version` field.
+        case manifestJSON
     }
 
     let agentKey: String
@@ -367,10 +370,9 @@ struct AgentCLIRelease {
     ///
     /// Kimi has TWO, one per site — `code.kimi.com` for mainland China,
     /// `code.kimi.ai` for everywhere else — and kimi's updater names the
-    /// one of the region it is on: a login's saved host, else the
-    /// marker its installer wrote (read out of kimi's own
-    /// `kimiCodeInstallShUrl`). The first entry is the fallback of
-    /// `nativeInstallerAfterFailedCheck`.
+    /// one of the region it is on (`KimiSite`: how kimi decides it; read
+    /// out of kimi's own `kimiCodeInstallShUrl`). The first entry is the
+    /// fallback of `nativeInstallerAfterFailedCheck`.
     var nativeInstallers: [URL] = []
 
     /// The installer kimi's updater names when it declines a native
@@ -496,7 +498,7 @@ struct AgentCLIRelease {
         case .plainText:
             guard let text = String(data: data, encoding: .utf8) else { return nil }
             return CLIVersion.parse(text)
-        case .npmLatestJSON:
+        case .npmLatestJSON, .manifestJSON:
             guard let obj = (try? JSONSerialization.jsonObject(with: data))
                     as? [String: Any],
                   let raw = obj["version"] as? String else { return nil }
@@ -563,6 +565,12 @@ struct AgentCLIRelease {
     ///   `nativeInstallerAfterFailedCheck`. Guessing which install
     ///   source a machine has would be a worse answer than asking
     ///   kimi, and neither route guesses.
+    /// * agy — Google's release manifest for this Mac's platform, the file
+    ///   Google's installer and agy's own updater read. `agy update`
+    ///   replaces the program in place and keeps the old one beside it as
+    ///   `agy.<n>.old` until its next update; already current it says so
+    ///   and exits 0, and offline it exits 1 in its own words — so, as for
+    ///   every agent, the version moving is the verdict.
     static func measured(agentKey: String) -> AgentCLIRelease? {
         switch agentKey {
         case "claude_code":
@@ -595,6 +603,18 @@ struct AgentCLIRelease {
                                    payload: .plainText,
                                    updateArguments: ["upgrade"],
                                    nativeInstallers: [mainland, global])
+        case "agy":
+            #if arch(arm64)
+            let platform = "darwin_arm64"
+            #else
+            let platform = "darwin_amd64"
+            #endif
+            guard let url = URL(string:
+                "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/\(platform).json")
+            else { return nil }
+            return AgentCLIRelease(agentKey: agentKey, latestURL: url,
+                                   payload: .manifestJSON,
+                                   updateArguments: ["update"])
         default:
             return nil
         }
@@ -1028,19 +1048,25 @@ enum CodexAppServerCall {
     /// The answer object — `result` or `error` under `answerId` — or
     /// nil for a codex with no app-server, one that exited first, or
     /// one that never answered inside the ceiling.
-    nonisolated static func run(binary: String, request: String) async -> [String: Any]? {
-        await run(binary: binary, requests: [request], awaiting: [answerId])[answerId]
+    nonisolated static func run(
+        binary: String, request: String, home: [String: String] = [:]
+    ) async -> [String: Any]? {
+        await run(binary: binary, requests: [request], awaiting: [answerId], home: home)[answerId]
     }
 
     /// Several requests down one process, answered by id. The wait
     /// ends when every awaited id has answered or at the ceiling;
     /// whatever answered by then is returned. Empty for a codex with
     /// no app-server or one that exited first.
-    nonisolated static func run(binary: String, requests: [String],
-                                awaiting: Set<Int>,
-                                experimental: Bool = false) async -> [Int: [String: Any]] {
+    /// `home` names the account's folder (`AgentHome.environment`); empty
+    /// is the tool's own.
+    nonisolated static func run(
+        binary: String, requests: [String], awaiting: Set<Int>, experimental: Bool = false,
+        home: [String: String] = [:]
+    ) async -> [Int: [String: Any]] {
         await ShellEnvironment.prepare()
-        let environment = AgentRunner.buildEnvironment()
+        var environment = AgentRunner.buildEnvironment()
+        for (k, v) in home { environment[k] = v }
         let opening = experimental ? experimentalHandshake : handshake
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
@@ -2042,9 +2068,9 @@ final class AgentCLIUpdateMonitor: ObservableObject {
 
     /// The vendor's installer script, fetched over SipAI's own
     /// connection and run non-interactively — the route kimi's native
-    /// UPDATE takes, and the route a fresh INSTALL of claude or kimi
-    /// takes from the Agent Guide (`AgentGuideActions`), which is why
-    /// it is not private. `arguments` is handed the staged script's
+    /// UPDATE takes, and the route a fresh INSTALL of claude, kimi or
+    /// agy takes from the Agent Guide (`AgentGuideActions`), which is
+    /// why it is not private. `arguments` is handed the staged script's
     /// path; `environment` rides on top of the agent-turn environment.
     /// Returns the script's output tail, or a sentence saying why it
     /// never ran. Cancel goes through `state[key].updateProcess`, the
@@ -2355,7 +2381,8 @@ final class AgentCLIUpdateMonitor: ObservableObject {
             CodexCatalog.shared.reloadAfterBinaryChange()
         default:
             // Kimi's catalog fingerprints its own config file and
-            // re-reads on change, so it needs no prompting.
+            // re-reads on change; the Antigravity CLI's is learned from
+            // its answers to each turn. Neither needs prompting.
             break
         }
     }

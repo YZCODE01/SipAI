@@ -14,10 +14,11 @@
 # report.
 #
 # Run it after touching anything that decides a model's NAME or the
-# effort levels offered for it, and after every Claude Code upgrade: the
-# table both are read from is an object literal inside claude's
-# executable, in a shape that is Anthropic's to change. Sections 12 and
-# 13 parse whatever claude is installed here, and section 14 RUNS it —
+# effort levels offered for it, and after every Claude Code upgrade: both
+# are read from a table inside claude's executable, or from what claude
+# states when asked where its program holds none (section 15), in shapes
+# that are Anthropic's to change. Sections 12 and 13 read whatever claude
+# is installed here, and section 14 RUNS it —
 # one-line turns against the local fake endpoint in ../ChatOnlyMode
 # (junk key, throwaway config directory; no provider is reached and no
 # token is spent) — to hold the levels the picker offers to what claude
@@ -32,10 +33,15 @@ here="$(cd "$(dirname "$0")" && pwd)"
 out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 swiftc -O -o "$out/modelchipharness" \
-  "$here/Stubs.swift" "$here/main.swift" \
+  "$here/Stubs.swift" "$here/StatedModels.swift" "$here/main.swift" \
   "$here/../../SipAI/Models/AgentLaunchOptions.swift" \
+  "$here/../../SipAI/Models/ClaudeStatedModels.swift" \
+  "$here/../../SipAI/Models/ClaudeAutoCompact.swift" \
+  "$here/../../SipAI/Models/AgentAccounts.swift" \
   "$here/../../SipAI/Models/SkillModel.swift" \
+  "$here/../../SipAI/Models/SkillModel+Antigravity.swift" \
   "$here/../../SipAI/Models/KimiToolPolicy.swift" \
   "$here/../../SipAI/Models/ConfigManager.swift" \
+  "$here/../../SipAI/Models/ConfigManager+ClaudeFastMode.swift" \
   "$here/../../SipAI/Models/ProviderCatalog.swift"
 "$out/modelchipharness" "${1:-$here/../..}" "$here"

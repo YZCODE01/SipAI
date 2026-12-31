@@ -6,8 +6,8 @@
 // How a skill belongs to an agent. Each agent reads its OWN skills
 // folder (Claude Code `~/.claude/skills`, Codex `~/.codex/skills`, Kimi
 // Code `~/.kimi-code/skills`; inside a project the `.claude/skills`,
-// `.codex/skills` and `.kimi-code/skills` at its root) plus, for Codex
-// and Kimi, the common `.agents/skills`. SipAI keeps the real files of
+// `.codex/skills` and `.kimi-code/skills` at its root) plus, for every
+// one but Claude Code, the common `.agents/skills`. SipAI keeps the real files of
 // the skills it manages in its own library (`~/.sipai/skills`, and
 // `.sipai/skills` at a project's root), which no agent reads, and gives
 // an agent a skill by putting a LINK to it in that agent's own folder.
@@ -30,7 +30,8 @@ enum SkillAgent {
     static let claude = "claude_code"
     static let codex = "codex"
     static let kimi = "kimi"
-    static let all = [claude, codex, kimi]
+    static let antigravity = "agy"
+    static let all = [claude, codex, kimi, antigravity]
 
     /// Whether one message can carry only ONE skill the user starts.
     /// Kimi's own front end (`kimi acp`) reads one leading `/skill:name`
@@ -38,8 +39,8 @@ enum SkillAgent {
     /// input — a second `/skill:` in it is text (measured). So a Kimi
     /// session's chip, and a Kimi task, hold one skill at a time: two
     /// ticked would load one with the next message and leave the other,
-    /// and a scheduled run has no next message. Claude and Codex load
-    /// every skill a message names, in one request.
+    /// and a scheduled run has no next message. Claude, Codex and the
+    /// Antigravity CLI load every skill a message names, in one request.
     static func oneSkillPerMessage(_ agent: String) -> Bool {
         agent == kimi
     }
@@ -49,7 +50,7 @@ enum SkillAgent {
     /// bare name, never another agent's spelling.
     static func invocation(of name: String, agent: String) -> String {
         switch agent {
-        case claude: return "/" + name
+        case claude, antigravity: return "/" + name
         case codex: return "$" + name
         case kimi:  return "/skill:" + name
         default:    return name
@@ -94,9 +95,9 @@ struct SkillEnvironment: Equatable {
 enum SkillRootKind: Hashable {
     /// An agent's own folder. SipAI writes links here.
     case own
-    /// `.agents/skills`, which Codex and Kimi both read. SipAI never
-    /// adds anything here; it only moves a skill out when one of the two
-    /// should stop having it.
+    /// `.agents/skills`, which every agent but Claude Code reads. SipAI
+    /// never adds anything here; it only moves a skill out when one of
+    /// them should stop having it.
     case common
     /// SipAI's library. No agent reads it.
     case library
@@ -125,9 +126,9 @@ struct SkillRoot: Hashable {
 enum SkillRoots {
     /// A folder's project root: the nearest ancestor holding `.git`,
     /// else the folder itself. Project skills are written here, the one
-    /// place all three agents look: Claude walks up from the folder to
-    /// the repository root, Codex walks down from it, and Kimi reads it
-    /// alone.
+    /// place every agent looks: Claude and the Antigravity CLI walk up
+    /// from the folder to the repository root, Codex walks down from it,
+    /// and Kimi reads it alone.
     static func projectRoot(of folder: URL,
                             fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> URL {
         let start = pathURL(folder)
@@ -159,6 +160,14 @@ enum SkillRoots {
     /// The folder an agent reads as its own — where SipAI puts its links.
     /// Nil for an agent the skills code does not name: a link made in
     /// another agent's folder would give the skill to that agent instead.
+    ///
+    /// The Antigravity CLI has no home variable (its folders move with
+    /// HOME) and reads no `.antigravity` folder in a project: globally its
+    /// own folder is `~/.gemini/config/skills`, where agy's own tools
+    /// write a skill; in a project, of the four spellings it reads
+    /// (`.agents`, `.agent`, `_agents`, `_agent`), `.agent/skills` — the
+    /// first is the common folder Codex and Kimi read too, and neither
+    /// reads the other three.
     static func ownFolder(agent: String, scope: SkillScope,
                           env: SkillEnvironment, projectRoot: URL?) -> URL? {
         switch scope {
@@ -167,6 +176,8 @@ enum SkillRoots {
             case SkillAgent.claude: return env.claudeConfigDir.appendingPathComponent("skills", isDirectory: true)
             case SkillAgent.codex: return env.codexHome.appendingPathComponent("skills", isDirectory: true)
             case SkillAgent.kimi:  return env.kimiHome.appendingPathComponent("skills", isDirectory: true)
+            case SkillAgent.antigravity:
+                return env.home.appendingPathComponent(".gemini/config/skills", isDirectory: true)
             default:               return nil
             }
         case .folder:
@@ -175,18 +186,35 @@ enum SkillRoots {
             case SkillAgent.claude: return root.appendingPathComponent(".claude/skills", isDirectory: true)
             case SkillAgent.codex: return root.appendingPathComponent(".codex/skills", isDirectory: true)
             case SkillAgent.kimi:  return root.appendingPathComponent(".kimi-code/skills", isDirectory: true)
+            case SkillAgent.antigravity: return root.appendingPathComponent(".agent/skills", isDirectory: true)
             default:               return nil
             }
         }
     }
 
-    /// The common folder Codex and Kimi both read.
+    /// The global folders the Antigravity CLI reads besides its own, and
+    /// SipAI writes in neither: its own app's (`~/.gemini/antigravity-cli`)
+    /// and Gemini CLI's, which Gemini CLI reads too — a skill taken from
+    /// there would be taken from Gemini CLI as well.
+    static let antigravityAlsoReadGlobally = [".gemini/antigravity-cli/skills", ".gemini/skills"]
+
+    /// The project folders the Antigravity CLI reads besides its own and
+    /// the common one, at the project root and at every level below it to
+    /// where it starts. Nobody else reads them, and SipAI writes in
+    /// neither.
+    static let antigravityAlsoReadInProjects = ["_agents/skills", "_agent/skills"]
+
+    /// The common folder (`commonReaders`).
     static func common(scope: SkillScope, env: SkillEnvironment, projectRoot: URL?) -> URL {
         switch scope {
         case .global: return env.home.appendingPathComponent(".agents/skills", isDirectory: true)
         case .folder: return (projectRoot ?? env.home).appendingPathComponent(".agents/skills", isDirectory: true)
         }
     }
+
+    /// The agents that read a common folder, the global one and a
+    /// project's alike.
+    static let commonReaders = [SkillAgent.codex, SkillAgent.kimi, SkillAgent.antigravity]
 
     /// Every folder a scan reads: the global ones, and — given a working
     /// folder — the ones that folder adds.
@@ -203,7 +231,7 @@ enum SkillRoots {
         }
         roots += [
             SkillRoot(url: common(scope: .global, env: env, projectRoot: nil),
-                      kind: .common, scope: .global, readers: [SkillAgent.codex, SkillAgent.kimi]),
+                      kind: .common, scope: .global, readers: commonReaders),
             SkillRoot(url: env.codexHome.appendingPathComponent("skills/.system", isDirectory: true),
                       kind: .readOnly, scope: .global, readers: [SkillAgent.codex],
                       sourceLabel: "Built-in"),
@@ -211,6 +239,11 @@ enum SkillRoots {
                       kind: .readOnly, scope: .global, readers: [SkillAgent.claude],
                       sourceLabel: "claude.ai", nested: true),
         ]
+        roots += antigravityAlsoReadGlobally.map { name in
+            SkillRoot(
+                url: env.home.appendingPathComponent(name, isDirectory: true),
+                kind: .own, scope: .global, readers: [SkillAgent.antigravity], managed: false)
+        }
         guard let folder else { return roots }
         let start = pathURL(folder)
         let root = projectRoot(of: start, fileExists: fileExists)
@@ -227,10 +260,15 @@ enum SkillRoots {
                     .map { SkillRoot(url: $0, kind: .own, scope: .folder, readers: [agent]) }
             }
             roots += [
-                SkillRoot(url: common(scope: .folder, env: env, projectRoot: root),
-                          kind: .common, scope: .folder,
-                          readers: [SkillAgent.codex, SkillAgent.kimi]),
+                SkillRoot(
+                    url: common(scope: .folder, env: env, projectRoot: root), kind: .common, scope: .folder,
+                    readers: commonReaders),
             ]
+            roots += antigravityAlsoReadInProjects.map { name in
+                SkillRoot(
+                    url: root.appendingPathComponent(name, isDirectory: true),
+                    kind: .own, scope: .folder, readers: [SkillAgent.antigravity], managed: false)
+            }
         }
         // Between the root and the folder (`betweenFolders`).
         var dir = start
@@ -251,19 +289,25 @@ enum SkillRoots {
     /// on each tool's own listing): Claude reads `.claude/skills` at
     /// every level, walking up from where it starts; Codex reads both
     /// `.codex/skills` and `.agents/skills` at every level, walking down
-    /// from the root. Kimi reads the root alone. SipAI writes in none of
-    /// them (`SkillRoot.managed`).
+    /// from the root; the Antigravity CLI reads `.agents/skills` and its
+    /// three other spellings at every level, walking up. Kimi reads the
+    /// root alone. SipAI writes in none of them (`SkillRoot.managed`).
     static let betweenFolders: [(name: String, kind: SkillRootKind, readers: [String])] = [
         (".claude/skills", .own, [SkillAgent.claude]),
         (".codex/skills", .own, [SkillAgent.codex]),
-        (".agents/skills", .common, [SkillAgent.codex]),
+        (".agents/skills", .common, [SkillAgent.codex, SkillAgent.antigravity]),
+        (".agent/skills", .own, [SkillAgent.antigravity]),
+        ("_agents/skills", .own, [SkillAgent.antigravity]),
+        ("_agent/skills", .own, [SkillAgent.antigravity]),
     ]
 
     /// The skills folders of a folder that is its own project — a
     /// repository's root, or a folder with no repository around it: each
-    /// agent's own, the common one and SipAI's library.
+    /// agent's own, the common one, the others the Antigravity CLI reads
+    /// and SipAI's library.
     static let levelFolders = [".claude/skills", ".agents/skills", ".codex/skills",
-                               ".kimi-code/skills", ".sipai/skills"]
+                               ".kimi-code/skills", ".agent/skills", "_agents/skills",
+                               "_agent/skills", ".sipai/skills"]
 
     /// How far below a chosen folder the walk looks, how many folders it
     /// looks in, and how many subfolders it hands back. Each one found is
@@ -275,8 +319,8 @@ enum SkillRoots {
 
     /// The folders below `folder` that hold skills of their own — a
     /// project inside a workspace, a package in a monorepo. A session
-    /// started in `folder` is not started with them (Codex and Kimi never
-    /// read below where they start; Claude adds a folder's
+    /// started in `folder` is not started with them (Codex, Kimi and the
+    /// Antigravity CLI never read below where they start; Claude adds a folder's
     /// `.claude/skills` only once it works on a file in it), so Settings →
     /// Skills reads each as a folder of its own and draws it as a
     /// subfolder.
@@ -382,9 +426,10 @@ enum SkillRoots {
     /// Whether a read of `dir` would find a skill at `dir`'s own level —
     /// what `scanRoots` reads there and `SkillScan.read` makes a row of.
     /// A folder that is its own project is read in all its skills folders
-    /// (`levelFolders`); one inside a repository only where Claude and
-    /// Codex look (`betweenFolders`). An entry is a skill when it holds a
-    /// SKILL.md, or is a link to nothing (drawn as a broken link) — a
+    /// (`levelFolders`); one inside a repository only where Claude, Codex
+    /// and the Antigravity CLI look (`betweenFolders`). An entry is a
+    /// skill when it holds a SKILL.md, or is a link to nothing (drawn as
+    /// a broken link) — a
     /// link in SipAI's library is no library skill, and a link to a
     /// folder with no SKILL.md is no skill at all.
     static func holdsSkills(_ dir: String, ownProject: Bool, fm: FileManager = .default) -> Bool {
@@ -557,6 +602,10 @@ struct SkillFrontmatter: Equatable {
     /// none. A `reference` skill is one kimi's model may read and the
     /// user cannot start (`kimiUserCanStart`).
     var type: String? = nil
+    /// The Antigravity CLI: `disable-slash-command: true` — the model may
+    /// use it, and agy offers it to nobody by name (it is in none of the
+    /// commands a session lists, and `/name` resolves nothing).
+    var slashCommandOff = false
     /// The text below the frontmatter.
     var body: String = ""
 
@@ -609,6 +658,7 @@ struct SkillFrontmatter: Equatable {
             case _ where isOnlyWhenCalledKey(key):
                 out.disableModelInvocation = isTrue(value)
             case "user-invocable": out.userInvocable = !isFalse(value)
+            case "disable-slash-command": out.slashCommandOff = isTrue(value)
             case "context": out.runsForked = value.lowercased() == "fork"
             case "allowed-tools": out.allowedTools = value.isEmpty ? nil : value
             case "type":
@@ -856,7 +906,10 @@ enum SkillFormat {
     static let kimiTypes: Set<String> = ["prompt", "inline", "flow", "reference"]
 
     /// Whether `agent` skips a skill over `problem` — the measured table.
-    /// Claude skips none of them.
+    /// Claude skips none of them. The Antigravity CLI's problems are read
+    /// off the header as it reads it (`problems(in:readBy:)`): it mends a
+    /// one-line description holding a colon and reads a typed name as
+    /// text before it parses, so neither reaches this table as a fault.
     static func skips(_ problem: SkillFormatProblem, agent: String) -> Bool {
         switch agent {
         case SkillAgent.codex:
@@ -868,6 +921,12 @@ enum SkillFormat {
         case SkillAgent.kimi:
             switch problem {
             case .byteOrderMark, .nameTooLong, .tabLine, .lineSeparator: return false
+            case .indentedHeader(let kimi, _): return kimi
+            default: return true
+            }
+        case SkillAgent.antigravity:
+            switch problem {
+            case .byteOrderMark, .noName, .noDescription, .nameTooLong, .unsupportedType: return false
             case .indentedHeader(let kimi, _): return kimi
             default: return true
             }
@@ -2157,7 +2216,7 @@ enum SkillFormat {
     /// The end of "… doesn’t load it: …" for a folder name Claude offers
     /// no skill under.
     static var folderNameClause: String {
-        String(localized: "its folder’s name holds a hidden or direction-changing character, a space at either end or two in a row, a blank other than a space, a stray accent mark, or < or >",
+        String(localized: "its folder’s name holds a space, a hidden or direction-changing character, another blank, a stray accent mark, or < or >",
                comment: "Skills: why Claude Code skips a skill, the end of a sentence — its folder's name has a character Claude does not offer a skill under")
     }
 
@@ -2363,7 +2422,9 @@ struct SkillShareCheck: Equatable {
             check.refusal = .nameTaken
             return check
         }
-        if target == SkillAgent.claude, ClaudeSkillNames.refusesFolderName(folderName) {
+        if target == SkillAgent.claude,
+           ClaudeSkillNames.refusesFolderName(
+               folderName, frontmatterName: skillText.flatMap { SkillFrontmatter.parse($0).name }) {
             check.refusal = .folderName
             return check
         }
@@ -2371,7 +2432,7 @@ struct SkillShareCheck: Equatable {
             check.refusal = .noSkillFile
             return check
         }
-        let problems = SkillFormat.problems(in: text).filter { SkillFormat.skips($0, agent: target) }
+        let problems = SkillFormat.problems(in: text, readBy: target).filter { SkillFormat.skips($0, agent: target) }
         if let unfixable = problems.first(where: { !SkillFormat.fixable($0) }) {
             check.refusal = .cannotFix(unfixable)
             return check
@@ -2472,7 +2533,8 @@ struct SkillEntry: Equatable {
     var codexImplicitOff = false
     var sourceLabel: String? = nil
     /// What in its SKILL.md keeps some agent from loading it
-    /// (`SkillFormat.problems`).
+    /// (`SkillFormat.problems`) — as THIS entry's agent reads the header
+    /// (`SkillFormat.problems(in:readBy:)`).
     var formatProblems: [SkillFormatProblem] = []
 }
 
@@ -2554,6 +2616,10 @@ enum SkillScan {
             let fm = SkillFrontmatter.parse(f.skillText ?? "")
             let name = fm.name ?? f.dirName
             let problems = f.skillText.map(SkillFormat.problems(in:)) ?? []
+            // The Antigravity CLI reads a header its own way, so its entry
+            // carries what IT finds (`problems(in:readBy:)`).
+            let antigravityProblems = f.root.readers.contains(SkillAgent.antigravity)
+                ? f.skillText.map { SkillFormat.problems(in: $0, readBy: SkillAgent.antigravity) } ?? [] : problems
             for agent in f.root.readers {
                 out.append(SkillEntry(
                     agent: agent,
@@ -2565,7 +2631,7 @@ enum SkillScan {
                     frontmatter: fm,
                     codexImplicitOff: !SkillCodexPolicy.allowsImplicitInvocation(yaml: f.codexYaml),
                     sourceLabel: f.root.sourceLabel,
-                    formatProblems: problems))
+                    formatProblems: agent == SkillAgent.antigravity ? antigravityProblems : problems))
             }
         }
         return out
@@ -2636,20 +2702,26 @@ struct SkillRow: Identifiable, Equatable {
     }
 
     /// Why `agent` does not load this skill, nil when nothing says it
-    /// does not. Codex's own report where it gave one; for Kimi, which
-    /// has no listing to ask, the measured rules (`SkillFormat`); Claude
-    /// loads every SKILL.md shape, and offers no skill under a folder name
-    /// it refuses (`ClaudeSkillNames`) — the name of the entry in the
-    /// folder it reads, a link's own name included.
+    /// does not. Codex's own report where it gave one; for Kimi and the
+    /// Antigravity CLI, which SipAI asks for no listing, the measured
+    /// rules (`SkillFormat`) over the header as each reads it (its own
+    /// entry's problems); Claude loads every SKILL.md shape, and offers
+    /// no skill under a folder name it refuses (`ClaudeSkillNames`) — the
+    /// name of the entry in the folder it reads, a link's own name
+    /// included — nor one it could only call by a folder name with a
+    /// space in it. A row with no path is one Claude itself reported — a
+    /// built-in, a plugin's — and so loads: it has no folder to judge.
     func notLoaded(by agent: String) -> SkillNotLoaded? {
         guard let entry = entries[agent] else { return nil }
         if let words = loadErrors[agent] { return .agentSaid(words) }
-        if agent == SkillAgent.claude,
-           ClaudeSkillNames.refusesFolderName((entry.entryPath as NSString).lastPathComponent) {
-            return .folderName
+        if agent == SkillAgent.claude, !entry.entryPath.isEmpty {
+            let folder = (entry.entryPath as NSString).lastPathComponent
+            if ClaudeSkillNames.refusesFolderName(folder, frontmatterName: entry.frontmatter.name) {
+                return .folderName
+            }
         }
-        guard agent == SkillAgent.kimi,
-              let first = formatProblems.first(where: { SkillFormat.skips($0, agent: agent) })
+        guard agent == SkillAgent.kimi || agent == SkillAgent.antigravity,
+              let first = entry.formatProblems.first(where: { SkillFormat.skips($0, agent: agent) })
         else { return nil }
         return .format(first)
     }
@@ -2668,8 +2740,8 @@ struct SkillShareTarget: Identifiable, Equatable {
 struct SkillShareHint: Equatable {
     /// The other listed agents that have the skill.
     let sharedWith: [String]
-    /// Its files sit in `.agents/skills`, which Codex and Kimi Code both
-    /// read with no link of their own — said in the hint, since nothing
+    /// Its files sit in `.agents/skills`, which its readers read with no
+    /// link of their own — said in the hint, since nothing
     /// else on the row tells such a skill from one SipAI links.
     let inCommonFolder: Bool
 }
@@ -2867,7 +2939,7 @@ enum SkillGrouping {
         switch entry.agent {
         case SkillAgent.codex:
             return entry.codexImplicitOff ? .userInvocableOnly : .on
-        case SkillAgent.claude, SkillAgent.kimi:
+        case SkillAgent.claude, SkillAgent.kimi, SkillAgent.antigravity:
             return entry.frontmatter.disableModelInvocation ? .userInvocableOnly : .on
         default:
             // No agent the skills code names reads the skill there.
@@ -3033,17 +3105,26 @@ enum SkillName {
 /// text-style selector, a joiner, a keycap mark, a skin tone or a tag
 /// inside one is fine — a selector before a skin tone, or a joiner with
 /// no emoji after it, is not — and it takes a joiner or non-joiner out of
-/// an Indic or Arabic word before looking. A plain space inside, an
-/// accent, CJK, a colon inside or at the end are offered. Not told apart
-/// here, so such a skill is listed as Claude's and its load fails: a
-/// script-specific mark on a Latin letter, which Claude also refuses.
+/// an Indic or Arabic word before looking. An accent, CJK, a colon inside
+/// or at the end are offered.
+///
+/// A plain space inside passes the test and still names no command: a
+/// `name:` with one is ignored like one the test refuses, and a skill
+/// whose folder's name has one is offered only under a `name:` Claude
+/// takes (`refusesFolderName(_:frontmatterName:)`). Refusing every such
+/// folder would dim skills Claude loads.
+///
+/// Not told apart here, so such a skill is listed as Claude's and its
+/// load fails: a script-specific mark on a Latin letter, which Claude
+/// also refuses.
 enum ClaudeSkillNames {
     /// Blanks and fillers Claude refuses beside those a category names:
     /// the braille blank, the object replacement mark, the musical null
     /// notehead, the Egyptian hieroglyph fillers and the Khitan filler.
     private static let fillers: Set<UInt32> = [0x2800, 0xFFFC, 0x1D159, 0x13441, 0x13442, 0x16FE4]
 
-    /// Whether Claude refuses `name` as a skill's `name:`.
+    /// Whether Claude's name test refuses `name`: the test a skill's
+    /// folder name and its `name:` both have to pass.
     static func refuses(_ name: String) -> Bool {
         if name.isEmpty || name.utf16.count > 256 { return true }
         if name.hasPrefix(" ") || name.hasSuffix(" ") || name.contains("  ") { return true }
@@ -3087,16 +3168,23 @@ enum ClaudeSkillNames {
         return false
     }
 
-    /// Whether Claude refuses `name` as a skill's folder name: the `name:`
-    /// test, and no colon at the start.
-    static func refusesFolderName(_ name: String) -> Bool {
-        name.hasPrefix(":") || refuses(name)
+    /// Whether Claude offers no skill from a folder named `name` whose
+    /// SKILL.md states `frontmatterName` as its `name:` (nil: none).
+    /// Either Claude reads no skill there at all — the folder's name
+    /// fails the test, starts with a colon or has a space beside one — or
+    /// the only name it could call the skill by has a space in it, which
+    /// no command can hold: the folder's, where the `name:` is missing or
+    /// ignored.
+    static func refusesFolderName(_ name: String, frontmatterName: String? = nil) -> Bool {
+        if name.hasPrefix(":") || name.contains(" :") || name.contains(": ") || refuses(name) { return true }
+        return offered(frontmatterName: frontmatterName, folder: name).contains(" ")
     }
 
     /// The name Claude offers a skill under: its `name:`, unless Claude
-    /// ignores that one, then its folder's.
+    /// ignores that one — one the test refuses, or one with a space in it
+    /// — then its folder's.
     static func offered(frontmatterName: String?, folder: String) -> String {
-        guard let name = frontmatterName, !refuses(name) else { return folder }
+        guard let name = frontmatterName, !refuses(name), !name.contains(" ") else { return folder }
         return name
     }
 
@@ -3494,10 +3582,10 @@ enum SkillEvidence: Equatable {
     /// The agent summarised the conversation: what it held before is
     /// gone. SipAI runs each turn as a new process, and neither Claude
     /// nor Codex carries a skill loaded in an earlier process across a
-    /// summary. Kimi keeps the messages the user sent — the skills they
-    /// started among them — while they fit its budget for them, and says
-    /// in its own record when they did not: what survived such a summary
-    /// is listed again right after this (`SkillEvidenceReader.evidence`).
+    /// summary. Kimi keeps messages the user sent — the skills they
+    /// started among them — and says in its own record which: what
+    /// survived such a summary is listed again right after this
+    /// (`SkillEvidenceReader.evidence`).
     case compaction
 }
 
@@ -3560,9 +3648,10 @@ struct SkillChoice: Identifiable, Equatable {
 }
 
 /// How a session reaches a skill that lives in a subfolder of its folder
-/// — one it is not STARTED with: Codex and Kimi never read below where a
-/// session starts, and Claude adds a subfolder's skills only once it
-/// works on a file there. Measured on the installed tools, token-free:
+/// — one it is not STARTED with: Codex, Kimi and the Antigravity CLI
+/// never read below where a session starts, and Claude adds a subfolder's
+/// skills only once it works on a file there. Measured on the installed
+/// tools, token-free:
 ///
 /// * Claude: `--add-dir <subfolder>` lists that folder's skills as the
 ///   project's, and the quiet `/name` loads one. Nothing else of it
@@ -3576,6 +3665,11 @@ struct SkillChoice: Identifiable, Equatable {
 ///   all load nothing.
 /// * Kimi: no way from a session started above — its front end's extra
 ///   session folders add no skills.
+/// * The Antigravity CLI: its front end's extra session folders
+///   (`additionalDirectories`) do add a folder's skills — and the folder's
+///   own rule files (AGENTS.md, GEMINI.md) with them, which a session
+///   started above never reads. Not offered: loading a skill must not
+///   change which instructions the turn runs under.
 ///
 /// Each is offered only on a tool at least as new as the one it was
 /// measured on (`claudeFloor`, `codexFloor`): an older one may take the
@@ -3629,7 +3723,7 @@ enum SkillSubfolderReach {
                 return String(localized: "Loads from a subfolder in any mode but Chat only, or in a session started in the subfolder.",
                               comment: "Skill chip: a Codex skill in a subfolder of the session's folder cannot be loaded in the chosen mode (Chat only)")
             }
-        case SkillAgent.kimi:
+        case SkillAgent.kimi, SkillAgent.antigravity:
             return String(localized: "Loads only in a session started in its subfolder.",
                           comment: "Skill chip: a skill in a subfolder of the session's folder that this agent cannot load from the session")
         default:
@@ -3678,9 +3772,9 @@ enum SkillSwitchRule {
     /// why — the pane draws the reason beside the disabled choice.
     static func refusal(row: SkillRow, agent: String, label: String) -> String? {
         switch agent {
-        case SkillAgent.kimi:
+        case SkillAgent.kimi, SkillAgent.antigravity:
             return String(localized: "\(label) has no switch for a skill. Delete it from \(label) to take it away.",
-                          comment: "Skills: why Kimi's off switch is disabled; placeholders are the agent label, twice")
+                          comment: "Skills: Off disabled — the agent has no switch; placeholders are the agent label")
         case SkillAgent.claude where row.isReadOnly:
             return String(localized: "\(label) doesn’t switch this skill one by one.",
                           comment: "Skills: why Claude's switch is disabled for a plugin or bundled skill; placeholder is the agent label")
@@ -3757,20 +3851,21 @@ enum SkillDirectory {
 /// One row of a conversation, as far as skills are concerned.
 enum SkillTranscriptMark {
     /// A message from the user: what SipAI loaded with it, and its text
-    /// (a skill the user typed is read off it).
-    case user(text: String, loadedSkills: [String])
+    /// (a skill the user typed is read off it). `opensSession`: it is known
+    /// to be the session's first.
+    case user(text: String, loadedSkills: [String], opensSession: Bool = false)
     /// A tool call — the model's own Skill call is a load.
     case tool(name: String, input: [String: Any])
     /// The agent said or did something: whatever was sent before this
     /// reached it. Only a LIVE row needs it (`delivered`) — a row read
     /// off the transcript is there because the agent recorded it.
     case answered
-    /// The agent summarised the conversation. `keepsUserLoads`: its own
-    /// record of the summary says every message the user sent before it
-    /// is still in the conversation, whole — Kimi's, when it did not have
-    /// to trim them (`KimiSessionScanner.compactionKeepsUserMessages`).
-    /// Never true of Claude or Codex.
-    case compaction(keepsUserLoads: Bool)
+    /// The agent summarised the conversation. `keeping`: how many of the
+    /// messages the user sent before it are still in the conversation,
+    /// whole — the oldest `first` and the newest `last` — by its own
+    /// record of the summary (`KimiSessionScanner.keptUserMessages`). None
+    /// for Claude and Codex.
+    case compaction(keeping: (first: Int, last: Int))
 }
 
 enum SkillEvidenceReader {
@@ -3779,41 +3874,47 @@ enum SkillEvidenceReader {
     /// A summary is the agent's own to describe. Claude re-attaches only
     /// what its own process loaded and Codex drops an injected skill
     /// (both measured), so theirs empties the conversation of skills and
-    /// a pick goes again with the next message. Kimi's keeps every
-    /// message the USER sent — a skill they started is one, its whole
-    /// text — within a budget of its own (20,000 tokens; past it the
-    /// oldest is cut to 2,000 and the middle dropped, measured: a long
-    /// skill loaded first came back without its end), and drops a skill
-    /// the MODEL loaded itself. Its record says which happened
-    /// (`keepsUserLoads`): kept whole, the user's loads are still held —
-    /// sent again there would be two copies, and one more at every later
-    /// summary — and trimmed, they go again like anyone's.
+    /// a pick goes again with the next message. Kimi's keeps messages the
+    /// USER sent — a skill they started is one, its whole text — the first
+    /// of the session and the newest that fit, and drops a skill the MODEL
+    /// loaded itself. Its record counts what it kept at each end
+    /// (`keeping`), so a load is still held exactly when its message is
+    /// one of those: sent again there would be two copies, and one more at
+    /// every later summary.
+    ///
+    /// The messages kept at the front are claimed only when the marks show
+    /// the session's first message: a read that began later cannot say
+    /// which ones they are.
     static func evidence(_ marks: [SkillTranscriptMark], agent: String) -> [SkillEvidence] {
         var out: [SkillEvidence] = []
-        // What the user's own messages loaded since the last summary that
-        // did not keep them.
-        var userLoads: [String] = []
+        // What each of the user's messages still in the conversation
+        // loaded, oldest first, and whether the oldest opened the session.
+        var messages: [[String]] = []
+        var fromStart = false
         for mark in marks {
             switch mark {
-            case .user(let text, let loaded):
+            case .user(let text, let loaded, let opensSession):
                 let names = loaded + typedSkills(in: text, agent: agent)
-                if !names.isEmpty {
-                    out.append(.loaded(names))
-                    userLoads += names
+                if !names.isEmpty { out.append(.loaded(names)) }
+                if opensSession {
+                    messages = []
+                    fromStart = true
                 }
+                messages.append(names)
             case .tool(let name, let input):
                 if let skill = SkillRecords.skillToolName(name: name, input: input) {
                     out.append(.loaded([skill]))
                 }
             case .answered:
                 break
-            case .compaction(let keepsUserLoads):
+            case .compaction(let keeping):
                 out.append(.compaction)
-                if keepsUserLoads {
-                    if !userLoads.isEmpty { out.append(.loaded(userLoads)) }
-                } else {
-                    userLoads = []
-                }
+                let first = fromStart ? min(keeping.first, messages.count) : 0
+                let rest = messages.dropFirst(first)
+                fromStart = fromStart && (first > 0 || keeping.last >= rest.count)
+                messages = messages.prefix(first) + rest.suffix(keeping.last)
+                let held = messages.flatMap { $0 }
+                if !held.isEmpty { out.append(.loaded(held)) }
             }
         }
         return out
@@ -3877,6 +3978,11 @@ enum SkillEvidenceReader {
             guard t.hasPrefix("/skill:") else { return [] }
             let name = t.dropFirst("/skill:".count)
             return name.isEmpty || name.contains(where: \.isWhitespace) ? [] : [String(name)]
+        case SkillAgent.antigravity:
+            // A `/name` agy does not offer goes to the model as words, and
+            // is recorded so: only agy's own note says a skill loaded, and
+            // both readers carry it as the row's `loadedSkills`.
+            return []
         default:
             return []
         }

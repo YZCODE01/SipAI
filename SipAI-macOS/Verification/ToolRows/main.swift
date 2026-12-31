@@ -1,5 +1,5 @@
 // What a tool row says, live and reopened — see run.sh for what is pinned
-// and why. Sections 1–4 are pure, section 5 reads the sources, and
+// and why. Sections 1–4 and 8 are pure, section 5 reads the sources, and
 // section 6 (last) drives the real codex and kimi, token-free.
 
 import Foundation
@@ -53,7 +53,13 @@ if CommandLine.arguments.count > 3, CommandLine.arguments[3] == "titles" {
         (["web_search", "web_search_call"], "tool.title.search", "Search"),
         (["image_view", "view_image"], "tool.title.viewed-image", "Viewed image"),
         (["todo_list"], "tool.title.todo", "Todo"),
+        (["sleep"], "tool.title.sleep", "Sleep"),
         (["AskUserQuestion"], "tool.title.question", "Question"),
+        // The Antigravity CLI's own tool names, under the same words.
+        (["run_command"], "tool.title.shell", "Shell"),
+        (["edit_file"], "tool.title.update", "Update"),
+        (["search_web"], "tool.title.search", "Search"),
+        (["ask_question"], "tool.title.question", "Question"),
     ]
     for title in chosen {
         let shown = title.names.map(AgentRendering.displayToolName)
@@ -68,6 +74,8 @@ if CommandLine.arguments.count > 3, CommandLine.arguments[3] == "titles" {
           "\(named.map(AgentRendering.displayToolName))")
     check("7c. an MCP call's title is the protocol's name, the same in every language",
           AgentRendering.displayToolName("mcp_tool_call") == "MCP")
+    check("7d. the Antigravity CLI's read_file and write_file read as the Read and Write rows do, in every language",
+          AgentRendering.displayToolName("read_file") == "Read" && AgentRendering.displayToolName("write_file") == "Write")
     print("")
     print("passed \(passed), failed \(failed), skipped \(skipped)")
     exit(failed == 0 ? 0 : 1)
@@ -244,16 +252,43 @@ do {
 }
 
 do {
+    // Codex's model sleeping (`clock.sleep`): the row says how long it asked
+    // for, and has nothing more inside — its record carries no output.
+    func asked(_ ms: Int) -> String { chip(name: "sleep", input: ["duration_ms": ms], output: nil).summary }
+    let sleep = chip(name: "sleep", input: ["duration_ms": 9_000_000], output: "")
+    check("1h. a sleep reads \"Sleep\" and how long codex's model asked for, with nothing to open",
+          sleep.title == "Sleep" && sleep.summary.hasPrefix("up to ") && sleep.summary.count > "up to ".count
+            && sleep.summary != asked(60_000) && sleep.body.isEmpty && sleep.result.isEmpty,
+          "\(sleep)")
+    check("…never under what it asked for: a part of a second, or of a minute, counts as a whole one",
+          asked(1_500) == asked(2_000) && asked(500) == asked(1_000) && asked(1_000) != asked(2_000)
+            && asked(3_660_001) == asked(3_720_000) && asked(3_660_000) != asked(3_720_000),
+          "\([1_500, 2_000, 500, 1_000, 3_660_001, 3_720_000].map(asked))")
+    let other = chip(name: "sleep", input: ["command": "sleep 5"], output: "done")
+    check("…while another tool named sleep says what any tool's call does",
+          other.summary == "sleep 5" && !other.body.isEmpty && other.result == ["done"], "\(other)")
+}
+
+do {
     // The icons, by the one renderer that names a row.
     let icons: [(String, String)] = [
         ("command_execution", "terminal"), ("file_change", "pencil"), ("patch_apply", "pencil"),
         ("web_search", "globe"), ("web_search_call", "globe"), ("mcp_tool_call", "puzzlepiece.extension"),
-        ("image_view", "photo"), ("view_image", "photo"), ("todo_list", "checklist"),
+        ("image_view", "photo"), ("view_image", "photo"), ("todo_list", "checklist"), ("sleep", "moon.zzz"),
         ("Edit", "pencil"), ("Bash", "terminal"), ("Read", "doc.text"), ("AskUserQuestion", "questionmark.bubble"),
         ("mcp__notes__find", "puzzlepiece.extension"), ("exec_command", "wrench.and.screwdriver"),
     ]
     let wrong = icons.filter { AgentRendering.toolSymbol($0.0) != $0.1 }.map { "\($0.0): \(AgentRendering.toolSymbol($0.0))" }
     check("1g. each row keeps its icon", wrong.isEmpty, "\(wrong)")
+}
+
+do {
+    let agent = chip(name: "Agent", input: ["description": "Look around", "subagent_type": "Explore",
+                                            "prompt": "Find the parser.\nSay where it is."], output: nil)
+    check("1k. a subagent's row names its task and opens on the words it was given, under the tool's newer name too",
+          agent.summary == "Look around" && agent.body == ["Find the parser.", "Say where it is."]
+            && agent.body == chip(name: "Task", input: ["prompt": "Find the parser.\nSay where it is."], output: nil).body,
+          "\(agent)")
 }
 
 // MARK: - 2. Codex's live parser
@@ -322,6 +357,43 @@ do {
     check("2d. an image codex views is a row live, as it reopens", live == ["Viewed image|/w/shot.png||"], "\(live)")
 }
 
+/// The row a sleep of `ms` is drawn as, by the one renderer.
+func sleepRow(_ ms: Int) -> String {
+    chips([AgentSessionHistoryItem(kind: .toolUse(id: "x", name: "sleep", input: ["duration_ms": ms]))])[0]
+}
+
+do {
+    // The app-server's sleep item, as codex sends it while its model
+    // sleeps on `clock.sleep`: started when the sleep begins, completed when
+    // it ends (or a message wakes it), the time asked for on both.
+    let item: [String: Any] = ["type": "sleep", "id": "call_1", "durationMs": 60_000,
+                               "startedAtMs": 1, "completedAtMs": 2]
+    let started = viaAppServer("item/started", item.merging(["completedAtMs": NSNull()]) { $1 })
+    let completed = viaAppServer("item/completed", item)
+    check("2e. codex's model sleeping is a row from the moment it sleeps, saying how long it asked for",
+          chips(started) == [sleepRow(60_000)] && chips(started + completed) == [sleepRow(60_000)],
+          "\(chips(started)) then \(chips(started + completed))")
+    check("…and its end is the row's end, with no line of its own",
+          completed.contains { if case .toolResult("call_1", let o, false) = $0.kind { return o.isEmpty } else { return false } },
+          "\(completed.map(\.kind))")
+}
+
+do {
+    // `codex exec` prints an item around every call that has none of its
+    // own — a script, a plan — holding the tool's name and nothing else.
+    let around = [#"{"type":"item.started","item":{"id":"item_2","type":"tool_call","tool":"exec"}}"#,
+                  #"{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"/bin/zsh -lc 'echo hi'","aggregated_output":"","exit_code":null,"status":"in_progress"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"/bin/zsh -lc 'echo hi'","aggregated_output":"hi\n","exit_code":0,"status":"completed"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_2","type":"tool_call","tool":"exec"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_4","type":"tool_call","tool":"update_plan"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_5","type":"function_call_output","name":"lookup"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_6","type":"hook_prompt"}}"#,
+                  #"{"type":"item.completed","item":{"id":"item_7","type":"sub_agent_activity","kind":"completed"}}"#]
+    let live = around.flatMap { CodexEventParser.parse(line: $0, fallbackCwd: fallback).events }
+    check("2f. an item that only names something is no row — a tool, a result, a hook's prompt, a subagent: what ran is an item of its own",
+          chips(live) == ["Shell|echo hi|$ echo hi|hi"] && live.count == 2, "\(live.map(\.kind))")
+}
+
 // MARK: - 3. Codex reopened
 
 print("3. Codex reopened")
@@ -377,7 +449,7 @@ func fileRecord(_ id: String, _ changes: [String: [String: Any]], status: String
 }
 
 func reopen(_ lines: [String]) -> [String] {
-    let file = URL(fileURLWithPath: NSTemporaryDirectory())
+    let file = runFolder
         .appendingPathComponent("toolrows-\(UUID().uuidString).jsonl")
     try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
     defer { try? FileManager.default.removeItem(at: file) }
@@ -399,11 +471,9 @@ do {
         customOutput("call_b", "Success."),
         call("call_c", "wait", ["cell_id": "3", "yield_time_ms": 1000]),
         callOutput("call_c", "done"),
-        call("call_d", "sleep", ["seconds": 1], namespace: "clock"),
-        callOutput("call_d", "slept"),
         agentMessage("DONE"), turnEnd("t1"),
     ])
-    check("3a. code mode reopens as the commands and edits codex recorded — no script, no wait, no sleep",
+    check("3a. code mode reopens as the commands and edits codex recorded — no script, no wait",
           rows == ["user:tidy up",
                    "Shell|echo hello|$ echo hello|hello",
                    chips([AgentSessionHistoryItem(kind: .toolUse(id: "x", name: "file_change", input: [
@@ -612,12 +682,169 @@ do {
           toolChips(older) == ["Viewed image|/w/shot.png||"], "\(older)")
 }
 
+// Codex's model sleeping (`clock.sleep`, a direct call — a script cannot
+// sleep), in the shapes codex writes: the call when the sleep begins;
+// when it ends — at its time, or woken by a message — a record under the
+// call's id, then the call's output. A sleep the user stops leaves the call
+// and its output alone, and one codex refuses (a time out of range) the
+// same two with nothing slept.
+func sleepCall(_ id: String, _ ms: Int) -> String { call(id, "sleep", ["duration_ms": ms], namespace: "clock") }
+func sleepRecord(_ id: String, _ ms: Int) -> String {
+    ev(["type": "item_completed", "thread_id": "th", "turn_id": "t",
+        "item": ["type": "Extension", "kind": "clock.sleep", "id": id, "durationMs": ms],
+        "started_at_ms": 1, "completed_at_ms": 2])
+}
+func turnAborted(_ id: String) -> String { ev(["type": "turn_aborted", "turn_id": id, "reason": "interrupted"]) }
+
+do {
+    let slept = reopen([
+        turnStart("t1"), userMessage("watch the build"),
+        sleepCall("call_1", 60_000), sleepRecord("call_1", 60_000),
+        callOutput("call_1", "Wall time: 1.4771 seconds\nSleep interrupted by new input."),
+        userMessage("how is it going?"), agentMessage("STILL BUILDING"), turnEnd("t1"),
+    ])
+    check("3l. a sleep reopens as the one row the live turn drew — its call is no row of its own",
+          toolChips(slept) == [sleepRow(60_000)], "\(slept)")
+    let stopped = reopen([
+        turnStart("t1"), userMessage("watch the build"),
+        sleepCall("call_1", 60_000), callOutput("call_1", "aborted by user after 1.5s"),
+        turnAborted("t1"),
+    ])
+    check("…a sleep the user stopped is still the row the live turn drew: codex keeps no record of one",
+          toolChips(stopped) == [sleepRow(60_000)], "\(stopped)")
+    let refused = reopen([
+        turnStart("t1"), userMessage("watch the build"),
+        sleepCall("call_1", 99_999_999_999), callOutput("call_1", "duration_ms must be between 1 and 43200000"),
+        agentMessage("NO SLEEP"), turnEnd("t1"),
+    ])
+    check("…and a sleep codex refused is no row: nothing slept, and the live turn drew none",
+          toolChips(refused).isEmpty, "\(refused)")
+}
+
+do {
+    // A turn run elsewhere, joined while its model sleeps: the reading of
+    // the file ends at the sleep's call, and the watcher takes over there.
+    let opened = reopen([turnStart("t1"), userMessage("watch"), sleepCall("call_1", 7_200_000)])
+    var watcher = CodexSessionScanner.RolloutDecoder()
+    watcher.recordedTools.joinedMidTurn = true
+    let after = [
+        sleepRecord("call_1", 7_200_000), callOutput("call_1", "Wall time: 7200.0021 seconds\nSleep completed."),
+        sleepCall("call_2", 3_600_000), sleepRecord("call_2", 3_600_000),
+        callOutput("call_2", "Wall time: 3600.0019 seconds\nSleep completed."),
+        agentMessage("BUILT"), turnEnd("t1"),
+    ]
+    let watched = toolChips(chips(after.flatMap { watcher.items(forLine: $0) }))
+    check("3m. a session opened while codex sleeps shows the sleep — the row the reading of the file drew",
+          toolChips(opened) == [sleepRow(7_200_000)], "\(toolChips(opened))")
+    check("…its end is no second row, and a sleep after it is drawn by the watcher",
+          watched == [sleepRow(3_600_000)], "\(watched)")
+}
+
+do {
+    // A script left running while the model sleeps: the sleep's record is
+    // the sleep's alone, and the script — whose work codex recorded as
+    // nothing a row is drawn from — stays.
+    let rows = reopen([
+        turnStart("t1"), userMessage("ask the notes, slowly"),
+        script("call_a", "text(JSON.stringify(await tools.mcp__notes__find({q: \"x\"})));"),
+        customOutput("call_a", "Script running with cell ID 3"),
+        sleepCall("call_1", 60_000), sleepRecord("call_1", 60_000),
+        callOutput("call_1", "Wall time: 60.0012 seconds\nSleep completed."),
+        call("call_w", "wait", ["cell_id": "3"]),
+        ev(["type": "item_completed", "thread_id": "th", "turn_id": "t",
+            "item": ["type": "McpToolCall", "id": "exec-9", "server": "notes", "tool": "find",
+                     "arguments": ["q": "x"], "status": "completed",
+                     "result": ["content": [["type": "text", "text": "a"]], "isError": false],
+                     "duration": ["secs": 0, "nanos": 1000]]]),
+        callOutput("call_w", "a"),
+        agentMessage("FOUND"), turnEnd("t1"),
+    ])
+    check("3n. a sleep's record does not take the place of a script still running beside it",
+          toolChips(rows).count == 2 && toolChips(rows).contains(sleepRow(60_000))
+            && toolChips(rows).contains(where: { $0.hasPrefix("exec|") }),
+          "\(rows)")
+}
+
+// Whose words a record under the user's role holds. Codex writes notes of its
+// own there, each between tags of its own, and its apps write what they sent
+// with a message above the words the user typed.
+func reopenedUserRows(_ text: String) -> [AgentSessionHistoryItem] {
+    let file = runFolder.appendingPathComponent("toolrows-\(UUID().uuidString).jsonl")
+    let lines = [turnStart("t0"), userMessage(text), turnEnd("t0"),
+                 turnStart("t1"), userMessage("my own words"), agentMessage("ok"), turnEnd("t1")]
+    try? (lines.joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(at: file) }
+    return CodexSessionScanner.readHistory(of: file, maxTurns: 50).filter {
+        if case .userText = $0.kind { return true } else { return false }
+    }
+}
+/// The name a session opened by `text` is listed under.
+func listedTitle(_ text: String) -> String {
+    let root = runFolder.appendingPathComponent("toolrows-list-\(UUID().uuidString)")
+    let day = root.appendingPathComponent("2026/10/10"), id = "01990000-0000-7000-8000-0000000000aa"
+    try? FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let lines = [line(["type": "session_meta", "payload": ["id": id, "cwd": "/w/project", "source": "vscode"]]),
+                 turnStart("t0"), userMessage(text), turnEnd("t0"),
+                 turnStart("t1"), userMessage("my own words"), agentMessage("ok"), turnEnd("t1")]
+    try? (lines.joined(separator: "\n") + "\n")
+        .write(to: day.appendingPathComponent("rollout-2026-10-10T10-10-10-\(id).jsonl"), atomically: true, encoding: .utf8)
+    return CodexSessionScanner.scan(root: root).first?.title ?? "-"
+}
+
+do {
+    let place = "<environment_context>\n  <cwd>/w</cwd>\n</environment_context>"
+    let notes = [
+        ("a folder's instructions", "# AGENTS.md instructions for /w\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>\n" + place),
+        ("the user's own instructions, which name no folder",
+         "# AGENTS.md instructions\n\n<INSTRUCTIONS>\nBe brief.\n</INSTRUCTIONS>\n" + place),
+        ("a turn the user stopped", "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"),
+        ("a goal codex keeps working toward",
+         "<codex_internal_context source=\"goal\">\nContinue working toward the active goal.\n</codex_internal_context>"),
+        ("such a goal as an older codex wrote it", "<goal_context>\nContinue.\n</goal_context>"),
+        ("a subagent that finished",
+         "<subagent_notification>\n{\"agent_path\":\"/root/a\",\"status\":\"completed\"}\n</subagent_notification>"),
+        ("a page codex's app opened",
+         "<external_codex_apps_open_page>\n{\"url\":\"https://example.com\"}\n</external_codex_apps_open_page>"),
+        ("what a hook told the model", "<hook_prompt hook_run_id=\"stop:0\">Run the tests.</hook_prompt>"),
+    ]
+    for (name, text) in notes {
+        let rows = chips(reopenedUserRows(text)), title = listedTitle(text)
+        check("3n. codex's own note is no message of the user's, nor the session's name: \(name)",
+              rows == ["user:my own words"] && title == "my own words", "\(rows), titled \(title)")
+    }
+    for text in ["<turn_aborted> is what the log says. Why?",
+                 "<external_page>What is this?</external_other>",
+                 "What does <skill> mean in </skill>"] {
+        let rows = chips(reopenedUserRows(text))
+        check("…a message that quotes such a tag is the user's: \(text)",
+              rows == ["user:\(text)", "user:my own words"], "\(rows)")
+    }
+    let sent = "\n# Files mentioned by the user:\n\n## Shot 1.png: /w/Shot 1.png\n\n## notes: v2.txt: /w/notes: v2.txt\n\n"
+        + "## My request for Codex:\nWhat is wrong here?\n"
+    let rows = reopenedUserRows(sent)
+    check("3o. a message sent from codex's app with files is the words the user typed, the files named under it",
+          chips(rows) == ["user:What is wrong here?", "user:my own words"]
+            && rows.first?.attachedFiles == ["Shot 1.png", "notes: v2.txt"] && listedTitle(sent) == "What is wrong here?",
+          "\(chips(rows)), files \(rows.first?.attachedFiles ?? []), titled \(listedTitle(sent))")
+    let editor = "# Context from my IDE setup:\n\n## Active file: a.swift\n\n## My request for Codex:\nExplain this file"
+    check("…and one sent from an editor, whose open files are no attachments",
+          chips(reopenedUserRows(editor)).first == "user:Explain this file"
+            && reopenedUserRows(editor).first?.attachedFiles == [], "\(chips(reopenedUserRows(editor)))")
+    let alone = "# Files mentioned by the user:\n\n## a.png: /w/a.png\n\n## My request for Codex:\n"
+    check("…with no words, the message is its files", reopenedUserRows(alone).first?.attachedFiles == ["a.png"]
+            && chips(reopenedUserRows(alone)).first == "user:", "\(chips(reopenedUserRows(alone)))")
+    let quoted = "Why does it say\n## My request for Codex:\nin the log?"
+    check("…and a message of the user's that quotes the heading is whole", chips(reopenedUserRows(quoted)).first == "user:" + quoted,
+          "\(chips(reopenedUserRows(quoted)))")
+}
+
 // MARK: - 4. Kimi
 
 print("4. Kimi")
 
 func kimiWire(_ records: [[String: Any]]) -> URL {
-    let dir = URL(fileURLWithPath: NSTemporaryDirectory())
+    let dir = runFolder
         .appendingPathComponent("toolrows-kimi-\(UUID().uuidString)/agents/main", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let wire = dir.appendingPathComponent("wire.jsonl")
@@ -733,6 +960,120 @@ do {
 
 // MARK: - 5. The wiring
 
+// MARK: - 8. The Antigravity CLI
+
+// agy's transcript keeps each call as its own tool name with Google's
+// argument spelling (`Path`, `CommandLine`, `Target`) and its result as
+// the next `GENERIC` record; the rows draw as the other agents' do.
+print("8. The Antigravity CLI")
+
+func agyTranscript(_ records: [[String: Any]]) -> URL {
+    let dir = runFolder
+        .appendingPathComponent("toolrows-agy-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let file = dir.appendingPathComponent("transcript_full.jsonl")
+    try? (records.map(line).joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    return file
+}
+func agyCall(_ step: Int, _ name: String, _ args: [String: Any]) -> [String: Any] {
+    ["step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE", "status": "DONE",
+     "created_at": "2026-11-10T09:00:01Z", "content": "", "tool_calls": [["name": name, "args": args]]]
+}
+func agyResult(_ step: Int, _ text: String, status: String = "DONE") -> [String: Any] {
+    ["step_index": step, "source": "MODEL", "type": "GENERIC", "status": status, "created_at": "2026-11-10T09:00:02Z",
+     "content": "Created At: 2026-11-10T10:00:01+01:00\nCompleted At: 2026-11-10T10:00:02+01:00\n" + text]
+}
+
+do {
+    let rows = toolChips(chips(AntigravitySessionScanner.readHistory(of: agyTranscript([
+        ["step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+         "created_at": "2026-11-10T09:00:00Z", "content": "<USER_REQUEST>\nlook\n</USER_REQUEST>"],
+        agyCall(1, "read_file", ["Path": "/w/notes.txt", "StartLine": 1, "EndLine": 3]),
+        agyResult(2, "Showing lines 1-3 of 3\n1: alpha"),
+        agyCall(3, "run_command", ["CommandLine": "ls -la", "toolSummary": "List the folder",
+                                   "WaitMsBeforeAsync": 1000]),
+        agyResult(4, "total 0"),
+        agyCall(5, "write_file", ["Path": "/w/new.txt", "Content": "one\ntwo", "Overwrite": false]),
+        agyResult(6, "Created file"),
+        agyCall(7, "edit_file", ["Path": "/w/notes.txt", "Target": "alpha", "Replacement": "beta"]),
+        agyResult(8, "Edited"),
+        agyCall(9, "search_web", ["query": "swift sqlite wal", "domain": ""]),
+        agyResult(10, "results"),
+        agyCall(11, "ask_question", ["questions": [["question": "Which colour?",
+                                                    "options": ["(Recommended) Blue", "Red"]]]]),
+        agyResult(12, "A1: Blue"),
+        agyCall(13, "manage_task", ["Action": "kill", "TaskId": "c/task-2"]),
+        agyResult(14, "killed"),
+    ]))))
+    func row(_ title: String) -> String { rows.first { $0.hasPrefix(title + "|") } ?? "" }
+    check("8a. read_file is a Read row naming the file and its lines",
+          row("Read").hasPrefix("Read|/w/notes.txt, lines 1-3|"), "\(rows)")
+    check("8b. run_command is a Shell row: its summary, then the command under it, as a Bash row draws one",
+          row(AgentRendering.displayToolName("command_execution"))
+            .contains("|List the folder|# List the folder⏎$ ls -la|total 0"), "\(rows)")
+    check("8c. write_file is a Write row with the file's lines",
+          row("Write").hasPrefix("Write|/w/new.txt|/w/new.txt  (2 lines") && row("Write").contains("  one⏎  two"),
+          "\(rows)")
+    check("8d. edit_file is an edit row naming the file and what it replaced",
+          row(AgentRendering.displayToolName("Edit")).contains("|/w/notes.txt|/w/notes.txt"), "\(rows)")
+    check("8e. search_web is a Search row naming its terms",
+          row(AgentRendering.displayToolName("web_search")).contains("|swift sqlite wal|"), "\(rows)")
+    check("8f. ask_question is a Question row with its options and the answer",
+          row(AgentRendering.displayToolName("AskUserQuestion"))
+            .contains("|Which colour?|Which colour?⏎• (Recommended) Blue⏎• Red|"), "\(rows)")
+    check("8g. a tool agy names otherwise keeps its own name, and says what it did",
+          row("manage_task").hasPrefix("manage_task|kill c/task-2|"), "\(rows)")
+
+    // Another agent's tool may carry one of these names, spelled its own
+    // way: Codex has a `send_message` of its own, and records an MCP
+    // server's tool under the tool's bare name (the server is the call's
+    // namespace) — a reopened Codex call's input is its one-line summary,
+    // under `command`. Such a row says what it said before agy's names
+    // were known.
+    func foreign(_ name: String, _ said: String) -> Bool {
+        let input: [String: Any] = ["command": said]
+        return AgentRendering.summarizeToolInput(name: name, input: input) == said
+            && AgentRendering.fullToolBody(name: name, input: input).contains { $0.text.contains(said) }
+    }
+    check("8h. Codex's own send_message keeps its summary, and an MCP server's read_file its file",
+          foreign("send_message", "tell the reviewer to start") && foreign("read_file", "/w/notes.txt"),
+          AgentRendering.summarizeToolInput(name: "send_message", input: ["command": "tell the reviewer to start"])
+            + " | " + AgentRendering.summarizeToolInput(name: "read_file", input: ["command": "/w/notes.txt"]))
+    check("8i. …and so do another agent's run_command, write_file, edit_file, search_web and ask_question",
+          ["run_command", "write_file", "edit_file", "search_web", "ask_question"].allSatisfy { foreign($0, "what it did") },
+          ["run_command", "write_file", "edit_file", "search_web", "ask_question"]
+            .filter { !foreign($0, "what it did") }.joined(separator: ", "))
+
+    // agy reaches an MCP server's tools through ONE tool of its own,
+    // `call_mcp_tool {ServerName, ToolName, Arguments}`, and its resources
+    // through `list_resources` and `read_resource`: each draws as the MCP
+    // row Codex's server calls draw as, naming the server and the tool.
+    let mcpRows = toolChips(chips(AntigravitySessionScanner.readHistory(of: agyTranscript([
+        ["step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "status": "DONE",
+         "created_at": "2026-11-10T09:00:00Z", "content": "<USER_REQUEST>\nuse the server\n</USER_REQUEST>"],
+        agyCall(1, "call_mcp_tool", ["ServerName": "notes-server", "ToolName": "find_note",
+                                     "Arguments": ["title": "Groceries"]]),
+        agyResult(2, "found it"),
+        agyCall(3, "list_resources", ["ServerName": "notes-server"]),
+        agyResult(4, "two resources"),
+        agyCall(5, "read_resource", ["ServerName": "notes-server", "Uri": "notes://groceries"]),
+        agyResult(6, "milk"),
+    ]))))
+    check("8j. agy's call to an MCP server's tool is an MCP row naming the server and the tool, its arguments inside",
+          mcpRows.count == 3 && mcpRows[0].hasPrefix("MCP|notes-server · find_note|")
+            && mcpRows[0].contains("Groceries") && mcpRows[0].hasSuffix("|found it"), "\(mcpRows)")
+    check("8k. …and its resource calls are MCP rows naming the server, and the resource read",
+          mcpRows.count == 3 && mcpRows[1].hasPrefix("MCP|notes-server|") && mcpRows[2].hasPrefix("MCP|notes-server · notes://groceries|"),
+          "\(mcpRows)")
+    check("8l. …each with the plug-in symbol every MCP row has",
+          ["call_mcp_tool", "list_resources", "read_resource"].allSatisfy {
+              AgentRendering.toolSymbol($0) == AgentRendering.toolSymbol("mcp_tool_call") })
+    check("8m. another agent's tool under one of those names keeps its own summary",
+          ["call_mcp_tool", "list_resources", "read_resource"].allSatisfy { foreign($0, "what it did") },
+          ["call_mcp_tool", "list_resources", "read_resource"].filter { !foreign($0, "what it did") }
+            .joined(separator: ", "))
+}
+print("")
 print("5. The wiring")
 
 func source(_ path: String) -> String {
@@ -879,8 +1220,7 @@ func runCodex(_ codex: String, codeMode: Bool, appServer: Bool) -> (live: [Strin
         conversation.notify("initialized")
         let permissions = CodexAppServer.Permissions(approvalPolicy: "never", approvalsReviewer: nil,
                                                      profile: nil, sandbox: "workspace-write")
-        let started = conversation.request("thread/start",
-                                           CodexAppServer.threadStartParams(cwd: cwd.path, stating: permissions))
+        let started = conversation.request("thread/start", CodexAppServer.threadStartParams(stating: permissions))
         guard let thread = ((started?["result"] as? [String: Any])?["thread"] as? [String: Any])?["id"] as? String
         else { return nil }
         _ = conversation.request("turn/start", ["threadId": thread, "cwd": cwd.path, "approvalPolicy": "never",
@@ -942,6 +1282,82 @@ if let codexBinary, FileManager.default.fileExists(atPath: fakeServerPath) {
     skip("6a–6b. the installed codex", codexBinary == nil ? "codex is not on PATH" : "no stand-in endpoint")
 }
 
+// What the installed codex writes under the user's role: the user's own
+// AGENTS.md, a turn stopped, a goal it carries on with. None of it is the
+// user's message.
+if let codexBinary, FileManager.default.fileExists(atPath: fakeServerPath) {
+    let dir = scratchFolder("codex-notes")
+    let home = dir.appendingPathComponent("home"), cwd = dir.appendingPathComponent("cwd")
+    for folder in [home, cwd] { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+    try? "Be brief.\n".write(to: home.appendingPathComponent("AGENTS.md"), atomically: true, encoding: .utf8)
+    let steps: [[String: Any]] = [["function_call": ["name": "exec_command",
+                                                     "arguments": ["cmd": "sleep 20", "yield_time_ms": 30_000]]],
+                                  ["text": "DONE"]]
+    if let (server, port) = startStandIn(fakeServerPath, flag: "--responses-script",
+                                         script: [["marker": "NOTESPROBE", "steps": steps]], in: dir) {
+        try? """
+        model_provider = "fake"
+        model = "gpt-5.5"
+
+        [model_providers.fake]
+        name = "fake"
+        base_url = "http://127.0.0.1:\(port)"
+        wire_api = "responses"
+        """.write(to: home.appendingPathComponent("config.toml"), atomically: true, encoding: .utf8)
+        var env = isolatedEnvironment
+        env["CODEX_HOME"] = home.path
+        if let codex = AppServerConversation(codex: codexBinary, cwd: cwd, env: env) {
+            _ = codex.request("initialize", CodexAppServer.initializeParams(clientVersion: "1.0"))
+            codex.notify("initialized")
+            let opened = codex.request("thread/start", ["approvalPolicy": "never"])
+            let thread = ((opened?["result"] as? [String: Any])?["thread"] as? [String: Any])?["id"] as? String ?? ""
+            func send(_ text: String) -> String {
+                let answer = codex.request("turn/start", ["threadId": thread, "input": [["type": "text", "text": text]]])
+                return ((answer?["result"] as? [String: Any])?["turn"] as? [String: Any])?["id"] as? String ?? ""
+            }
+            func ended() -> Int { codex.received.filter { $0["method"] as? String == "turn/completed" }.count }
+            func awaitEnds(_ count: Int) {
+                let deadline = Date().addingTimeInterval(20)
+                while ended() < count, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            let stopped = send("NOTESPROBE one")
+            _ = codex.wait(limit: 20) { ($0["method"] as? String) == "item/started"
+                && (($0["params"] as? [String: Any])?["item"] as? [String: Any])?["type"] as? String == "commandExecution" }
+            _ = codex.request("turn/interrupt", ["threadId": thread, "turnId": stopped])
+            awaitEnds(1)
+            _ = send("NOTESPROBE two")
+            awaitEnds(2)
+            let goal = codex.request("thread/goal/set", ["threadId": thread, "objective": "Finish it"])
+            if goal?["result"] != nil { awaitEnds(3) }
+            _ = codex.request("thread/goal/clear", ["threadId": thread])
+            codex.close()
+            let record = files(startingWith: "rollout-", under: home.appendingPathComponent("sessions")).first
+            let written = record.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+            let rows = record.map { chips(CodexSessionScanner.readHistory(of: $0, maxTurns: 50)).filter { $0.hasPrefix("user:") } } ?? []
+            check("6d. the installed codex: with the user's own AGENTS.md, a turn stopped and a goal set, the user's rows are the two messages sent",
+                  rows == ["user:NOTESPROBE one", "user:NOTESPROBE two"], "\(rows.map { $0.prefix(80) })")
+            check("…though codex did write such notes as the user", written.contains("<turn_aborted>")
+                    && written.contains("# AGENTS.md instructions") && (goal?["result"] == nil || written.contains("<codex_internal_context")))
+            // Listed as a session of an ordinary folder: one in a temporary
+            // folder is left out of the list.
+            let listed = dir.appendingPathComponent("listed/2026/10/10")
+            try? FileManager.default.createDirectory(at: listed, withIntermediateDirectories: true)
+            if let record {
+                try? written.replacingOccurrences(of: CodexConfigRead.physicalPath(cwd.path), with: "/w/project")
+                    .write(to: listed.appendingPathComponent(record.lastPathComponent), atomically: true, encoding: .utf8)
+            }
+            let title = CodexSessionScanner.scan(root: dir.appendingPathComponent("listed")).first?.title
+            check("…and the session is listed by its first message", title == "NOTESPROBE one", "\(title ?? "-")")
+        } else {
+            skip("6d. codex's own notes", "codex app-server did not start")
+        }
+        server.terminate()
+    } else {
+        skip("6d. codex's own notes", "the stand-in endpoint did not start")
+    }
+    try? FileManager.default.removeItem(at: dir)
+}
+
 let kimiBinary = (("~/.kimi-code/bin/kimi" as NSString).expandingTildeInPath as NSString).resolvingSymlinksInPath
 if FileManager.default.isExecutableFile(atPath: kimiBinary), FileManager.default.fileExists(atPath: fakeServerPath) {
     let dir = scratchFolder("kimi")
@@ -949,11 +1365,16 @@ if FileManager.default.isExecutableFile(atPath: kimiBinary), FileManager.default
     for folder in [home, cwd] { try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
     try? "alpha\nbeta\n".write(to: cwd.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
     try? onePixelPNG.write(to: cwd.appendingPathComponent("dot.png"))
+    // A newer kimi has one `Read` for text and images alike; an older one
+    // reads an image with a tool of its own.
+    let kimiVersion = runToEnd(kimiBinary, ["--version"], cwd: cwd,
+                               env: isolatedEnvironment.merging(["KIMI_CODE_HOME": home.path]) { $1 }, limit: 20).first
+    let imageTool = ChatOnlyAvailability.versionAtLeast(kimiVersion, "2.12.0") ? "Read" : "ReadMediaFile"
     let script: [[String: Any]] = [["marker": "TOOLPROBE", "steps": [
         ["tool_calls": [["id": "k1", "name": "Bash", "arguments": ["command": "echo partial; exit 3"]]]],
         ["tool_calls": [["id": "k2", "name": "Read",
                          "arguments": ["path": cwd.appendingPathComponent("notes.txt").path]]]],
-        ["tool_calls": [["id": "k3", "name": "ReadMediaFile",
+        ["tool_calls": [["id": "k3", "name": imageTool,
                          "arguments": ["path": cwd.appendingPathComponent("dot.png").path]]]],
         ["text": "DONE"]]]]
     if let (server, port) = startStandIn(fakeServerPath, flag: "--chat-script", script: script, in: dir) {
@@ -990,8 +1411,8 @@ if FileManager.default.isExecutableFile(atPath: kimiBinary), FileManager.default
         check("…the failure flagged, the file named, the image as its text and never its data",
               live.contains { $0.hasPrefix("Bash|") && $0.contains("|⚠") }
                 && live.contains { $0.hasPrefix("Read|\(cwd.appendingPathComponent("notes.txt").path)") }
-                && live.contains { $0.hasPrefix("ReadMediaFile|") && $0.contains("<image") }
-                && !live.contains { $0.contains("base64") },
+                && live.contains { $0.hasPrefix(imageTool + "|") && $0.contains("dot.png") && $0.contains("<image") }
+                && !live.contains { $0.contains("base64") || $0.contains("image_url") },
               "\(live)")
         if printed == reopened {
             print("  note kimi's stdout now says what its record says — reading the record is no longer needed")

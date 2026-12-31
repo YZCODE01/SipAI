@@ -102,6 +102,10 @@ enum FactoryReset {
         // The Kimi models Moonshot refused for the account's plan, which
         // the model menu marks. Same home, same reason.
         KimiPlanRefusals.defaultsKey,
+        // What the Antigravity CLI last answered it offers the account —
+        // its models, their thinking levels, its modes — which the chips
+        // list. Same home, same reason.
+        AntigravityCatalog.defaultsKey,
         // Sparkle's own preferences. They are settings the user can
         // change (the automatic-check toggle) or decisions they made
         // (a skipped version), so "every setting goes" covers them —
@@ -170,6 +174,9 @@ enum FactoryReset {
         // The web cache sits outside the data folder, and an earlier
         // SipAI kept provider requests in it.
         WebCache.clear()
+        // The plugin SipAI added to the Antigravity CLI for Chat only is
+        // SipAI's, though it sits in agy's configuration.
+        if !AntigravityChatOnly.remove() { failed.append(AntigravityChatOnly.pluginFolder.path) }
 
         for key in userDefaultsKeys {
             UserDefaults.standard.removeObject(forKey: key)
@@ -194,6 +201,7 @@ enum FactoryReset {
         // Same rule for the plan-usage verdicts: the UserDefaults key
         // is gone, and the copy in memory must go with it.
         UsageMonitor.shared.forgetVerdicts()
+        AntigravityCatalog.shared.forget()
         // And for the update switches and the badge's seen versions.
         // An automatic-update switch left on in memory would keep
         // updating tools after a reset that promised every setting.

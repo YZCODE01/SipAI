@@ -15,12 +15,16 @@
 // format. Claude: the flag may flip false ONLY on a result record, an
 // assistant record with a terminating stop_reason, a system record
 // with a turn-end subtype, or the synthetic "[Request interrupted by
-// user…]" user message. Metadata records and mid-turn narration carry
-// no signal. Three fallbacks close the gaps, all on the 3s sweep: the
-// ~/.claude/sessions status files force TRUE while a busy record's
-// pid lives; the same store saying "not busy" for the session (plus
-// 3s of JSONL quiet) is the canonical tie-breaker that flips FALSE;
-// and a 300s staleness guard covers writers that die leaving no
+// user…]" user message — and not on any of them while a headless
+// claude (`claude -p`) still says it runs the session: such a run
+// writes its answer and then holds the conversation until each
+// background task it started has reported. Metadata records and
+// mid-turn narration carry no signal. Three fallbacks close the gaps,
+// all on the 3s sweep: the ~/.claude/sessions status files force TRUE
+// while a record saying a turn runs (busy, or waiting on its user) has
+// a live pid; the same store saying "not running" for the session
+// (plus 3s of JSONL quiet) is the canonical tie-breaker that flips
+// FALSE; and a 300s staleness guard covers writers that die leaving no
 // status record at all. Do NOT reintroduce text-only/tool_use
 // heuristics here — they would un-gate Send mid-external-turn.
 //
@@ -32,6 +36,14 @@
 // process running in the session's folder. A writer seen and then gone
 // ends the turn 3s later — a process killed mid-turn writes no end
 // marker; one never seen falls back to the 300s guard.
+//
+// The Antigravity CLI writes no record when a turn ends: a turn starts on
+// its transcript (the user's message, or a background task's report, on
+// which agy runs a turn of its own) and ends when agy's index says the
+// conversation is no longer running, read on the sweep — never in the moment
+// after the turn opened, which the index takes to say a turn has begun. The
+// writer is the conversation's presence lock, which agy's terminal and a
+// headless run hold — tested, never taken.
 
 import Foundation
 import Darwin
@@ -49,6 +61,8 @@ final class AgentSessionTailer: @unchecked Sendable {
         /// `workDir` is the session's folder as a REAL path — how kimi
         /// records it, and how a running process reports its own.
         case kimi(workDir: String)
+        /// The conversation's id names its lock and its row in agy's index.
+        case antigravity(conversationId: String)
     }
 
     // MARK: - Callbacks
@@ -127,12 +141,13 @@ final class AgentSessionTailer: @unchecked Sendable {
     /// see the `.unknown` branch of the sweep.
     private var sawStatusRecord: Bool = false
 
-    /// Codex and kimi: the stateful per-record readers the reopened
+    /// Codex, kimi and agy: the stateful per-record readers the reopened
     /// transcript uses, fed the appended lines — so a turn watched live
     /// and the same turn reopened read alike, and each format is spelled
     /// once, in its scanner.
     private var rollout = CodexSessionScanner.RolloutDecoder()
     private var wire = KimiSessionScanner.WireDecoder()
+    private var antigravityRecords = AntigravityTranscriptDecoder()
     /// Claude: the skill loads `readHistory` reads, held the same way.
     private var claudeSkillLoads = ClaudeSkillLoadReader()
 
@@ -142,6 +157,14 @@ final class AgentSessionTailer: @unchecked Sendable {
     /// with `-w`) leaves the turn to the `staleAfter` guard instead.
     /// Cleared at every turn start — it describes one turn's writer.
     private var sawWriter: Bool = false
+
+    /// agy: when the turn now running opened — its first record read. agy's
+    /// index says a turn runs about a second after the turn has begun; until
+    /// `indexSettle` has passed it may still describe the conversation as
+    /// the turn found it, idle, and believed then it would end a turn that
+    /// has only just started.
+    private var turnOpenedAt: Date = .distantPast
+    private static let indexSettle: TimeInterval = 3
 
     // MARK: - Init
 
@@ -210,10 +233,11 @@ final class AgentSessionTailer: @unchecked Sendable {
         }
     }
 
-    /// Codex and kimi: a turn another process started BEFORE this watcher
-    /// did has its start marker behind `initialOffset`, so nothing read
-    /// from here on would ever say it is running. The first sweep reads
-    /// the file's tail for it instead (`adoptOpenTurn`). Never done in
+    /// Codex, kimi and agy: a turn another process started BEFORE this
+    /// watcher did has its start marker behind `initialOffset`, so nothing
+    /// read from here on would ever say it is running. The first sweep reads
+    /// the file's tail for it instead (`adoptOpenTurn`) — agy's index, which
+    /// is where agy says a turn runs. Never done in
     /// `start` itself: a draft's first turn starts its watcher while OUR
     /// OWN turn is open in the file under a live writer, and only the
     /// suspend that follows — which the sweep waits out — tells the two
@@ -225,21 +249,22 @@ final class AgentSessionTailer: @unchecked Sendable {
     /// alive — an open turn with no writer is the residue of a process
     /// killed mid-turn.
     private func adoptOpenTurn() {
-        let turn: RecordedTurn?
+        let open: Bool
         switch format {
         case .claude: return
-        case .codex: turn = CodexSessionScanner.latestTurn(of: fileURL)
-        case .kimi: turn = KimiSessionScanner.latestTurn(of: fileURL)
+        case .codex: open = CodexSessionScanner.latestTurn(of: fileURL)?.open == true
+        case .kimi: open = KimiSessionScanner.latestTurn(of: fileURL)?.open == true
+        case .antigravity(let id): open = AntigravitySummaries.conversationRunning(id: id) == true
         }
-        guard turn?.open == true, writerAlive() else { return }
+        guard open, writerAlive() else { return }
         sawWriter = true
         lastActivityAt = Date()
         setExternalInProgress(true)
     }
 
-    /// Whether the process writing a codex or kimi session still lives —
-    /// see `ExternalWriterProbe`. Always false for claude, whose sweep
-    /// reads its heartbeat files instead.
+    /// Whether the process writing a codex, kimi or agy session still
+    /// lives — see `ExternalWriterProbe`. Always false for claude, whose
+    /// sweep reads its heartbeat files instead.
     private func writerAlive() -> Bool {
         switch format {
         case .claude:
@@ -249,6 +274,8 @@ final class AgentSessionTailer: @unchecked Sendable {
                                                          sessionRoot: sessionRoot)
         case .kimi(let workDir):
             return ExternalWriterProbe.kimiRunning(inDirectory: workDir)
+        case .antigravity(let id):
+            return AntigravityStore.isOpenElsewhere(id: id)
         }
     }
 
@@ -375,13 +402,14 @@ final class AgentSessionTailer: @unchecked Sendable {
 
     /// Periodic sweep, every 3s. Three jobs:
     /// 1. Consult claude's own `~/.claude/sessions/<pid>.json` status
-    ///    records, which anchor the busy verdict: a live
-    ///    busy record forces the flag TRUE even while the JSONL is
-    ///    quiet (long tool call), and keeps refreshing the activity
-    ///    clock so the staleness guard can't fire mid-turn.
+    ///    records, which anchor the busy verdict: a live record saying a
+    ///    turn runs (busy, or waiting on its user) forces the flag TRUE
+    ///    even while the JSONL is quiet (a long tool call, a permission
+    ///    prompt), and keeps refreshing the activity clock so the
+    ///    staleness guard can't fire mid-turn.
     /// 2. The 3s status-file tie-breaker: records exist for the session
-    ///    and none is busy-under-a-live-pid — claude's own statement
-    ///    that the turn is over. One 3s beat of JSONL quiet guards
+    ///    and none says a turn runs under a live pid — claude's own
+    ///    statement that the turn is over. One 3s beat of JSONL quiet guards
     ///    against racing a late end-of-turn flush. Without this the
     ///    flag would linger TRUE for up to `staleAfter` after every
     ///    external turn (composer gated, banner stuck).
@@ -406,8 +434,7 @@ final class AgentSessionTailer: @unchecked Sendable {
                 self.sweepWriter()
                 return
             }
-            let sid = self.fileURL.deletingPathExtension().lastPathComponent
-            let verdict = ClaudeSessionStatusStore.verdict(sessionId: sid)
+            let verdict = ClaudeSessionStatusStore.verdict(sessionId: self.claudeSessionId)
             if verdict != .unknown { self.sawStatusRecord = true }
             switch verdict {
             case .busy:
@@ -438,13 +465,14 @@ final class AgentSessionTailer: @unchecked Sendable {
         t.resume()
     }
 
-    /// The codex / kimi sweep. The markers alone decide that a turn
-    /// started or ended; this only decides what the markers cannot — that
-    /// a turn whose writer DIED is over, since a killed process writes no
-    /// end marker. A live writer keeps refreshing the activity clock, so
-    /// a long tool call writing nothing cannot time the turn out. It
-    /// never turns a flag ON from the writer alone: a codex lock is held
-    /// between turns too, and a kimi process sits at its prompt.
+    /// The codex / kimi / agy sweep. The markers decide that a turn started
+    /// or ended — agy's end is its index's, read here; this otherwise only
+    /// decides what the markers cannot — that a turn whose writer DIED is
+    /// over, since a killed process writes no end marker. A live writer
+    /// keeps refreshing the activity clock, so a long tool call writing
+    /// nothing cannot time the turn out. It never turns a flag ON from the
+    /// writer alone: a codex lock is held between turns too, a kimi process
+    /// sits at its prompt, and agy's terminal holds its lock while idle.
     private func sweepWriter() {
         if openTurnCheckPending {
             openTurnCheckPending = false
@@ -452,6 +480,16 @@ final class AgentSessionTailer: @unchecked Sendable {
             return
         }
         guard externalInProgress else { return }
+        // agy writes no record when a turn ends; its index says so, about a
+        // second later. Only a row that reads not running ends the turn: an
+        // index that cannot be read says nothing, and neither does one read
+        // in the moment after the turn opened, before it has caught up.
+        if case .antigravity(let id) = format,
+           Date().timeIntervalSince(turnOpenedAt) >= Self.indexSettle,
+           AntigravitySummaries.conversationRunning(id: id) == false {
+            setExternalInProgress(false)
+            return
+        }
         if writerAlive() {
             sawWriter = true
             lastActivityAt = Date()
@@ -603,6 +641,11 @@ final class AgentSessionTailer: @unchecked Sendable {
                 wire.includeThinking = CompactTranscript.isOn
                 batch.append(contentsOf: wire.items(forLine: trimmed)
                     .compactMap(Self.liveEvent(for:)))
+            case .antigravity:
+                applyMarker(obj)
+                antigravityRecords.includeThinking = CompactTranscript.isOn
+                batch.append(contentsOf: antigravityRecords.items(forLine: trimmed)
+                    .compactMap(Self.liveEvent(for:)))
             }
         }
         if cursor > leftoverData.startIndex {
@@ -684,11 +727,31 @@ final class AgentSessionTailer: @unchecked Sendable {
         "turn_duration", "stop_hook_summary", "away_summary",
     ]
 
+    /// Claude: the session the tailed transcript belongs to — the file is
+    /// named for it, and every heartbeat that names it carries the same id.
+    private var claudeSessionId: String {
+        fileURL.deletingPathExtension().lastPathComponent
+    }
+
     /// Apply the canonical turn-liveness rules. Runs on `queue`.
+    ///
+    /// A record that ends a turn does not end one a headless claude still
+    /// says it runs: `claude -p` writes its answer and then holds the
+    /// conversation, busy, until every background task it started has
+    /// reported in a turn of its own — and says idle, or exits taking its
+    /// heartbeat with it, once that is over, which the sweep reads. Ended at
+    /// the record, the turn would read as finished (a notice beside the
+    /// logo, the steady dot) and then as running again at the next sweep,
+    /// which re-stamps the row as though a message had been sent. The
+    /// heartbeat has been seen, so its going ends the turn within the sweep
+    /// rather than after `staleAfter`.
     private func applyProgressTransition(forRawRecord obj: [String: Any]) {
-        if let state = Self.progressState(forRawRecord: obj) {
-            setExternalInProgress(state)
+        guard let state = Self.progressState(forRawRecord: obj) else { return }
+        if !state, ClaudeSessionStatusStore.headlessRunIsRunning(sessionId: claudeSessionId) {
+            sawStatusRecord = true
+            return
         }
+        setExternalInProgress(state)
     }
 
     /// Codex / kimi: flip on a turn marker. A turn's start asks for its
@@ -696,7 +759,10 @@ final class AgentSessionTailer: @unchecked Sendable {
     /// known to have been seen. Runs on `queue`.
     private func applyMarker(_ obj: [String: Any]) {
         guard let live = Self.turnMarker(obj, format: format) else { return }
-        if live { sawWriter = writerAlive() }
+        if live {
+            sawWriter = writerAlive()
+            turnOpenedAt = Date()
+        }
         setExternalInProgress(live)
     }
 
@@ -723,6 +789,9 @@ final class AgentSessionTailer: @unchecked Sendable {
                 return false
             }
             return nil
+        case .antigravity:
+            // Its end is in agy's index, read on the sweep.
+            return AntigravityRecord.opensTurn(obj) ? true : nil
         }
     }
 
@@ -811,7 +880,7 @@ final class AgentSessionTailer: @unchecked Sendable {
             return StreamEvent(kind: .interrupted(message: message))
         case .compaction(let pre, let post):
             return StreamEvent(kind: .compaction(preTokens: pre, postTokens: post),
-                               compactionKeepsUserMessages: item.compactionKeepsUserMessages)
+                               keptUserMessages: item.keptUserMessages)
         case .error(let message):
             return StreamEvent(kind: .error(message: message))
         case .shellOutput(let output):
@@ -892,24 +961,32 @@ final class AgentSessionTailer: @unchecked Sendable {
 // MARK: - Claude status files
 
 /// Every claude process drops a `~/.claude/sessions/<pid>.json`
-/// heartbeat carrying
-/// `{sessionId, status, pid, updatedAt}`. A "busy" record whose pid is
-/// still alive is claude's own statement that a turn is running —
-/// authoritative for busyness (never for ownership) even when the
-/// session JSONL is momentarily quiet.
+/// heartbeat carrying `{sessionId, pid, entrypoint, status, waitingFor,
+/// startedAt, updatedAt}`, and removes it when it exits. A record whose
+/// pid is still alive and whose `status` says a turn runs is claude's own
+/// statement that one is running — authoritative for busyness (never for
+/// ownership) even when the session JSONL is momentarily quiet.
 enum ClaudeSessionStatusStore {
     static var sessionsDir: String {
         NSString(string: "~/.claude/sessions").expandingTildeInPath
     }
 
+    /// The tool's own heartbeat folder, then each other account's
+    /// (`AgentHome`): a session's id is unique across them, so a record
+    /// is found wherever its account keeps it.
+    static var sessionsDirs: [String] {
+        [sessionsDir] + AgentHomes.extra("claude_code").compactMap { $0.claudeHeartbeats?.path }
+    }
+
     /// Three-way read of the status store for one session. Cheap: the
     /// directory holds one small JSON per claude process.
     enum Verdict {
-        /// A busy record under a live pid — a turn is running.
+        /// A record saying a turn runs (busy, or waiting on its user)
+        /// under a live pid.
         case busy
-        /// Records mention the session but none is busy-and-alive —
-        /// claude's own statement that the turn is over (or that the
-        /// writing process died).
+        /// Records mention the session but none says a turn runs under a
+        /// live pid — claude's own statement that the turn is over (or
+        /// that the writing process died).
         case idle
         /// Nothing in the store mentions the session — no signal
         /// either way (old claude, cleaned directory).
@@ -921,17 +998,19 @@ enum ClaudeSessionStatusStore {
     struct SessionRecord {
         let pid: Int32
         let busy: Bool
-        /// True when the record carries NO `status` field at all — the
-        /// `claude -p` / SDK shape (`entrypoint: "sdk-cli"`). Such a
-        /// process exists only for the span of its one turn, which is
-        /// what makes it safely stoppable from here.
-        let statusless: Bool
-        let entrypoint: String?
+        /// A headless `claude -p` run (`entrypoint: "sdk-cli"`, whatever
+        /// its status) — the one writer this app may stop: it runs one
+        /// conversation for whoever started it, and the run an earlier
+        /// launch of this app left behind has no terminal to stop it from.
+        /// A record with no status from anything but a terminal counts
+        /// too: an older claude's headless run wrote none.
+        let headless: Bool
     }
 
-    /// A "busy" record older than this is ignored: a live interactive
-    /// claude refreshes its heartbeat continuously, so an ancient one
-    /// is crash residue whose pid may have been recycled.
+    /// A record older than this is ignored: crash residue whose pid may
+    /// have been recycled. Claude rewrites its record when its state
+    /// changes, so this also ends a turn that stays in one state for a
+    /// whole day.
     private static let busyRecordMaxAge: TimeInterval = 24 * 3600
 
     static func verdict(sessionId: String) -> Verdict {
@@ -943,47 +1022,55 @@ enum ClaudeSessionStatusStore {
     /// All heartbeats naming this session, freshness- and pid-checked.
     static func sessionRecords(sessionId: String) -> [SessionRecord] {
         guard !sessionId.isEmpty else { return [] }
-        guard let names = try? FileManager.default
-            .contentsOfDirectory(atPath: sessionsDir) else { return [] }
         var out: [SessionRecord] = []
-        for name in names where name.hasSuffix(".json") {
-            let path = (sessionsDir as NSString).appendingPathComponent(name)
-            guard let data = FileManager.default.contents(atPath: path),
-                  let rec = (try? JSONSerialization.jsonObject(with: data))
-                    as? [String: Any],
-                  rec["sessionId"] as? String == sessionId
-            else { continue }
-            let pid = pidValue(rec["pid"])
-            out.append(SessionRecord(
-                pid: pid,
-                busy: recordIsBusy(rec, path: path, pid: pid),
-                statusless: !(rec["status"] is String),
-                entrypoint: rec["entrypoint"] as? String
-            ))
+        for dir in sessionsDirs {
+            guard let names = try? FileManager.default
+                .contentsOfDirectory(atPath: dir) else { continue }
+            for name in names where name.hasSuffix(".json") {
+                let path = (dir as NSString).appendingPathComponent(name)
+                guard let data = FileManager.default.contents(atPath: path),
+                      let rec = (try? JSONSerialization.jsonObject(with: data))
+                        as? [String: Any],
+                      rec["sessionId"] as? String == sessionId
+                else { continue }
+                let pid = pidValue(rec["pid"])
+                let entrypoint = rec["entrypoint"] as? String
+                out.append(SessionRecord(
+                    pid: pid,
+                    busy: recordIsBusy(rec, path: path, pid: pid),
+                    headless: entrypoint == "sdk-cli"
+                        || (!(rec["status"] is String) && entrypoint != "cli")
+                ))
+            }
         }
         return out
     }
 
     /// Does this heartbeat prove a turn is RUNNING?
     ///
-    /// Two shapes qualify, both requiring a fresh record under a live
-    /// pid that still looks like an agent process:
+    /// Both shapes that qualify need a fresh record under a live pid that
+    /// is still the claude that wrote it:
     ///
-    ///  * `status == "busy"` — an interactive claude mid-turn. Its
-    ///    `"idle"` counterpart is the explicit turn-over statement.
-    ///  * NO `status` field at all — `claude -p` / SDK runs
-    ///    (`entrypoint: "sdk-cli"`) never write one, and such a
-    ///    process only exists while its one turn runs, so record +
-    ///    live pid IS mid-turn. "Record exists but not busy" must
-    ///    never read as idle: the activity dot would flap on every
-    ///    JSONL-quiet stretch of a turn (long tool call), the 3 s
-    ///    sweep flipping the flag false and the next append flipping
-    ///    it back. Only an explicit non-busy status — or every
-    ///    recorded pid being dead — says the turn is over.
+    ///  * a `status` that says a turn runs (`statusSaysTurnRuns`). A
+    ///    headless run (`claude -p`) says busy for its whole conversation,
+    ///    the time it holds for its background tasks included, and idle
+    ///    only when its input is open and nothing is left to run.
+    ///  * NO `status` field at all, from anything but a terminal — an
+    ///    older claude's headless run, which never wrote one; such a
+    ///    process lives only while its run does, so record + live pid IS
+    ///    mid-turn.
+    ///
+    /// "Record exists but not busy" must never read as idle: the activity
+    /// dot would flap on every JSONL-quiet stretch of a turn (a long tool
+    /// call), the 3 s sweep flipping the flag false and the next append
+    /// flipping it back. Only a status that says no turn runs — or every
+    /// recorded pid being dead — says the turn is over.
     private static func recordIsBusy(_ rec: [String: Any],
                                      path: String, pid: Int32) -> Bool {
         if let status = rec["status"] as? String {
-            guard status == "busy" else { return false }
+            guard statusSaysTurnRuns(status, waitingFor: rec["waitingFor"] as? String) else {
+                return false
+            }
         } else if rec["entrypoint"] as? String == "cli" {
             // Belt: an interactive claude writes busy/idle explicitly,
             // so a status-less "cli" record carries no busy signal.
@@ -997,9 +1084,29 @@ enum ClaudeSessionStatusStore {
         return pidMatchesRecord(pid: pid, record: rec, strict: false)
     }
 
+    /// Claude's own word for its session's state: `busy` while a turn
+    /// runs, `waiting` while the turn is blocked on its user, `idle` once
+    /// it is over — and a terminal's `shell`, idle with a background
+    /// command still running.
+    ///
+    /// `waiting` is a turn still running: a permission prompt, a question,
+    /// a sandbox or worker request (`waitingFor` names which). Read as
+    /// over, the composer would offer Send under it — a second writer on
+    /// the turn — and the dot would go out for as long as the user takes to
+    /// answer. The exception is `waitingFor: "dialog open"`, a terminal
+    /// showing one of its own screens (`/config`, `/model`): that is no
+    /// turn, and read as one it would light the dot and then say the
+    /// session finished when the screen closed.
+    static func statusSaysTurnRuns(_ status: String, waitingFor: String?) -> Bool {
+        switch status {
+        case "busy": return true
+        case "waiting": return waitingFor != "dialog open"
+        default: return false
+        }
+    }
+
     /// Seconds since the record was refreshed: `updatedAt` (ms epoch)
-    /// when present, else the heartbeat file's own mtime — the sdk-cli
-    /// shape carries no updatedAt at all.
+    /// when present, else the heartbeat file's own mtime.
     private static func recordAge(_ rec: [String: Any], path: String) -> TimeInterval {
         var updatedMs: Double = 0
         switch rec["updatedAt"] {
@@ -1018,14 +1125,21 @@ enum ClaudeSessionStatusStore {
         return 0
     }
 
-    /// pid of an external writer this app may STOP: a fresh busy
-    /// record in the headless `-p` / SDK shape. Interactive terminal
-    /// claudes (entrypoint "cli") return nil — stopping those belongs
-    /// to their own terminal, so the composer disables Stop instead.
+    /// pid of an external writer this app may STOP: a headless run
+    /// (`SessionRecord.headless`) whose record says a turn runs. A
+    /// terminal's claude, or another app's, returns nil — stopping those
+    /// belongs to where they run, so the composer disables Stop instead.
     static func stoppableExternalPid(sessionId: String) -> Int32? {
         sessionRecords(sessionId: sessionId)
-            .first(where: { $0.busy && $0.statusless && $0.entrypoint != "cli" })?
+            .first(where: { $0.busy && $0.headless })?
             .pid
+    }
+
+    /// Whether a headless claude still says it runs this session — which
+    /// it does past its answer, until every background task it started
+    /// has reported (`AgentSessionTailer.applyProgressTransition`).
+    static func headlessRunIsRunning(sessionId: String) -> Bool {
+        sessionRecords(sessionId: sessionId).contains { $0.busy && $0.headless }
     }
 
     /// Re-verification at signal time: the pid must still be a live
@@ -1035,8 +1149,8 @@ enum ClaudeSessionStatusStore {
     /// "can't tell" must mean "don't".
     static func pidStillOwnsSession(pid: Int32, sessionId: String) -> Bool {
         guard pid > 0, !sessionId.isEmpty else { return false }
-        let path = (sessionsDir as NSString)
-            .appendingPathComponent("\(pid).json")
+        let path = sessionsDirs.map { ($0 as NSString).appendingPathComponent("\(pid).json") }
+            .first { FileManager.default.fileExists(atPath: $0) } ?? ""
         guard let data = FileManager.default.contents(atPath: path),
               let rec = (try? JSONSerialization.jsonObject(with: data))
                 as? [String: Any],
@@ -1158,21 +1272,28 @@ enum ExternalWriterProbe {
     /// for writing, idle time included; the kernel releases it when that
     /// process dies. So a held lock means "a live codex has this thread".
     ///
-    /// The lock is only ever TESTED (`F_GETLK`), never taken, not even
+    /// The lock is only ever TESTED (`lockIsHeld`), never taken, not even
     /// for an instant: codex fails a writer that finds the lock busy, and
-    /// cleans up locks it finds stale itself. The test asks about a WRITE
-    /// lock, which conflicts with a shared lock as well as an exclusive
-    /// one, and on macOS it sees codex's `flock` as well as a POSIX lock.
-    /// `F_GETLK` needs no write access, so the file opens read-only, and
-    /// closing it releases nothing: this process holds no lock on it.
+    /// cleans up locks it finds stale itself.
     static func codexThreadLocked(threadId: String, sessionRoot: URL) -> Bool {
         guard !threadId.isEmpty, !threadId.contains("/") else { return false }
         let lock = sessionRoot.deletingLastPathComponent()
             .appendingPathComponent("thread-writer-locks", isDirectory: true)
             .appendingPathComponent(threadId + ".lock")
+        return lockIsHeld(at: lock)
+    }
+
+    /// Whether another process holds a lock on the file at `url` — a CLI's
+    /// own sign that it has something open — TESTED with `F_GETLK` and
+    /// never taken. The test asks about a WRITE lock, which conflicts with
+    /// a shared lock as well as an exclusive one, and on macOS it sees a
+    /// `flock` as well as a POSIX lock. `F_GETLK` needs no write access, so
+    /// the file opens read-only — a missing one is never made — and closing
+    /// it releases nothing: this process holds no lock on it.
+    static func lockIsHeld(at url: URL) -> Bool {
         // Non-blocking: a FIFO at this path would otherwise hold the open
         // — and the probe's queue — until something wrote to it.
-        let fd = open(lock.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         var probe = flock()

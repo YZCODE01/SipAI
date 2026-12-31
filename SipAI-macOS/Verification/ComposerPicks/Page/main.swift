@@ -15,8 +15,11 @@
 // (through accessibility): Non-stop switched on while the turn runs, and
 // an effort picked after a Stop — each saved once as the starting picks
 // and once for the session, and Non-stop heard by the turn in flight.
+// Last, Codex's `/persistent` (PersistentPage.swift), which moves a chip for
+// its session alone, and its Ask for approval (AskForApprovalPage.swift),
+// which Plan picked from it keeps.
 //
-//   run by run.sh: ComposerPicks <throwaway home>
+//   run by run.sh: ComposerPicks <throwaway home> <codex session> <its folder>
 
 import AppKit
 import SwiftUI
@@ -112,7 +115,7 @@ func editableTextViews(in view: NSView) -> [NSTextView] {
     pump(0.8)
 }
 
-@MainActor func replay(home: String) {
+@MainActor func replay(home: String, codexSession: URL, codexProject: URL) {
     let project = home + "/proj"
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
@@ -279,10 +282,21 @@ func editableTextViews(in view: NSView) -> [NSTextView] {
     check("…and for the session, once",
           counting.sessionPickSaves == ["\(id.prefix(8)) auto/low"], "\(counting.sessionPickSaves)")
     check("…and the chip reads it", find(in: host, label("Low")) != nil)
+
+    replayPersistent(in: window, appState: appState, config: counting, agents: agents,
+                     session: codexSession, project: codexProject, open: open, leave: leave)
+    replayAskForApproval(in: window, appState: appState, config: counting,
+                         session: codexSession, open: open, leave: leave)
 }
 
-let home = CommandLine.arguments.count > 1
-    ? CommandLine.arguments[1] : ProcessInfo.processInfo.environment["HOME"] ?? ""
-MainActor.assumeIsolated { replay(home: home) }
+guard CommandLine.arguments.count > 3 else {
+    print("usage: ComposerPicks <throwaway home> <codex session> <its folder>")
+    exit(2)
+}
+MainActor.assumeIsolated {
+    replay(home: CommandLine.arguments[1],
+           codexSession: URL(fileURLWithPath: CommandLine.arguments[2]),
+           codexProject: URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true))
+}
 print(failures == 0 ? "Page: OK" : "Page: \(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

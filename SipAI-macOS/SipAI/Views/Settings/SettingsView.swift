@@ -951,6 +951,7 @@ struct HelpPane: View {
     private enum FAQBody {
         case text(String)
         case codexContextWindow
+        case claudeContextWindow
     }
 
     var body: some View {
@@ -980,6 +981,8 @@ struct HelpPane: View {
                         FAQAnswer(text: answer)
                     case .codexContextWindow:
                         CodexContextWindowCard()
+                    case .claudeContextWindow:
+                        ClaudeContextWindowCard()
                     }
                 }
                 .id(item.id)
@@ -1007,6 +1010,7 @@ struct HelpPane: View {
     private var codexLabel: String { agentLabel("codex") }
     private var claudeLabel: String { agentLabel("claude_code") }
     private var kimiLabel: String { agentLabel("kimi") }
+    private var agyLabel: String { agentLabel("agy") }
 
     private func agentLabel(_ key: String) -> String {
         config.agentLabel(for: key,
@@ -1041,26 +1045,32 @@ Each provider has their dashboard to help users track their API credit usage. Pl
                 question: String(localized: "Why does \(codexLabel) show a 258k context window, and how do I get the larger one?",
                                  comment: "FAQ question; placeholder is the Codex label"),
                 body: .codexContextWindow),
+            // Beside codex's; its id is `HelpTopic.claudeContextWindow.faqId`,
+            // what the composer's "?" deep-links to on a Claude Code session.
+            FAQ(id: HelpTopic.claudeContextWindow.faqId,
+                question: String(localized: "When does \(claudeLabel) compact a conversation, and how do I use a model's whole context window?",
+                                 comment: "FAQ question about Claude Code's auto-compact window; placeholder is the Claude Code label"),
+                body: .claudeContextWindow),
             FAQ(id: 17,
                 question: String(localized: "Why did \(claudeLabel) say “Prompt is too long”, and why is my message there twice?",
                                  comment: "FAQ question about a message Claude Code refused as too long and SipAI sent again; placeholder is the Claude Code label"),
                 body: .text(String(localized: """
-Before \(claudeLabel) sends your message, it checks the size of the whole conversation. When a file it reads as a session starts, such as the project's CLAUDE.md, has changed since your last message, it attaches the whole file again. Near the end of a long conversation, that can make the conversation too large for the model, and \(claudeLabel) answers “Prompt is too long” instead of compacting the conversation first. SipAI then sends your message once more. This time \(claudeLabel) compacts the conversation (the “Conversation compacted” row) and answers. That is why your message appears twice, with the notice between. If it is refused again, the turn ends there. SipAI starts \(claudeLabel) afresh for each message, so this can follow any change to such a file; in \(claudeLabel)'s own terminal it can happen when you resume a session.
+“Prompt is too long” means the conversation has grown larger than the model can take. \(claudeLabel) normally compacts it before that (the “Conversation compacted” row) and answers. With its auto-compact turned off, it refuses your message instead. Version 2.1.310 or older can also refuse one near the end of a long conversation, after a file it reads as a session starts, such as the project's CLAUDE.md, has changed. If nothing has run yet, SipAI sends your message once more, which is why it appears twice, with the notice between. An older version compacts the conversation this time and answers. With auto-compact off, \(claudeLabel) refuses it again and the turn ends there: send /compact to compact the conversation yourself, or turn auto-compact back on in \(claudeLabel)'s own terminal, under /config. If more words follow “Prompt is too long”, such as “automatic compaction failed”, they name another cause: fix that first.
 """, comment: "FAQ answer: why Claude Code refuses a message as too long and how SipAI sends it again; every placeholder is the Claude Code label"))),
             FAQ(id: 4,
                 question: String(localized: "Can SipAI show how much of my provider plan is used?",
                                  comment: "FAQ question"),
                 body: .text(String(localized: """
-Yes — click the T icon beside the search icon in the toolbar. It appears when at least one of your agent tools is signed in to a plan (a Claude subscription, a ChatGPT plan for \(codexLabel), or a Kimi Code membership), and it shows what each plan reports: the current 5-hour session and weekly windows for \(claudeLabel), the weekly and per-model limits for \(codexLabel), and the 5-hour and monthly limits for \(kimiLabel), plus a weekly one on older plans. The numbers are fetched when you open the window and are as fresh as the time shown at the bottom; click the refresh arrow for a new reading. Each figure comes from the tool's own account query, run on your Mac by the tool itself: \(claudeLabel) answers its /usage command, \(codexLabel) answers over its app server, and \(kimiLabel) answers over its local server. No tokens are spent. Learn more, beside the window's title, opens Settings → Usage, which shows more of what each tool reports — \(claudeLabel)'s own account of what is using your limits, \(codexLabel)'s credits, limit resets and token history — and links to each tool's own usage page. A free \(codexLabel) limit reset is used from there, once you confirm it; it cannot be undone. If every agent runs on an API key there is nothing to show and the icon stays hidden; Settings → Usage says where each one is billed instead.
-""", comment: "FAQ answer: plan consumption; placeholders are the Codex, Claude Code and Kimi Code labels"))),
+Yes — click the T icon beside the search icon in the toolbar. It appears when at least one of your agent tools is signed in to a plan (a Claude subscription, a ChatGPT plan for \(codexLabel), a Kimi Code membership, or a Google account for \(agyLabel)), and it shows what each plan reports: the current 5-hour session and weekly windows for \(claudeLabel), the weekly and per-model limits for \(codexLabel), the 5-hour and monthly limits for \(kimiLabel), plus a weekly one on older plans, and the weekly and 5-hour limits of each group of models for \(agyLabel), with how much of each is left. The numbers are fetched when you open the window and are as fresh as the time shown at the bottom; click the refresh arrow for a new reading. Each figure comes from the tool's own account query, run on your Mac by the tool itself: \(claudeLabel) and \(agyLabel) answer their own /usage command, \(codexLabel) answers over its app server, and \(kimiLabel) answers over its local server. No tokens are spent. Learn more, beside the window's title, opens Settings → Usage, which shows more of what each tool reports — \(claudeLabel)'s own account of what is using your limits, \(codexLabel)'s credits, limit resets and token history, \(agyLabel)'s credits — and, where a tool has one, a link to its own usage page. A free \(codexLabel) limit reset is used from there, once you confirm it; it cannot be undone. If every agent runs on an API key there is nothing to show and the icon stays hidden; Settings → Usage says where each one is billed instead.
+""", comment: "FAQ answer: plan consumption; placeholders are the Codex, Antigravity CLI, Claude Code and Kimi Code labels"))),
             // Its id is `HelpTopic.chatOnly.faqId`, the one number a
             // deep link to this card would use.
             FAQ(id: HelpTopic.chatOnly.faqId,
                 question: String(localized: "What is Chat only?",
                                  comment: "FAQ question about the composer's Chat only mode row"),
                 body: .text(String(localized: """
-Chat only is a row in an agent session's mode chip. A turn sent under it carries none of the agent's file or command tools and no MCP servers — except that \(codexLabel) keeps any you added to its own config — so the agent can't read, search or change files or run commands, but, like a chat app, it can still look things up on the web when a question needs current information. It answers in the same session, and the next turn in any other row continues the conversation with the tools back. It draws on whatever the tool is signed in to: \(claudeLabel) uses your Claude plan, \(codexLabel) uses your Codex limits (a ChatGPT plan's Codex allowance, not its chat allowance), \(kimiLabel) uses your Kimi Code membership — and a tool signed in with an API key bills that key. A short exchange costs far less than a full agent turn, and switching rows re-caches the conversation once. To share a file, attach it with the + or drop it on the box: text files and PDF text travel inside the message, and an image goes to the model as an image (on \(kimiLabel), only in a new session's first message). On a new \(kimiLabel) session the first Chat only message arrives all at once; later ones stream. \(kimiLabel) searches the web only when it has a search provider, which a Kimi Code membership login provides; with an API key alone it can open a page but not search.
-""", comment: "FAQ answer: the Chat only mode; placeholders are the three agent labels"))),
+Chat only is a row in an agent session's mode chip. A turn sent under it can use none of the agent's file or command tools and no MCP servers — except that \(codexLabel) keeps any you added to its own config — so the agent can't read, search or change files or run commands, but, like a chat app, it can still look things up on the web when a question needs current information. It answers in the same session, and the next turn in any other row continues the conversation with the tools back. It draws on whatever the tool is signed in to: \(claudeLabel) uses your Claude plan, \(codexLabel) uses your Codex limits (a ChatGPT plan's Codex allowance, not its chat allowance), \(kimiLabel) uses your Kimi Code membership, \(agyLabel) uses the limits that come with your Google account — and a tool signed in with an API key bills that key. On \(claudeLabel) and \(codexLabel) a short exchange costs far less than a full agent turn. On \(kimiLabel) and \(agyLabel) it saves less: their models are still told about the tools, and one they try is refused. Switching rows re-caches the conversation once. To share a file, attach it with the + or drop it on the box: text files and PDF text travel inside the message, and an image goes to the model as an image (on \(kimiLabel), only in a new session's first message). On a new \(kimiLabel) session the first Chat only message arrives all at once; later ones stream. \(kimiLabel) searches the web only when it has a search provider, which a Kimi Code membership login provides; with an API key alone it can open a page but not search. \(agyLabel) has no setting of its own for Chat only, so SipAI adds a small plugin to it, after asking: see “What can SipAI do with \(agyLabel)?”
+""", comment: "FAQ answer: the Chat only mode; placeholders are the four agent labels"))),
             FAQ(id: 23,
                 question: String(localized: "What does Compact view change in agent sessions?",
                                  comment: "FAQ question about the Compact view switch for agent sessions"),
@@ -1075,18 +1085,28 @@ How much of the agent's thinking a line shows depends on what each tool saves un
                 body: .text(String(localized: """
 Some of \(codexLabel)'s models ask questions without stopping: \(codexLabel) keeps working while the question waits, and if no answer comes it decides by itself — it carries on with an assumption it tells you about, or ends its turn with the question still open. The question appears on a card. Answer while \(codexLabel) is still working and it reads your answer in the same turn; the timer keeps running, because \(codexLabel) hasn't stopped. When the turn ends, the card goes away, as it does in \(codexLabel)'s own app; whatever you had started to answer moves into the message box under its question, ready to send as your next message. In Chat only, SipAI runs \(codexLabel) as a one-shot command that can't receive anything until it finishes, so the question appears as \(codexLabel)'s own message, its options as a list, and you answer in your next message. \(claudeLabel)'s questions, and the questions \(codexLabel) asks in Plan that pause the turn, are different: they wait until you answer. With Non-stop on, no card is shown.
 """, comment: "FAQ answer: how Codex's questions asked without stopping reach the user in each mode; placeholders are the Codex and Claude Code labels"))),
+            FAQ(id: 27,
+                question: String(localized: "Why doesn't \(codexLabel) always ask me before it acts?",
+                                 comment: "FAQ question about Codex's own reviewer, which answers its approval requests in the user's place; placeholder is the Codex label"),
+                body: .text(String(localized: """
+From version 0.180, \(codexLabel) can approve its own requests. In Default and Plan, in a folder it trusts and with a ChatGPT plan or an OpenAI key, a model of its own looks at each request — to go online, to change something outside the folder, to use an MCP tool that might change something — and decides in your place, so no card appears. \(codexLabel)'s own terminal calls this “Approve for me”. While it looks, the session says “Reviewing approval request”. A request it refuses doesn't run, and a line in the session says why. On a ChatGPT plan these reviews are free: OpenAI says they don't count toward your plan's limits.
+
+To be asked yourself, choose Ask for approval in the mode menu. \(codexLabel) then asks you on a card instead, and works in the folder as before. Plan keeps asking you when you choose it from there. To be asked in Default as well, and in \(codexLabel)'s own apps, add the line approvals_reviewer = "user" to the file ~/.codex/config.toml, above any line in [square brackets]. In a folder it doesn't trust, \(codexLabel) asks you in Default as before.
+""", comment: "FAQ answer: when Codex's own reviewer decides instead of the user, and how to be asked again; placeholders are the Codex label"))),
             FAQ(id: 16,
                 question: String(localized: "What happens when an MCP server asks for my input?",
                                  comment: "FAQ question about the cards an MCP server's forms and links put up"),
                 body: .text(String(localized: """
-An MCP server you've added to an agent can pause one of its tools to ask you something: to fill in a short form, to answer yes or no, or to open a link in your browser — to sign in, say. \(claudeLabel), and \(codexLabel) in Default and Plan, show it on a card that names the server, and the timer stops while it waits. Submit sends your answers straight to the server: a required field must be filled in, and a field that takes a number or a date says so. Decline sends nothing, and the tool carries on without it. For a link, open it, finish there, then choose “I’m done, continue”. With Non-stop on, no card is shown and the server is declined.
+An MCP server you've added to an agent can pause one of its tools to ask you something: to fill in a short form, to answer yes or no, or to open a link in your browser — to sign in, say. \(claudeLabel), and \(codexLabel) in Default, Ask for approval and Plan, show it on a card that names the server, and the timer stops while it waits. Submit sends your answers straight to the server: a required field must be filled in, and a field that takes a number or a date says so. Decline sends nothing, and the tool carries on without it. For a link, open it, finish there, then choose “I’m done, continue”. With Non-stop on, no card is shown and the server is declined.
 
 A card can show up to 8 fields, and up to 12 choices in each. A field can be text, a number, yes or no, or one or several choices. SipAI can't show a form that goes beyond this, so it declines it for you, as if you'd chosen Decline, and no card appears.
 
-In Default and Plan, \(codexLabel) also asks on a card before it runs an MCP tool that might change something. “Allow for this session” lasts until the turn ends, because SipAI starts it afresh for each message. “Always allow” is saved in its own settings, so that tool won't ask again — in SipAI or in \(codexLabel)'s own apps. In Read Only, Workspace Write and Full Access, it can't ask you anything: it declines a server's forms and links itself. In Read Only and Workspace Write it also declines a yes-or-no and won't run an MCP tool that needs approval; in Full Access it accepts a yes-or-no and runs the tool without asking.
+In Default, Ask for approval and Plan, \(codexLabel) also asks on a card before it runs an MCP tool that might change something — though in Default and Plan its own reviewer may decide for you. “Allow for this session” lasts until the turn ends, because SipAI starts it afresh for each message. “Always allow” is saved in its own settings, so that tool won't ask again — in SipAI or in \(codexLabel)'s own apps. In Read Only, Workspace Write and Full Access, it can't ask you anything: it declines a server's forms and links itself. In Read Only and Workspace Write it also declines a yes-or-no and won't run an MCP tool that needs approval; in Full Access it accepts a yes-or-no and runs the tool without asking.
 
 \(kimiLabel) doesn't accept forms from MCP servers, so its servers can't ask; when it asks before running an MCP tool, it uses the same card as for its other tools.
-""", comment: "FAQ answer: what each agent does when an MCP server asks for input; placeholders, in order: the Claude Code label, the Codex label three times, the Kimi Code label"))),
+
+\(agyLabel) cancels an MCP server's forms and links itself, so its servers can't ask you either; when it asks before running an MCP tool, it uses the same card as for its other tools.
+""", comment: "FAQ answer: what each agent does when an MCP server asks for input; placeholders, in order: the Claude Code label, the Codex label three times, the Kimi Code label, the Antigravity CLI label"))),
             FAQ(id: 19,
                 question: String(localized: "What happens when an agent runs something in the background?",
                                  comment: "FAQ question about background tasks an agent starts during a turn"),
@@ -1103,19 +1123,23 @@ In Default and Plan, \(codexLabel) also asks on a card before it runs an MCP too
                 body: .text(String(localized: """
 Yes. While a turn runs, Send puts your message above the message box, where it waits. Steer, beside it, hands it to the running turn: the agent reads it at its next step — after the command it is running, say — and carries on with it in mind, and it appears in the conversation at that point. Left alone, it is sent as your next message the moment the turn ends. × puts it back in the message box, with any files it carries, so you can change it. After Stop nothing is sent by itself: Send, beside the message, sends it.
 
-Steer is offered with \(claudeLabel) version 2.1.310 or newer, and with \(codexLabel) except in Chat only. A message that opens with a command, or loads a skill, waits for the turn's end, because an agent reads those only as a message of their own; so does one sent while the agent only waits for background work. \(kimiLabel) can't take a message during a turn, so its messages always wait.
-""", comment: "FAQ answer: sending a message while a turn runs; placeholders, in order: the Claude Code, Codex and Kimi Code labels"))),
+Steer is offered with \(claudeLabel) version 2.1.310 or newer, with \(codexLabel) except in Chat only, and with \(agyLabel), which takes the message as one of its own and answers it where it took it. A message that opens with a command, or loads a skill, waits for the turn's end, because an agent reads those only as a message of their own; so does one sent while the agent only waits for background work. \(kimiLabel) can't take a message during a turn, so its messages always wait.
+""", comment: "FAQ answer: sending a message while a turn runs; placeholders, in order: the Claude Code, Codex, Antigravity CLI and Kimi Code labels"))),
             FAQ(id: 21,
                 question: String(localized: "Which of \(codexLabel)'s own commands work in SipAI?",
-                                 comment: "FAQ question about Codex's /compact and /review; placeholder is the Codex label"),
+                                 comment: "FAQ question about Codex's /compact, /review and /persistent; placeholder is the Codex label"),
                 body: .text(String(localized: """
-Two, as in \(codexLabel)'s own terminal. /compact summarises the conversation now, to make room in its context window. /review asks what to review — your changes against a base branch, your uncommitted changes, a commit, or instructions of your own — then \(codexLabel) reviews it, and the review appears between two notices. Type either alone in the message box. Each runs as a turn of \(codexLabel)'s own, with no message of yours; while a turn runs, it waits above the message box like any message. /compact needs a session with something to summarise, and /review isn't offered in Chat only, because a review reads your files. Any other command is sent to \(codexLabel) as an ordinary message.
-""", comment: "FAQ answer: Codex's /compact and /review in SipAI; placeholder is the Codex label, four times"))),
+Three, as in \(codexLabel)'s own terminal. /compact summarises the conversation now, to make room in its context window. /review asks what to review — your changes against a base branch, your uncommitted changes, a commit, or instructions of your own — then \(codexLabel) reviews it, and the review appears between two notices. Type either alone in the message box. Each runs as a turn of \(codexLabel)'s own, with no message of yours; while a turn runs, it waits above the message box like any message. /compact needs a session with something to summarise, and /review isn't offered in Chat only, because a review reads your files.
+
+/persistent turns on Persistent mode, where the model offers it — the effort menu then lists Persistent: the effort chip reads ∞ Persistent, and \(codexLabel) keeps working on a long task, sleeping between steps until a time it picks. Each sleep is a row of its own, and a message you send meanwhile wakes it. /persistent again goes back to the effort before it. Nothing is sent, and it isn't offered in Chat only. The command changes only the session you type it in; pick Persistent in the effort menu instead, and new sessions start in it as well. A scheduled task can run Persistent too, and passes over its own later times while a run goes on.
+
+Any other command is sent to \(codexLabel) as an ordinary message.
+""", comment: "FAQ answer: Codex's /compact, /review and /persistent in SipAI; placeholder is the Codex label, five times"))),
             FAQ(id: 22,
                 question: String(localized: "How do cloud sessions work in SipAI?",
                                  comment: "FAQ question about the agent tools' cloud sessions and the ! commands that reach them"),
                 body: .text(String(localized: """
-SipAI doesn't run cloud sessions of its own. Each tool's cloud commands work here as they do in that tool's own terminal: type the command after ! in an agent session's message box. A line that starts with ! is your own shell command. SipAI hands it to the tool to run its own way — no model, no approval, no sandbox — and the output joins the conversation. For example, !claude -p "…" --cloud <session id> sends a message to a \(claudeLabel) cloud session, !codex cloud list lists your \(codexLabel) cloud tasks, and !codex cloud exec --env <environment> "…" starts one. After a ! command, \(claudeLabel) answers its output unless respondToBashCommands is off in its settings; \(codexLabel) reads it with your next message. While a turn runs, a ! command waits above the message box until the turn ends. ! commands need \(claudeLabel) 2.1.310 or newer and \(codexLabel) 0.165.0 or newer.
+SipAI doesn't run cloud sessions of its own. Each tool's cloud commands work here as they do in that tool's own terminal: type the command after ! in an agent session's message box. A line that starts with ! is your own shell command. SipAI hands it to the tool to run its own way — no model, no approval, no sandbox — and the output joins the conversation. For example, !claude -p "…" --cloud <session id> sends a message to a \(claudeLabel) cloud session, and from \(codexLabel) 0.175.0 on, !codex exec --cloud --env <environment> "…" runs a task in its cloud. After a ! command, \(claudeLabel) answers its output unless respondToBashCommands is off in its settings; \(codexLabel) reads it with your next message. While a turn runs, a ! command waits above the message box until the turn ends. ! commands need \(claudeLabel) 2.1.310 or newer and \(codexLabel) 0.165.0 or newer.
 
 Some things differ from the tools' own terminals. A new \(claudeLabel) cloud session (claude --cloud "…") needs a terminal window, which ! doesn't give it — nor does \(claudeLabel)'s own !. Start one in Terminal, in the Claude app or at claude.ai/code. \(claudeLabel)'s screen commands, such as /teleport and /ultraplan, answer "isn't available in this environment" here, and /ultrareview and /code-review ultra skip the confirmation \(claudeLabel)'s terminal shows before a review starts. A ! command in a \(claudeLabel) session runs as in \(claudeLabel)'s terminal — in your own shell, with your aliases and functions, with no input, and in the folder the last one ended in while that stays inside the session's folder — except that the folder doesn't carry over to \(claudeLabel)'s own commands, and a long command runs until it ends or you press Stop, where \(claudeLabel)'s terminal stops it, or moves it to the background, once its Bash timeout (2 minutes by default) runs out. \(codexLabel) runs a ! command here exactly as in its terminal.
 
@@ -1127,31 +1151,63 @@ A cloud session you bring back with claude --teleport becomes an ordinary sessio
                 body: .text(String(localized: """
 Chats talk directly to a model over your API key — pure conversation, billed per token. Agent sessions run the provider's CLI (e.g. Claude Code, Codex) on your Mac: the agent can read and edit files and run commands, and billing follows the CLI's own login or plan. Chats are stored by this app; agent sessions are the CLIs (or Apps)' own files, which SipAI reads and follows live.
 """, comment: "FAQ answer: chats vs agent sessions"))),
+            FAQ(id: 24,
+                question: String(localized: "What can SipAI do with \(agyLabel)?",
+                                 comment: "FAQ question about Google's Antigravity CLI; placeholder is its label"),
+                body: .text(String(localized: """
+SipAI lists \(agyLabel)'s conversations, opens them, and sends them messages through \(agyLabel)'s own connection for apps (agy acp), the way code editors drive it. Every mode runs that way. The mode chip offers \(agyLabel)'s own modes: Default, Accept edits, Auto where your account has it, Plan, and Skip permissions, which approves every tool call without asking. A tool call that needs your approval shows a card with \(agyLabel)'s own Allow and Deny. In Plan, \(agyLabel) writes a plan and waits: reply to approve it, or say what to change. A question \(agyLabel) asks comes as a card with its options, and your answer goes back as the answer to that question; Skip answers it as skipped. With Non-stop on, no card is shown and the question is answered as skipped, so the turn goes on.
+
+The model and thinking chips list what \(agyLabel) offers your account. It says so only when a conversation opens, so SipAI keeps what it last said. Before your first message SipAI asks once, by opening one of the existing conversations with nothing sent and closing it again, which leaves it as it was. With no conversation yet, the chips offer Default alone until your first message. In the thinking menu, Default names the level the model runs at when you pick none.
+
+\(agyLabel) keeps its sign-in in the macOS Keychain, and SipAI doesn't read it. SipAI asks \(agyLabel) itself whether it is signed in: when SipAI starts, when you come back to SipAI while it is signed out, and when you open Settings → Agent Initialization. Sign In there runs \(agyLabel)'s own way, Continue with Google: \(agyLabel) opens its own sign-in page in your browser — it runs on this Mac — which takes you on to Google's, and finishes on its own. There is no API key sign-in: \(agyLabel) keeps a key handed to it that way only until it exits. Install runs Google's installer, Delete removes the program and the old copies its own updates leave beside it, and Settings → Updates updates it with \(agyLabel)'s own update command.
+
+A conversation open in \(agyLabel)'s own terminal can't be sent to or deleted from SipAI until you exit it there: two programs writing one conversation would damage it. A command \(agyLabel) runs in the background keeps the turn open until it has reported back and \(agyLabel) has answered; Stop ends the command too. A line that starts with ! is sent as an ordinary message, because \(agyLabel) runs ! commands only in its own terminal. A message that starts with one of its own commands, such as /plan, or with one of its skills runs it, as a request to the model. /usage is not: from version 1.5.31 it answers that itself, and SipAI shows the answer but can't keep it. Anything else after a /, such as /model, goes as an ordinary message, and once a message has been sent in the session's folder, the box says so before you send it.
+
+Settings → Agent Skills lists \(agyLabel)'s skills: those in its own folder (~/.gemini/config/skills), its app's (~/.gemini/antigravity-cli/skills), Gemini CLI's (~/.gemini/skills) and the shared ~/.agents/skills, and in a project those in .agent/skills and in .agents/skills. Other agents read the two .agents folders too. Share With links a skill into ~/.gemini/config/skills, or into a project's .agent/skills; SipAI changes nothing in the other folders. \(agyLabel) has no switch for a skill. The skill chip sends the chosen skills with your message, several at once. One that \(agyLabel) doesn't offer, or one named like one of its own commands such as /plan, isn't sent, and the session says so. A subfolder's skill loads only in a session started in that subfolder.
+
+Chat only works through a small plugin SipAI adds to \(agyLabel), since \(agyLabel) has no setting that switches its tools off for one message. SipAI asks before adding it — sipai-chat-only, in its plugins folder: with Chat only picked, a line above the message box offers Add plugin…, and Send waits until it is added. On a message you send in Chat only, it refuses every tool but web search; at all other times it does nothing, in SipAI and in \(agyLabel)'s own terminal alike. If you turn it off in \(agyLabel), a Chat only message waits until it is back on. In a project folder that carries a plugin under that name, which would be loaded in place of SipAI's, a Chat only message isn't sent; and if a tool other than web search gets through all the same, SipAI stops the turn and says so. Factory reset, and deleting \(agyLabel) in SipAI, remove it. Unlike the other agents, \(agyLabel)'s model still sees its tools and its usual instructions in Chat only: a tool it tries is refused.
+
+A rename is SipAI's own: \(agyLabel)'s own list keeps its title. To start again from an earlier message, edit it and choose Create Branch: \(agyLabel) makes the new conversation itself, and the original stays as it was. Send in that editor isn't offered, since \(agyLabel) goes back to an earlier message in the same conversation only in its own terminal.
+""", comment: "FAQ answer: what SipAI does with Google's Antigravity CLI and what it does not do yet; every placeholder is the Antigravity CLI label"))),
             FAQ(id: 6,
                 question: String(localized: "How do I set up the Claude Code or other AI agent providers?",
                                  comment: "FAQ question"),
                 body: .text(String(localized: """
 Open Settings → Agent Initialization. Install runs the provider's own installer, Sign In opens the provider's sign-in page (a subscription) or takes an API key, and the provider appears in the sidebar once both are done. Installing or signing in from Terminal works the same way; SipAI notices within a few seconds. Only providers that are installed and signed in are listed — the sidebar's ADD AGENTS row opens the same page.
 """, comment: "FAQ answer: agent CLI setup"))),
+            FAQ(id: 26,
+                question: String(localized: "Can I use more than one account with an agent?",
+                                 comment: "FAQ question about signing an agent in on two or more accounts"),
+                body: .text(String(localized: """
+\(claudeLabel) and \(codexLabel) keep one sign-in per folder, so another account gets a folder of its own beside the tool's: ~/.claude-2, ~/.codex-2. Once the tool is signed in, Settings → Agent Initialization offers Sign in one more account, which runs the tool's own sign-in in that folder; the account you use now stays as it is. Terminal reaches the same account through the tool's own setting: CLAUDE_CONFIG_DIR=~/.claude-2 claude, or CODEX_HOME=~/.codex-2 codex. A new folder starts without your settings, instructions, MCP servers, plugins and skills, so copy across what you need. \(kimiLabel) keeps its accounts side by side in one folder instead: its membership, and an API key for each Moonshot platform (platform.moonshot.cn and platform.moonshot.ai).
+
+With two or more accounts, the tool's card lists them, each with its own Sign out, and Rename… gives an account a name of your own in SipAI; the tool never sees it. An account you haven't named shows its organization or workspace, else its e-mail, where the tool reports one, or a number. Remove forgets a folder account in SipAI and leaves its folder on your Mac.
+
+The Account chip, left of the model chip, picks the account a new \(claudeLabel) or \(codexLabel) session starts on; a session keeps that account, and the chip then just names it. In a \(kimiLabel) session the chip moves the model to the chosen account's — the one you last used there — because \(kimiLabel) runs each message on the account of its model. A scheduled task names its account on its card. The plan-usage window and Settings → Usage show each account under its name. Nothing is added together.
+
+A \(kimiLabel) key added beside another account leaves \(kimiLabel)'s default model as it is. Signing out of the account that holds the default model leaves \(kimiLabel) with none, so pick a model in a session before you send. \(agyLabel) is signed in to one account at a time.
+
+If \(claudeLabel) won't go on with a session another account or an API key began, the session offers the two ways out its own terminal offers: Continue on this account sends your message again in that session, and Continue in a copy starts a new session holding the conversation and leaves the first as it was.
+""", comment: "FAQ answer: an agent on two or more accounts; the placeholders are, in order, the Claude Code, Codex and Kimi Code labels, the Claude Code, Codex and Kimi Code labels again, the Kimi Code label four times, the Antigravity CLI label, and the Claude Code label"))),
             FAQ(id: 13,
                 question: String(localized: "What happens when I share a skill with another agent?",
                                  comment: "FAQ question about Share With in Settings → Agent Skills"),
                 body: .text(String(localized: """
 Share With, in a skill's … menu in Settings → Agent Skills, gives it to another agent in one click. SipAI keeps one copy of the skill in its own library (~/.sipai/skills, or .sipai/skills in a project) and links it into each agent's skills folder. A skill that sat in one agent's own folder moves into the library first, with a link left where it was, so the agents that had it see no change. Because there is one copy, an edit — in SipAI or in any editor — changes the skill for every agent that has it.
 
-Each agent reads SKILL.md its own way. When the agent you share with couldn't load the file as written, SipAI fixes it in place first: it adds a missing name or description, puts quotes around a value that agent can't read, or writes a list as one sentence. What it can't fix stops the share, with a message saying why. "Only when I call it" carries over in the new agent's own words: \(codexLabel) keeps it in its agents/openai.yaml file, while \(claudeLabel) and \(kimiLabel) both read the disable-model-invocation line in SKILL.md — so setting it for one of those two sets it for the other. Where SipAI can't write it for the new agent, the skill is still shared and the page says that agent may use it on its own. Settings that only one agent understands, such as \(codexLabel)'s agents/openai.yaml or \(claudeLabel)'s allowed-tools, are ignored by the others, so a skill that depends on one may work differently there.
-""", comment: "FAQ answer: what sharing a skill does; placeholders are the Codex, Claude Code and Kimi Code labels"))),
+Each agent reads SKILL.md its own way. When the agent you share with couldn't load the file as written, SipAI fixes it in place first: it adds a missing name or description, puts quotes around a value that agent can't read, or writes a list as one sentence. What it can't fix stops the share, with a message saying why. "Only when I call it" carries over in the new agent's own words: \(codexLabel) keeps it in its agents/openai.yaml file, while \(claudeLabel), \(kimiLabel) and \(agyLabel) all read the disable-model-invocation line in SKILL.md — so setting it for one of those sets it for the others. Where SipAI can't write it for the new agent, the skill is still shared and the page says that agent may use it on its own. Settings that only one agent understands, such as \(codexLabel)'s agents/openai.yaml or \(claudeLabel)'s allowed-tools, are ignored by the others, so a skill that depends on one may work differently there.
+""", comment: "FAQ answer: what sharing a skill does; placeholders are the Codex, Claude Code, Kimi Code and Antigravity CLI labels"))),
             FAQ(id: 14,
                 question: String(localized: "How does the skill chip load skills into a session?",
                                  comment: "FAQ question about the robot chip under an agent session's message box"),
                 body: .text(String(localized: """
-The robot chip under an agent session's message box chooses skills for that session. A ticked skill loads once, with your next message, and stays in the conversation; the chip turns orange while any skill is chosen, and clicking it shows where each one stands. When a long conversation is summarised, \(claudeLabel) and \(codexLabel) are sent the skill again with your next message; \(kimiLabel) keeps it by itself, and is sent it again only when it had to trim your earlier messages to make room. Unticking a skill stops it from being sent again but can't take back what it already put into the conversation — to leave it behind, edit an earlier message or start a new session. \(kimiLabel) loads one skill per message, so its chip holds one skill at a time. The chip also lists the skills of the session folder's subfolders: \(claudeLabel) and \(codexLabel) load them in any mode, and \(kimiLabel) only in a session started in that subfolder. Chat only loads no skills.
-""", comment: "FAQ answer: how the skill chip loads skills; placeholders are the Claude Code, Codex and Kimi Code labels"))),
+The robot chip under an agent session's message box chooses skills for that session. A ticked skill loads once, with your next message, and stays in the conversation; the chip turns orange while any skill is chosen, and clicking it shows where each one stands. When a long conversation is summarised, \(claudeLabel), \(codexLabel) and \(agyLabel) are sent the skill again with your next message; \(kimiLabel) usually keeps it by itself, and is sent it again only when the summary left out the message that loaded it. Unticking a skill stops it from being sent again but can't take back what it already put into the conversation — to leave it behind, edit an earlier message or start a new session. \(kimiLabel) loads one skill per message, so its chip holds one skill at a time. The chip also lists the skills of the session folder's subfolders: \(claudeLabel) and \(codexLabel) load them in any mode, and \(kimiLabel) and \(agyLabel) only in a session started in that subfolder. Chat only loads no skills.
+""", comment: "FAQ answer: how the skill chip loads skills; placeholders are the Claude Code, Codex, Antigravity CLI and Kimi Code labels"))),
             FAQ(id: 7,
                 question: String(localized: "Where is my data stored?",
                                  comment: "FAQ question"),
                 body: .text(String(localized: """
-Chats, notes, roles, API keys and settings are in ~/Library/Application Support/SipAI. Agent sessions are stored by the agent tools themselves, under ~/.claude, ~/.codex and ~/.kimi-code. For what leaves your Mac, see Settings → Privacy.
+Chats, notes, roles, API keys and settings are in ~/Library/Application Support/SipAI. Agent sessions are stored by the agent tools themselves, under ~/.claude, ~/.codex, ~/.kimi-code and ~/.gemini/antigravity-cli. For what leaves your Mac, see Settings → Privacy.
 """, comment: "FAQ answer: where SipAI's data and the agent tools' sessions are stored"))),
             FAQ(id: 8,
                 question: String(localized: "What do the system prompt and roles do?",
@@ -1230,6 +1286,9 @@ struct PrivacyPane: View {
 /// deep link and the card cannot disagree about which question it is.
 enum HelpTopic: String {
     case codexContextWindow
+    /// Claude Code's auto-compact window: when claude compacts, why the
+    /// chip divides by less than the model's window, and the change.
+    case claudeContextWindow
     /// The composer's Chat only row — what it is, which pool each
     /// agent draws on, attachments, the switch, kimi's first turn.
     case chatOnly
@@ -1238,6 +1297,7 @@ enum HelpTopic: String {
         switch self {
         case .codexContextWindow: return 11
         case .chatOnly: return 12
+        case .claudeContextWindow: return 25
         }
     }
 
@@ -1270,7 +1330,7 @@ extension Notification.Name {
 /// falls behind the line spacing, which grows faster, until a wrapped
 /// line sits farther from its own paragraph than the next card does.
 /// Horizontal gaps and frames follow the type (`SipFont.ratio`).
-private enum HelpRhythm {
+enum HelpRhythm {
     static let bodySize: CGFloat = 13
 
     static func lineSpacing(_ fontScale: CGFloat, _ lineSpacingFactor: CGFloat) -> CGFloat {
@@ -1285,7 +1345,7 @@ private enum HelpRhythm {
 /// One paragraph of an answer. It sets no line spacing of its own: the
 /// pane sets the tier's once, at its root, and a number set here would
 /// override it.
-private struct FAQAnswer: View {
+struct FAQAnswer: View {
     let text: String
 
     var body: some View {
@@ -1399,14 +1459,6 @@ private struct CodexContextWindowCard: View {
         catalog.models.filter { $0.defaultContextWindow != nil }
     }
 
-    private static func grouped(_ n: Int) -> String {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.groupingSeparator = ","
-        formatter.usesGroupingSeparator = true
-        return formatter.string(from: NSNumber(value: n)) ?? "\(n)"
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10 * rhythm) {
             paragraph(whyText)
@@ -1436,7 +1488,7 @@ private struct CodexContextWindowCard: View {
             }
             paragraph(nowText)
             if let limit = catalog.configuredAutoCompactLimit {
-                paragraph(String(localized: "config.toml also sets model_auto_compact_token_limit = \(Self.grouped(limit)), which is where \(label) compacts the conversation whatever the window says.",
+                paragraph(String(localized: "config.toml also sets model_auto_compact_token_limit = \(ContextUsageFormat.grouped(limit)), which is where \(label) compacts the conversation whatever the window says.",
                                  comment: "Help card: a user-set compaction limit is in force; placeholders are a number and the Codex label"))
             }
             paragraph(costText)
@@ -1459,12 +1511,12 @@ private struct CodexContextWindowCard: View {
         let raw = exemplar?.defaultContextWindowSetting ?? 272_000
         let percent = exemplar?.usablePercent ?? 95
         let usable = exemplar?.defaultContextWindow ?? 258_400
-        var text = String(localized: "OpenAI's model pages list a 1,050,000-token context window for GPT-6-Astra, GPT-5.6-Sol, and other recent models. \(label)'s own model catalog runs these models with a default context window of \(Self.grouped(raw)) tokens and keeps \(percent)% of it effective — \(Self.grouped(usable)) tokens, the \(ContextUsageFormat.compact(usable)) in the chip.",
+        var text = String(localized: "OpenAI's model pages list a 1,050,000-token context window for GPT-6-Astra, GPT-5.6-Sol, and other recent models. \(label)'s own model catalog runs these models with a default context window of \(ContextUsageFormat.grouped(raw)) tokens and keeps \(percent)% of it effective — \(ContextUsageFormat.grouped(usable)) tokens, the \(ContextUsageFormat.compact(usable)) in the chip.",
                                 comment: "Help card, paragraph 1; placeholders are the Codex label, a grouped token count, a percentage, a grouped token count and a compact token count")
         if let ceiling = catalog.maxContextWindowSetting,
            let usableMax = catalog.models.compactMap(\.maxContextWindow).max() {
             text += " "
-            text += String(localized: "The same catalog allows the window to be raised to \(Self.grouped(ceiling)) tokens, of which \(Self.grouped(usableMax)) are effective; that is the figure the chip shows once the setting is changed.",
+            text += String(localized: "The same catalog allows the window to be raised to \(ContextUsageFormat.grouped(ceiling)) tokens, of which \(ContextUsageFormat.grouped(usableMax)) are effective; that is the figure the chip shows once the setting is changed.",
                            comment: "Help card, paragraph 1 continued; placeholders are two grouped token counts")
         }
         return text
@@ -1481,12 +1533,12 @@ private struct CodexContextWindowCard: View {
                           comment: "Help card: no model_context_window in config")
         }
         if let ceiling = catalog.maxContextWindowSetting, set >= ceiling {
-            return String(localized: "Right now: config.toml sets model_context_window = \(Self.grouped(set)), so every model runs at its maximum.",
+            return String(localized: "Right now: config.toml sets model_context_window = \(ContextUsageFormat.grouped(set)), so every model runs at its maximum.",
                           comment: "Help card: config raises the window to the ceiling; placeholder is a grouped number")
         }
         let percent = exemplar?.usablePercent ?? 95
         let usable = Int((Double(set) * Double(percent) / 100).rounded())
-        return String(localized: "Right now: config.toml sets model_context_window = \(Self.grouped(set)). A model whose maximum is lower runs at its maximum; the others use \(Self.grouped(usable)) (\(percent)% of the setting).",
+        return String(localized: "Right now: config.toml sets model_context_window = \(ContextUsageFormat.grouped(set)). A model whose maximum is lower runs at its maximum; the others use \(ContextUsageFormat.grouped(usable)) (\(percent)% of the setting).",
                       comment: "Help card: config sets a custom window; placeholders are two grouped numbers and a percentage")
     }
 
@@ -1508,9 +1560,9 @@ private struct CodexContextWindowCard: View {
             ForEach(listed) { model in
                 GridRow {
                     cell(model.displayName)
-                    cell(Self.grouped(model.defaultContextWindow ?? 0))
+                    cell(ContextUsageFormat.grouped(model.defaultContextWindow ?? 0))
                     if let max = model.maxContextWindow {
-                        cell(Self.grouped(max))
+                        cell(ContextUsageFormat.grouped(max))
                     } else {
                         Text("no larger window", comment: "Help card table: the model's maximum equals its default")
                             .sipFont(12)

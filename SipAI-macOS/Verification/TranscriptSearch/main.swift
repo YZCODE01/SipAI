@@ -378,13 +378,22 @@ for junk in ["/Users/me/notes.md", "not a url", "", "   ", "//example.com"] {
 
 // End to end through the renderer, which is where it actually matters:
 // a refused destination must not take the visible text with it.
-let disguised = "[https://docs.example.com](file:///Applications/Calculator.app)"
+let disguised = "[https://docs.example.com](smb://attacker.example/share)"
 check("a refused link keeps its label on screen",
       MarkdownRenderer.plainText(disguised).contains("https://docs.example.com"),
       MarkdownRenderer.plainText(disguised))
 check("and does not print the refused target",
-      !MarkdownRenderer.plainText(disguised).contains("Calculator.app"),
+      !MarkdownRenderer.plainText(disguised).contains("attacker"),
       MarkdownRenderer.plainText(disguised))
+// A `file:` target is never handed to the system; it names a file on this
+// Mac, drawn and opened as a plain path is (section 8), the path in view.
+let appLink = "[https://docs.example.com](file:///Applications/Calculator.app)"
+check("a file: target disguised as a web address shows the path it opens",
+      MarkdownRenderer.plainText(appLink) == "https://docs.example.com (/Applications/Calculator.app)",
+      MarkdownRenderer.plainText(appLink))
+check("…through the app's own scheme, never the system's file: URL",
+      MarkdownInline.attributed(appLink).runs.compactMap { $0.link }.allSatisfy { $0.scheme == "sipai-file" }
+        && !MarkdownInline.attributed(appLink).runs.compactMap { $0.link }.isEmpty)
 
 // MARK: - 8. A link to a file on this Mac
 
@@ -425,7 +434,7 @@ check("a web link draws its words alone",
 check("an anchor is not a file", MarkdownRenderer.plainText("[top](#top)") == "top")
 check("a protocol-relative address is not a file", MarkdownRenderer.plainText("[x](//example.com)") == "x")
 check("a refused scheme still loses its target",
-      MarkdownRenderer.plainText("[open](file:///Applications/Calculator.app)") == "open")
+      MarkdownRenderer.plainText("[open](vscode://file/Applications/Calculator.app)") == "open")
 check("an angle-bracket web link becomes a link",
       MarkdownInline.attributed("[docs](<https://example.com/docs>)").runs.compactMap { $0.link }.first?.host
         == "example.com")
@@ -435,6 +444,7 @@ check("an angle-bracket web link becomes a link",
 // target is read from it. Find counts the same drawing.
 let projectFolder = "/Users/example-user/My Project"
 func drawnPath(_ md: String, _ folder: String?) -> String { MarkdownRenderer.plainText(md, fileBase: folder) }
+func drawnPathOrNil(_ md: String) -> String? { MarkdownRenderer.plainText(md, fileBase: projectFolder) }
 check("inside the folder, the path is relative to it",
       drawnPath(audit, projectFolder) == "Detailed audit report (verification/AUDIT.txt)", drawnPath(audit, projectFolder))
 check("outside the folder, as written",
@@ -464,7 +474,36 @@ check("#L12 is a line number too", FileLinkTarget("/x/app.py#L12C4")?.path == "/
 check("dot segments fold by spelling alone",
       FileLinkTarget("/a/./b/../c.txt")?.resolvedPath(base: nil) == "/a/c.txt")
 check("a scheme names no file", FileLinkTarget("mailto:a@example.com") == nil
-      && FileLinkTarget("vscode://file/x") == nil && FileLinkTarget("file:///x") == nil)
+      && FileLinkTarget("vscode://file/x") == nil)
+
+// A `file:` URL names a file on this Mac — the Antigravity CLI cites every
+// file as `[name](file:///abs/path#L10-L20)` — read as the path it names,
+// percent escapes decoded, a line or a range of lines kept after it.
+check("a file URL is the path it names",
+      FileLinkTarget("file:///Users/example-user/proj/notes.md")?.path == "/Users/example-user/proj/notes.md")
+check("…its escapes decoded, a line range kept after it",
+      FileLinkTarget("file:///Users/example-user/My%20Project/a.md#L10-L20").map {
+          $0.path == "/Users/example-user/My Project/a.md" && $0.written == "/Users/example-user/My Project/a.md#L10-L20"
+      } ?? false, String(describing: FileLinkTarget("file:///Users/example-user/My%20Project/a.md#L10-L20")))
+check("…localhost is this Mac; another host is not",
+      FileLinkTarget("file://localhost/tmp/a.md")?.path == "/tmp/a.md"
+        && FileLinkTarget("file://fileserver.example/share/a.md") == nil)
+check("…and a file URL with a query, or another fragment, names the file alone or nothing",
+      FileLinkTarget("file:///tmp/a.md?x=1") == nil && FileLinkTarget("file:///tmp/a.md#top")?.written == "/tmp/a.md")
+check("a line range is a line reference on a plain path too",
+      FileLinkTarget("/x/app.py#L12-L20")?.path == "/x/app.py" && FileLinkTarget("/x/app.py#L3C1-L4C2")?.path == "/x/app.py")
+// `name:12` is a file and its line whatever the name: a file called `file`
+// is no `file:` URL.
+check("a file named ‘file’ with its line is still that file, not a file: URL",
+      FileLinkTarget("file:12")?.path == "file" && FileLinkTarget("File:12:5")?.written == "File:12:5"
+        && FileLinkTarget("file:notes.md") == nil,
+      String(describing: FileLinkTarget("file:12")))
+let agyCited = "The first line of [hello.txt](file:///Users/example-user/My%20Project/hello.txt#L1) is: hi"
+check("a reply citing a file the Antigravity CLI's way draws the path inside the folder, the line after it",
+      drawnPathOrNil(agyCited) == "The first line of hello.txt (hello.txt#L1) is: hi", drawnPathOrNil(agyCited) ?? "")
+check("…and it is a file link to the file itself",
+      MarkdownInline.attributed(agyCited, fileBase: "/Users/example-user/My Project").runs
+        .compactMap { $0.link }.first.flatMap(FileLinkURL.path(of:)) == "/Users/example-user/My Project/hello.txt")
 for odd in ["/Users/example-user/My Project/a b?.txt", "/tmp/100%/c#d.md", "/tmp/日本語/ノート.md"] {
     let url = FileLinkURL.make(path: odd, missing: false)
     check("the app's link carries ‘\(odd)’ whole", url.flatMap(FileLinkURL.path(of:)) == odd,
@@ -486,7 +525,8 @@ check("a sentinel planted in the text is not read back as a target",
 // its link says so, its region says "File not found" and takes no click.
 let fileTree = FileManager.default.temporaryDirectory.appendingPathComponent("sipai-filelinks-\(UUID().uuidString)")
 try? FileManager.default.createDirectory(at: fileTree, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: fileTree) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: fileTree) }
 let presentFile = fileTree.appendingPathComponent("here.txt").path
 FileManager.default.createFile(atPath: presentFile, contents: Data("hi\n".utf8))
 let goneFile = fileTree.appendingPathComponent("gone.txt").path

@@ -31,7 +31,8 @@ func section(_ title: String) { print("\n\(title)") }
 let scratch = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     .appendingPathComponent("sipai-attachments-\(UUID().uuidString)", isDirectory: true)
 try! FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: scratch) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: scratch) }
 
 @discardableResult
 func write(_ name: String, _ data: Data) -> URL {

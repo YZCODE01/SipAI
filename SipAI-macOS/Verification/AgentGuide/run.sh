@@ -10,6 +10,9 @@
 # kimi's server session); the probe runner, the app-server client and
 # the release table come out of AgentCLIUpdates.swift.
 #
+# Section 5c asks the installed kimi, token-free in throwaway homes, which
+# site it would sign in to: run this after a Kimi Code upgrade.
+#
 # The second pass READS the shipping sources for the wiring a headless
 # run cannot reach — the sidebar gating on presence, the ADD row, the
 # closed pane, the scheduler input, the one writer of hidden_agents,
@@ -20,8 +23,8 @@
 #                                         #   start/cancel/key/logout and kimi's
 #                                         #   server login routes, under throwaway
 #                                         #   homes; `claude auth status --json`
-#   SIPAI_AGENTGUIDE_INSTALL=1 ./run.sh   # + the three installs for real under a
-#                                         #   throwaway HOME (downloads ~500 MB),
+#   SIPAI_AGENTGUIDE_INSTALL=1 ./run.sh   # + the four installs for real under a
+#                                         #   throwaway HOME (downloads ~600 MB),
 #                                         #   then each delete plan
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -70,7 +73,7 @@ done
 } > "$out/Extracted.swift"
 
 for required in "static func resolve(installed: Bool," "static func carry(previous:" \
-                "static func label(presences:" "static func buttons(presence:" "static func detect(agentKey: String," \
+                "static func label(_ agents:" "static func buttons(presence:" "static func detect(agentKey: String," \
                 "static func make(agentKey: String," "static func route(agentKey: String)" \
                 "static func expectedDigest(sums:" "static func needsRCLine(loginShellPath:" \
                 "agentListed: Bool = true," "static func scrubbed(_ output:" \
@@ -87,7 +90,11 @@ done
 if ! swiftc -O -o "$out/guide" \
   "$here/Stubs.swift" "$out/Extracted.swift" "$here/main.swift" \
   "$src/SipAI/Models/PlanUsage.swift" "$src/SipAI/Models/KimiMembership.swift" \
-  "$src/SipAI/Models/CLIStartFailure.swift" 2>"$out/build.log"; then
+  "$src/SipAI/Models/AgentAccounts.swift" \
+  "$src/SipAI/Models/UsageMonitor+Homes.swift" "$src/SipAI/Models/AgentHomeAccounts.swift" \
+  "$src/SipAI/Models/AgentHomes.swift" \
+  "$src/SipAI/Models/CLIStartFailure.swift" "$src/SipAI/Models/AgentUpdateLeftovers.swift" \
+  "$src/SipAI/Models/AntigravityUsage.swift" 2>"$out/build.log"; then
   cat "$out/build.log" >&2
   exit 1
 fi

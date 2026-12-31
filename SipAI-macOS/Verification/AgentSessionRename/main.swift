@@ -24,7 +24,8 @@ let fm = FileManager.default
 let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
     .appendingPathComponent("sipai-rename-\(UUID().uuidString)", isDirectory: true)
 try! fm.createDirectory(at: root, withIntermediateDirectories: true)
-defer { try? fm.removeItem(at: root) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? fm.removeItem(at: root) }
 
 func lines(_ url: URL) -> [String] {
     guard let data = try? Data(contentsOf: url) else { return [] }
@@ -188,6 +189,9 @@ let seedState: [String: Any] = [
     "lastTurnReason": "completed",
     "createdAt": 1786960911439,
     "updatedAt": 1786960925852,
+    // Kimi's own copy of the first message, which a rename writes over.
+    "title": "Summarise the repository",
+    "titleKind": "replaceable",
     "isCustomTitle": false,
 ]
 try! JSONSerialization.data(withJSONObject: seedState, options: [.prettyPrinted])
@@ -216,6 +220,9 @@ check("version survives", (after["version"] as? NSNumber)?.intValue == 2)
 check("archived survives as a bool", after["archived"] as? Bool == false)
 check("nested agents survive", (after["agents"] as? [String: Any])?["main"] != nil)
 check("no key is lost", Set(after.keys).isSuperset(of: Set(seedState.keys)))
+// …kimi's kind for the title among them: the flag is what makes it a name
+// (../KimiSessionDiscovery reads such a file back through the scanner).
+check("titleKind is left as kimi wrote it", after["titleKind"] as? String == "replaceable")
 
 // ---------- 9. kimi: clearing drops the key ----------
 print("\nkimi — clearing")

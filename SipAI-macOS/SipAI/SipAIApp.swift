@@ -105,6 +105,16 @@ struct SipAIApp: App {
             await ShellEnvironment.prepare()
             return AgentRunner.buildEnvironment()
         }
+        // A claude whose program holds no table of its models is asked for
+        // them, and again once another sign-in is in force or its settings
+        // switch it to another provider or point a family's word elsewhere:
+        // the answer is that sign-in's, under those settings
+        // (`ClaudeStatedModels`).
+        ClaudeCapabilities.askModels = { ClaudeStatedModels.learn(binary: $0, environment: $1, also: $2) }
+        ClaudeCapabilities.signIn = {
+            ClaudeStatedModels.answerKey(
+                signIn: String(describing: UsageMonitor.shared.accounts["claude_code"] ?? .unknown))
+        }
         // Codex's compressed rollouts (`.jsonl.zst`) are read through the
         // bundled zstd decoder — installed before any session is read.
         SessionFileCompression.decoder = ZstdFileDecoder.open
@@ -113,6 +123,14 @@ struct SipAIApp: App {
         // it is signed in with ChatGPT (`CodexCatalog.preferred`); the
         // sign-in is the usage window's verdict on codex's account.
         CodexCatalog.chatGPTSignIn = { UsageMonitor.shared.accounts["codex"]?.isPlan == true }
+        // Kimi Code's accounts, side by side in its config.toml
+        // (`AgentAccountSources`).
+        AgentAccountSources.kimi = { KimiConfigProviders.readAccounts() }
+        // Claude Code's and Codex's own folder's sign-in, as the Guide last
+        // answered it, else as presence reads it (`AgentHomeAccounts`).
+        AgentHomeAccounts.shared.ownKind = { key in
+            AgentGuideActions.shared.probed[key] ?? UsageMonitor.shared.accounts[key] ?? .unknown
+        }
     }
 
     var body: some Scene {
@@ -187,13 +205,15 @@ struct SipAIApp: App {
                     AgentGuideActions.shared.configure(agents: agentManager, config: configManager)
                     // The claude catalogs write "Other models" through
                     // the config, and the first read of the installed
-                    // binary — its help and its baked alias table — is
+                    // binary — its help and the models it runs — is
                     // started here rather than at the first composer
                     // appearance, so the rows already name what the
-                    // binary resolves by the time one is drawn.
+                    // binary resolves by the time one is drawn. After the
+                    // reload, which reads who claude is signed in as: the
+                    // models it states are that sign-in's.
                     ClaudeCapabilities.shared.configure(config: configManager)
-                    ClaudeCapabilities.shared.ensureLoaded()
                     agentManager.reload(config: configManager)
+                    ClaudeCapabilities.shared.ensureLoaded()
                     // A kimi session a Chat only turn left with its tools
                     // switched off (a crash between the policy write and
                     // its restore) is put right before anything else
@@ -350,6 +370,14 @@ struct SipAIApp: App {
                     // detached and generation-guarded, so a focus
                     // switch costs one bounded background pass.
                     agentManager.reloadSessions()
+                    // An agent no file speaks for (agy) cannot say it
+                    // signed in meanwhile — in its own terminal, which the
+                    // Guide's card sends the user to — until it is asked.
+                    for agent in agentManager.installedAgents
+                    where PlanAccountDetector.answersOnlyThroughProbe(agentKey: agent.key)
+                        && agentManager.presence(for: agent.key) == .notSignedIn {
+                        Task { await AgentGuideActions.shared.probe(agentKey: agent.key) }
+                    }
                 }
         }
         .windowStyle(.hiddenTitleBar)

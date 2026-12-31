@@ -89,5 +89,52 @@ if let edits = modes(of: "accept-edits") {
           modeBeforePlan(edits) == "acceptEdits", "got \(edits)")
 }
 
+print("\n8. SipAI's approval helper not started, read from claude's own init (AgentEventParser.approverDidNotStart)")
+// The shapes claude reports: a helper that could not start, or failed its
+// handshake, is `failed`; one a policy blocks is not listed; a working one
+// is `connected`.
+func initLine(_ servers: [[String: Any]]?, parent: String? = nil) -> String {
+    var fields: [String: Any] = ["type": "system", "subtype": "init", "session_id": "s", "model": "m"]
+    if let servers { fields["mcp_servers"] = servers }
+    if let parent { fields["parent_tool_use_id"] = parent }
+    return line(fields)
+}
+let sipai = "sipai"
+check("a helper claude reports failed is one that did not start",
+      AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "failed", "source": "dynamic"]]),
+                                           server: sipai))
+check("…and so is one claude does not list at all, beside others",
+      AgentEventParser.approverDidNotStart(line: initLine([["name": "other", "status": "connected"]]), server: sipai))
+check("a helper connected, or still starting, is running",
+      !AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "connected"]]), server: sipai)
+        && !AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "pending"]]), server: sipai))
+check("…a subagent's init, an init that lists no servers, and any other line say nothing",
+      !AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "failed"]], parent: "toolu_1"),
+                                            server: sipai)
+        && !AgentEventParser.approverDidNotStart(line: initLine(nil), server: sipai)
+        && !AgentEventParser.approverDidNotStart(line: line(["type": "assistant", "mcp_servers": []]), server: sipai))
+// What a policy that blocks the helper leaves, and what a Chat only turn —
+// handed no helper — reports too: the reason the runner asks only about a
+// turn it handed one.
+check("an init that lists an empty set of servers reads as a helper that did not start",
+      AgentEventParser.approverDidNotStart(line: initLine([]), server: sipai))
+check("a line the terminal ended with a carriage return still reads",
+      AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "failed"]]) + "\r", server: sipai)
+        && !AgentEventParser.approverDidNotStart(line: initLine([["name": sipai, "status": "connected"]]) + "\r",
+                                                 server: sipai))
+// The real claude of section 4, through the real bridge and approver: its
+// init reports the helper running.
+var realInits = 0
+for scenario in ["plan-auto", "plan-keep", "accept-edits"] {
+    let url = work.appendingPathComponent(scenario).appendingPathComponent("stdout.jsonl")
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+    for raw in text.split(separator: "\n") where raw.contains("\"init\"") && raw.contains("\"mcp_servers\"") {
+        realInits += 1
+        check("the real claude, through the real approver (\(scenario)): the helper is running",
+              !AgentEventParser.approverDidNotStart(line: String(raw), server: sipai))
+    }
+}
+if realInits == 0 { note("section 4 left no claude run to read: the real control is skipped") }
+
 print("\n\(passed) passed, \(failed) failed")
 exit(failed == 0 ? 0 : 1)

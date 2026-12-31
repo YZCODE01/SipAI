@@ -647,7 +647,11 @@ def kimi_part():
         check("…and the undo of an ACP turn leaves its hand-back standing", "hi-from-bash" in answer, answer)
         # Made here, with kimi's server gone: it binds a session back by itself.
         answer = bash_answer(kimi_acp_turn(kimi, work, env, "ECHO"))
-        check("control: an ACP turn never handed back runs no command", 'Tool "Bash" not found' in answer, answer)
+        if [int(n) for n in (version.group(0) if version else "0").split(".")] >= [2, 7]:
+            check("an ACP turn leaves its session on its own runtime: never handed back, it runs its commands",
+                  "hi-from-bash" in answer, answer)
+        else:
+            check("control: an ACP turn never handed back runs no command", 'Tool "Bash" not found' in answer, answer)
     finally:
         if web and web.poll() is None:
             web.kill()

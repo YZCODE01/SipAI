@@ -38,16 +38,22 @@ if ! swiftc -O -o "$out/catalogharness" \
   "$here/Stubs.swift" \
   "$m/AttachmentInline.swift" \
   "$m/SkillModel.swift" \
+  "$m/SkillModel+Antigravity.swift" \
   "$m/SkillOps.swift" \
   "$m/SkillCatalog.swift" \
   "$m/ShellCommands.swift" \
   "$m/AgentSession.swift" \
+  "$m/AgentSessionScanner+Turns.swift" \
   "$m/AgentSessionTailer.swift" \
+  "$m/AgentHomes.swift" \
+  "$m/AntigravitySessions.swift" \
   "$m/AgentEventParsing.swift" \
   "$m/AgentSessionFork.swift" \
   "$m/CodexSessions.swift" \
+  "$m/CodexSessions+Homes.swift" \
   "$m/CodexRecordedTools.swift" \
   "$m/AgentLaunchOptions.swift" \
+  "$m/AgentAccounts.swift" \
   "$m/KimiSessions.swift" \
   "$m/KimiEventParsing.swift" \
   "$here/main.swift" 2>"$out/build.log"; then

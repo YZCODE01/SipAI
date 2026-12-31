@@ -177,6 +177,30 @@ do {
         check("the four requests were written", false, "\(sent)")
     }
 
+    // An ACP server answers a fault of its own with a bare "Internal error",
+    // the reason beside it. The reason is what there is to say; a message
+    // that says something itself stands.
+    let faults = [
+        (#"{"code":-32603,"message":"Internal error","data":{"details":"This session is in use."}}"#, "This session is in use."),
+        (#"{"code":-32603,"message":"Internal error","data":{"details":" "}}"#, "Internal error"),
+        (#"{"code":-32602,"message":"Unknown model","data":{"details":"a stack trace"}}"#, "Unknown model"),
+    ]
+    for (index, fault) in faults.enumerated() {
+        let refused = Box<Error>()
+        Task {
+            do { _ = try await peer.request("fault-\(index)") } catch { refused.value = error }
+        }
+        pump(0.1)
+        if let id = written(out.read).last(where: { $0["method"] as? String == "fault-\(index)" })?["id"] as? Int {
+            peer.receive(line: #"{"jsonrpc":"2.0","id":\#(id),"error":\#(fault.0)}"#)
+        }
+        pumpUntil(2) { refused.value != nil }
+        var said: String?
+        if case .remote(_, let message)? = refused.value as? JSONRPCLinePeer.Failure { said = message }
+        check("an error answer is said by its reason where its message is the protocol's bare one: \(fault.1)",
+              said == fault.1, String(describing: said))
+    }
+
     let timedOut = Box<Error>()
     Task {
         do { _ = try await peer.request("slow", timeout: 0.2) } catch { timedOut.value = error }

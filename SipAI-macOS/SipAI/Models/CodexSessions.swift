@@ -36,27 +36,45 @@ enum CodexSessionScanner {
             .appendingPathComponent(".codex/session_index.jsonl")
     }()
 
-    /// User records that are context plumbing, not conversation.
+    /// What codex writes into a session under the user's role that is not
+    /// the user's message, by the tags it stands between — how codex's own
+    /// clients know these records, none of which they draw. Both tags are
+    /// asked for (`isContextText`): a message of the user's that quotes
+    /// one and goes on is theirs. One record can hold several notes, so it
+    /// may open with one tag and close with another's.
     ///
     /// `<scheduled-task` must never go into this list: the marker is a
-    /// PAIRED EMPTY tag with the prompt OUTSIDE it, so a prefix match
-    /// on the whole record would classify the entire first message of
-    /// every scheduled run as injected context — the prompt gone from
-    /// the transcript, from the derived title, and from the
-    /// last-user-message timestamp the sidebar sorts on. It is
-    /// stripped instead (`strippedTaskMarker`), which is what claude's
-    /// `cleanUserText` does with the same tag.
-    private static let contextPrefixes = [
-        "<environment_context>", "<user_instructions>", "<turn_context>",
-        "<permissions", "<recommended_plugins>",
-        "<app_context>", "<collaboration_mode>",
+    /// PAIRED EMPTY tag with the prompt OUTSIDE it, and a run whose prompt
+    /// ended in a tag would lose its first message — gone from the
+    /// transcript, from the derived title, and from the last-user-message
+    /// timestamp the sidebar sorts on. It is stripped instead
+    /// (`strippedTaskMarker`), which is what claude's `cleanUserText` does
+    /// with the same tag.
+    private static let contextTags = [
+        // The folder's instructions, or the user's own, which name no folder.
+        ("# AGENTS.md instructions", "</INSTRUCTIONS>"),
+        ("<environment_context>", "</environment_context>"),
+        ("<user_instructions>", "</user_instructions>"),
+        ("<turn_context>", "</turn_context>"),
+        ("<permissions", "</permissions instructions>"),
+        ("<recommended_plugins>", "</recommended_plugins>"),
+        ("<app_context>", "</app_context>"),
+        ("<collaboration_mode>", "</collaboration_mode>"),
         // A loaded skill's instructions, which codex injects as a
         // message of their own after a `$name` mention.
-        "<skill>",
+        ("<skill>", "</skill>"),
         // What codex writes into the session after a review — the review
         // handed to the model for later turns. The review itself is
         // codex's message beside it.
-        "<user_action>",
+        ("<user_action>", "</user_action>"),
+        // A turn the user stopped; a subagent that finished; a goal codex
+        // carries on with, turn after turn; what a hook told the model.
+        ("<turn_aborted>", "</turn_aborted>"),
+        ("<subagent_notification>", "</subagent_notification>"),
+        ("<agent_message_board_notification>", "</agent_message_board_notification>"),
+        ("<codex_internal_context", "</codex_internal_context>"),
+        ("<goal_context>", "</goal_context>"),
+        ("<hook_prompt", "</hook_prompt>"),
     ]
 
     /// The scheduled-task marker removed, leaving the prompt. A record
@@ -65,11 +83,11 @@ enum CodexSessionScanner {
     /// message in it.
     ///
     /// `mentionLine: false` leaves a leading line of skill mentions in
-    /// place. That line is part of what CODEX records; the text of a
-    /// claude or kimi message never carries one of SipAI's, so a first
-    /// line shaped like it (`$path`, then a blank line) is the user's
-    /// own, and their reader keeps it — stripped from the live row
-    /// alone, the row would no longer match its record.
+    /// place, and what codex's own apps write above a message. Both are
+    /// part of what CODEX records; the text of a claude or kimi message
+    /// never carries one, so a first line shaped like it (`$path`, then a
+    /// blank line) is the user's own, and their reader keeps it — stripped
+    /// from the live row alone, the row would no longer match its record.
     static func strippedTaskMarker(_ text: String, mentionLine: Bool = true) -> String {
         // Inlined attachment blocks go first, matched as a pair
         // (`AttachmentInline`): this is codex's one user-text cleaner,
@@ -77,6 +95,7 @@ enum CodexSessionScanner {
         // see the user's own words. The names the paperclip line prints
         // are read off the raw text by the caller before this runs.
         var text = AttachmentInline.stripping(text)
+        if mentionLine, let sent = CodexAppMessage.split(text) { text = sent.words }
         // The line of skill mentions SipAI puts above a message the
         // skill chip loads skills with (`SkillWire.codexText`); the
         // names ride the row, read off the raw text by the caller.
@@ -94,28 +113,31 @@ enum CodexSessionScanner {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Not everything codex injects is tag-wrapped: the project's
-    /// AGENTS.md and a dump of user attachments arrive as plain markdown
-    /// in a `role: "user"` record ahead of the real message. Treating
-    /// those as conversation would title sessions
-    /// "# AGENTS.md instructions for …" and hide the automation header
-    /// behind them.
-    private static let contextHeadingRegex = try! NSRegularExpression(
-        pattern: #"\A# (?:AGENTS\.md instructions for |[\w ]+ mentioned by the user:)"#
+    /// Not every note is told by `contextTags`: a dump of the user's
+    /// attachments with no message of theirs under it
+    /// (`CodexAppMessage`) is plain markdown, and what codex's apps hand
+    /// the model names its tag after where it came from. Taken for
+    /// conversation, either would title the session and hide the
+    /// automation header behind it.
+    private static let contextShapeRegex = try! NSRegularExpression(
+        pattern: #"\A(?:# [\w ]+ mentioned by the user:|<external_([^>]+)>[\s\S]*</external_\1>\z)"#
     )
 
     /// True when a codex user record is injected context, not a message.
     /// Judged on the record with any scheduled-task marker removed, so
     /// a fired run is classified by what its author actually wrote.
     private static func isContextText(_ text: String) -> Bool {
-        let body = strippedTaskMarker(text)
+        let body = strippedTaskMarker(text).trimmingCharacters(in: .whitespacesAndNewlines)
         // A message of attached files alone is the user's: it has no
         // words, and its paperclip line names what it carried. Only a
         // record that held nothing but bookkeeping is context.
-        if body.isEmpty { return AttachmentInline.names(in: text).isEmpty }
-        if contextPrefixes.contains(where: body.hasPrefix) { return true }
+        if body.isEmpty {
+            return AttachmentInline.names(in: text).isEmpty && CodexAppMessage.split(text)?.files.isEmpty != false
+        }
+        if contextTags.contains(where: { body.hasPrefix($0.0) }),
+           contextTags.contains(where: { body.hasSuffix($0.1) }) { return true }
         let range = NSRange(location: 0, length: (body as NSString).length)
-        return contextHeadingRegex.firstMatch(in: body, range: range) != nil
+        return contextShapeRegex.firstMatch(in: body, range: range) != nil
     }
 
     /// The words of a user record's content blocks, joined. Codex wraps
@@ -153,30 +175,23 @@ enum CodexSessionScanner {
         pattern: #"\AAutomation:[ \t]*([^\r\n]*?)[ \t]*\r?\nAutomation ID:[ \t]*\S+"#
     )
 
-    /// True when the store exists — the read-only tier's availability
-    /// signal, independent of whether the `codex` binary is installed.
-    static var storeExists: Bool {
-        var isDir: ObjCBool = false
-        return FileManager.default.fileExists(
-            atPath: sessionRoot.path, isDirectory: &isDir) && isDir.boolValue
-    }
-
     // MARK: - Scan
 
     /// Enumerate every rollout file. A session id can own several
     /// rollouts (a resume records a new one); the newest represents the
     /// session. Returns sessions sorted newest-first, tagged
-    /// `agentKey == "codex"`.
-    static func scan(limit: Int? = nil) -> [AgentSession] {
+    /// `agentKey == "codex"`. `root` is the `sessions/` folder of the
+    /// account read — the tool's own, or another account's (`AgentHome`).
+    static func scan(limit: Int? = nil, root: URL = sessionRoot) -> [AgentSession] {
         let fm = FileManager.default
-        guard storeExists,
+        guard isFolder(root),
               let walker = fm.enumerator(
-                at: sessionRoot,
+                at: root,
                 includingPropertiesForKeys: [.contentModificationDateKey],
                 options: [.skipsHiddenFiles]) else {
             return []
         }
-        let names = indexNames()
+        let names = indexNames(of: root)
         var newestById: [String: AgentSession] = [:]
         var rollouts: [URL] = []
         // A thread's first file, by name: a revert's segment holds only
@@ -296,10 +311,9 @@ enum CodexSessionScanner {
     /// counting them would stamp a session at the moment codex
     /// re-primed it rather than at the moment its owner spoke.
     ///
-    /// Escalating window for the same reason as the claude side: one
-    /// tool-heavy turn can push the turn's opening record well past a
-    /// small tail, and only a file with nothing found in the first
-    /// window pays for the second.
+    /// Escalating window: one tool-heavy turn can push the turn's
+    /// opening record well past a small tail, and only a file with
+    /// nothing found in the first window pays for the second.
     static func lastUserMessageDate(of url: URL) -> Date? {
         let size = AgentSessionScanner.contentSize(of: url)
         for budget in [256 * 1024, 4 * 1024 * 1024] {
@@ -475,11 +489,11 @@ enum CodexSessionScanner {
     /// a new rollout for the same session, and the scanner surfaces only
     /// the newest — deletion has to remove the whole set or the session
     /// resurrects from an older rollout on the next scan.
-    static func rolloutFiles(forSessionId sessionId: String) -> [URL] {
+    static func rolloutFiles(forSessionId sessionId: String, root: URL = sessionRoot) -> [URL] {
         let fm = FileManager.default
-        guard storeExists,
+        guard isFolder(root),
               let walker = fm.enumerator(
-                at: sessionRoot,
+                at: root,
                 includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles]) else {
             return []
@@ -593,6 +607,11 @@ enum CodexSessionScanner {
                             case (let n?, nil): originTitle = n
                             default: break
                             }
+                        } else if sub?["other"] as? String == "guardian" {
+                            // Codex's own reviewer (`CodexApprovalReview`),
+                            // which keeps a session of its own.
+                            originTitle = String(localized: "Approval review",
+                                                 comment: "Sidebar title of the session Codex's own reviewer keeps")
                         } else if let role = sub?["other"] as? String,
                                   !role.isEmpty {
                             originTitle = "\(role.capitalized) check"
@@ -664,11 +683,14 @@ enum CodexSessionScanner {
     }
 
     /// `{session_id: thread_name}` from codex's own index — later lines
-    /// win, matching how codex appends updates.
-    private static func indexNames() -> [String: String] {
+    /// win, matching how codex appends updates. The index sits beside the
+    /// account's `sessions/` folder.
+    private static func indexNames(of root: URL = sessionRoot) -> [String: String] {
+        let index = root == sessionRoot ? sessionIndex
+            : root.deletingLastPathComponent().appendingPathComponent("session_index.jsonl")
         // Lossy: codex appends to this index live, and a strict decode
         // of a snapshot that ends mid-character would drop EVERY name.
-        guard let data = try? Data(contentsOf: sessionIndex) else {
+        guard let data = try? Data(contentsOf: index) else {
             return [:]
         }
         let text = String(decoding: data, as: UTF8.self)
@@ -732,8 +754,9 @@ enum CodexSessionScanner {
     /// The newest turn the rollout's tail records (see `RecordedTurn`),
     /// through the two markers above: open after a `task_started` with
     /// no end behind it. Its start is codex's own `started_at` (epoch
-    /// seconds), else the record's timestamp; its length codex's own
-    /// `duration_ms`. Nil when the tail holds no marker at all.
+    /// seconds), else the record's timestamp; the length is codex's own
+    /// `duration_ms` of the newest turn that has ended. Nil when the tail
+    /// holds no marker at all.
     ///
     /// Only lines naming a marker are parsed — the read runs when a
     /// watcher starts and at every turn's end, and a tail is mostly
@@ -770,10 +793,14 @@ enum CodexSessionScanner {
                 let started = (payload?["started_at"] as? NSNumber)
                     .map { Date(timeIntervalSince1970: $0.doubleValue) }
                     ?? AgentSessionScanner.isoDate(obj["timestamp"])
-                latest = RecordedTurn(open: true, startedAt: started, seconds: nil)
+                // The finished turn's length stays while this one runs.
+                latest = RecordedTurn(open: true, startedAt: started, seconds: latest?.seconds)
             } else if turnEnded(obj) != nil {
                 var turn = latest ?? RecordedTurn(open: false, startedAt: nil, seconds: nil)
                 turn.open = false
+                // This turn's own length, never the one carried from the
+                // turn before it.
+                turn.seconds = nil
                 if let ms = (payload?["duration_ms"] as? NSNumber)?.doubleValue, ms > 0 {
                     turn.seconds = ms / 1000
                 } else if let start = turn.startedAt,
@@ -1224,6 +1251,7 @@ enum CodexSessionScanner {
     /// and judged on that alone a long inherited prefix bounded by the
     /// read would pass for the whole conversation.
     static func historyExtent(of url: URL, root: URL = sessionRoot) -> UInt64 {
+        let root = sessionsRoot(of: url, given: root)
         let own = AgentSessionScanner.contentSize(of: url) ?? 0
         var total = own
         var origin = forkOrigin(of: url)
@@ -1450,6 +1478,7 @@ enum CodexSessionScanner {
                         kind: .userText(CodexSessionScanner.strippedTaskMarker(joined)),
                         recordUuid: currentTurnId)
                     item.attachedFiles = AttachmentInline.names(in: joined)
+                        + (CodexAppMessage.split(joined)?.files ?? [])
                     item.loadedSkills = SkillWire.splittingCodexMentionLine(
                         AttachmentInline.stripping(joined))?.names ?? []
                     // A second message in one turn was steered into it
@@ -1500,6 +1529,14 @@ enum CodexSessionScanner {
                 // recorded for it is drawn first, where it ran.
                 let released = recordedTools.boundary()
                 if CodexRecordedTools.isPlumbing(name: name, namespace: namespace) { return released }
+                // The model sleeping: its row is codex's record of the
+                // sleep, which lands when it ends — or the call's own,
+                // where the turn or this reading ends first.
+                if CodexRecordedTools.isSleep(name: name, namespace: namespace),
+                   let sleepCall = payload["call_id"] as? String, !sleepCall.isEmpty {
+                    recordedTools.holdSleep(callId: sleepCall, arguments: payload["arguments"])
+                    return released
+                }
                 // A tool row with nothing to say is pure noise in a
                 // read-only transcript — show it with its arguments or
                 // not at all.
@@ -1521,7 +1558,7 @@ enum CodexSessionScanner {
                     let row = AgentSessionHistoryItem(
                         kind: .toolUse(id: callId, name: name, input: ["command": summary]))
                     recordedTools.hold(
-                        callId: callId, row: row, isScript: name == "exec",
+                        callId: callId, row: row, command: commandCalls[callId], isScript: name == "exec",
                         input: (payload["input"] as? String) ?? "")
                     return released
                 }
@@ -1530,10 +1567,8 @@ enum CodexSessionScanner {
                                    name: name,
                                    input: ["command": summary]))]
             case "function_call_output", "custom_tool_call_output":
-                if let callId = payload["call_id"] as? String {
-                    recordedTools.output(callId: callId, raw: payload["output"])
-                }
-                return []
+                guard let callId = payload["call_id"] as? String else { return [] }
+                return recordedTools.output(callId: callId, raw: payload["output"])
             default:
                 return []
             }
@@ -1747,6 +1782,7 @@ enum CodexSessionScanner {
         var decoder = RolloutDecoder(includeThinking: includeThinking)
         var items: [AgentSessionHistoryItem] = []
         if let origin = forkOrigin(of: url) {
+            let root = sessionsRoot(of: url, given: root)
             for line in inheritedLines(for: origin, budget: budget, root: root) {
                 items.append(contentsOf: decoder.items(forLine: line))
             }

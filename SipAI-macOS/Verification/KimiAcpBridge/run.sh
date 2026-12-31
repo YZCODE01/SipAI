@@ -58,9 +58,11 @@
 # purpose (another protocol version, a missing id, a crash, a refusal with
 # no words), since the real one cannot be made to. Section 3 reads the shipping sources for the wiring.
 # SIPAI_KIMIACP_SLOW=1 adds the background tasks (~25 s): the turn kept up
-# until kimi's own follow-up turn is over, and Stop with a task running —
-# kimi given its own wind-down, in which it stops the task, with the
-# SIGTERM that leaves the task running as the control.
+# until kimi's own follow-up turn is over, and Stop with a task running, in
+# the runner's own order — a kimi below `KimiAcp.stopsTasksOnSignalFloor`
+# (or one whose version is not read) given its own wind-down, in which it
+# stops the task; a newer one given none — with what a SIGTERM does to the
+# task, the fact that floor rests on, as the control.
 #
 # Run it after a Kimi Code upgrade: the option ids, the form's shape, the
 # record's types and the binding are all kimi's to change.
@@ -98,19 +100,26 @@ if ! swiftc -O -o "$out/harness" \
   "$out/Extracted.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
   "$models/AgentQuestions.swift" \
   "$models/ApprovalCardRules.swift" \
   "$models/JSONRPCLinePeer.swift" \
   "$models/AgentRPCTurn.swift" \
+  "$models/Acp.swift" \
   "$models/KimiAcp.swift" \
   "$models/KimiAcpTurn.swift" \
   "$here/main.swift" 2>"$out/build.log"; then

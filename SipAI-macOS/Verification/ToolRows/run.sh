@@ -18,11 +18,18 @@
 #    what the script ran as items of their own, and the session file keeps
 #    the script as the model's call and what it ran as `item_completed`
 #    records. A reopen draws the records and not the script — nor codex's
-#    own `wait` and `sleep` plumbing — and only while the records say what
-#    ran: an older codex wrote no command records, and its scripts stay; a
-#    record of a kind no row is drawn from (an MCP tool) leaves its script.
+#    own `wait` plumbing — and only while the records say what ran: an older
+#    codex wrote no command records, and its scripts stay; a record of a
+#    kind no row is drawn from (an MCP tool) leaves its script.
 #    An image codex viewed is a row on both feeds ("Viewed image", codex's
 #    words), though `codex exec` prints nothing for one.
+#  * A SLEEP IS ONE ROW, WHILE IT LASTS AND AFTER. Codex's model sleeps on
+#    `clock.sleep`; the app-server sends an item when the sleep begins and
+#    when it ends, and the session file keeps the call, then a record when
+#    the sleep ends. A sleep the user stops leaves no record, and one codex
+#    refuses (a time out of range) is no sleep: the row is drawn from the
+#    call where codex wrote no record, so a stopped sleep reopens as the
+#    live turn drew it and a session opened while codex sleeps shows it.
 #  * A KIMI ROW ENDS AS KIMI RECORDED IT. Kimi's headless stdout carries
 #    neither a tool's failure nor an image read's text — it prints the
 #    image's content blocks as one JSON string — while its session record
@@ -34,8 +41,10 @@
 #    keeps it in every language.
 #
 # Section 1 is the renderer, section 2 Codex's live parser, section 3 the
-# Codex reopen reader, section 4 Kimi's two feeds, section 5 the wiring,
-# read off the sources (the chip needs a window; the runner needs a child).
+# Codex reopen reader, section 4 Kimi's two feeds, section 8 the Antigravity
+# CLI's reopened rows (its own tool names, Google's argument spelling),
+# section 5 the wiring, read off the sources (the chip needs a window; the
+# runner needs a child).
 # Section 6 drives the REAL codex (`codex exec --json` and `codex
 # app-server`, plain and code mode) and the REAL kimi against the stand-in
 # model endpoint (../ChatOnlyMode/fake_server.py) under throwaway homes —
@@ -68,16 +77,22 @@ if ! swiftc -O -o "$out/harness" \
   "$here/LiveRuns.swift" \
   "$models/AttachmentInline.swift" \
   "$models/SkillModel.swift" \
+  "$models/SkillModel+Antigravity.swift" \
   "$models/ShellCommands.swift" \
   "$models/AgentSession.swift" \
+  "$models/AgentSessionScanner+Turns.swift" \
   "$models/AgentSessionTailer.swift" \
+  "$models/AgentHomes.swift" \
   "$models/AgentEventParsing.swift" \
   "$models/CodexEventParsing.swift" \
   "$models/CodexRecordedTools.swift" \
   "$models/CodexSessions.swift" \
+  "$models/CodexSessions+Homes.swift" \
   "$models/AgentLaunchOptions.swift" \
+  "$models/AgentAccounts.swift" \
   "$models/KimiSessions.swift" \
   "$models/KimiEventParsing.swift" \
+  "$models/AntigravitySessions.swift" \
   "$models/AgentQuestions.swift" \
   "$models/ApprovalCardRules.swift" \
   "$models/McpElicitation.swift" \

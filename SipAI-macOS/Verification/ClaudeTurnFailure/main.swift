@@ -26,14 +26,20 @@
 // One failure is not final. When a process starts on a session whose
 // instruction files (a CLAUDE.md, a memory file) changed since the
 // conversation's last copy, claude attaches each changed file again, whole.
-// Its check for the model's limit counts that copy; its compaction before
-// sending does not. Near the limit, the message is refused with "Prompt is
-// too long" (`terminal_reason: "blocking_limit"`) before anything is sent,
-// and no compaction is tried. Sent once more, the message finds the copy
-// already in the conversation: claude compacts first, then answers.
-// SipAI starts a process for every message, so it meets this after any
-// edit to those files; claude's own terminal keeps one process and meets
-// it only on a resume.
+// A claude whose check for the model's limit counts that copy while its
+// compaction before sending does not refuses the message near the limit
+// with "Prompt is too long" (`terminal_reason: "blocking_limit"`) before
+// anything is sent, and tries no compaction. Sent once more, the message
+// finds the copy already in the conversation: claude compacts first, then
+// answers. SipAI starts a process for every message, so it meets this after
+// any edit to those files; claude's own terminal keeps one process and
+// meets it only on a resume. A claude whose compaction counts the copy
+// compacts before sending and answers at once: it refuses nothing, and the
+// re-send has nothing to do. Section 4 checks whichever one is installed.
+// With its auto-compact turned off claude refuses the message all the
+// same, and the re-send too, since nothing makes the conversation smaller:
+// the turn ends there, and `/compact` makes the room (section 4 g, what
+// Help says).
 //
 // The rules:
 //  * the reader carries claude's verdict on the result event
@@ -480,7 +486,7 @@ check("two records with different ids and the same words stay two rows",
 
 // ───────────────────────────── 4. the installed claude, failing for real
 
-section("4. The installed claude: a refused connection (retried twice), a limit, a good turn, a local command, a message refused as too long and sent again (token-free)")
+section("4. The installed claude: a refused connection (retried twice), a limit, a good turn, a local command, a message near the limit after the project notes changed, the same with auto-compact off (token-free)")
 
 let realHome = NSHomeDirectory()
 let realClaude = [realHome + "/.local/bin/claude", "/opt/homebrew/bin/claude",
@@ -632,6 +638,92 @@ func noticeText(_ e: StreamEvent?) -> String? {
     return t
 }
 
+/// (g) Auto-compact turned off: a message near the limit is refused, the
+/// runner's second attempt too, and `/compact` makes the room. It drives the
+/// re-send's own path on whichever claude is installed, (e) and (f) only on
+/// one that refuses by itself.
+func checkAutoCompactOff(_ claude: String) {
+    let record = scratch.appendingPathComponent("recG", isDirectory: true)
+    let home = scratch.appendingPathComponent("homeG", isDirectory: true)
+    let work = home.appendingPathComponent("work", isDirectory: true)
+    let cfg = home.appendingPathComponent("cfg", isDirectory: true)
+    for dir in [record, work, cfg] { try? fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+    guard let server = startFakeServer(recordDir: record, script: harnessDir + "/too_long_server.py") else {
+        return check("(g) the stand-in endpoint starts", false)
+    }
+    defer { server.process.terminate() }
+    // Claude's `/config` keeps the switch in the user's settings; an older
+    // claude kept it in `.claude.json`.
+    for file in ["settings.json", ".claude.json"] {
+        try? line(["autoCompactEnabled": false])
+            .write(to: cfg.appendingPathComponent(file), atomically: true, encoding: .utf8)
+    }
+    let notes = work.appendingPathComponent("CLAUDE.md")
+    try? "# Notes\n\nVersion one.\n".write(to: notes, atomically: true, encoding: .utf8)
+    let linkDir = URL(fileURLWithPath: claude).deletingLastPathComponent().path
+    let help = run(claude, ["--help"], environment: ["PATH": "\(linkDir):/usr/bin:/bin", "HOME": home.path],
+                   cwd: work, timeout: 30).out
+    let flags = help.contains("--system-prompt-snapshot") ? ["--system-prompt-snapshot", "off"] : []
+    func kinds() -> [String] {
+        ((try? String(contentsOf: record.appendingPathComponent("requests.jsonl"), encoding: .utf8)) ?? "")
+            .split(separator: "\n").compactMap {
+                ((try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any])?["kind"] as? String
+            }
+    }
+    func send(_ text: String, _ session: [String] = []) -> ClaudeTurn {
+        claudeTurn(claude, prompt: text, port: server.port, home: home, extraArgs: flags + session)
+    }
+    let sizing = send("Reply with OK.")
+    let window = ((sizing.rawResult?["modelUsage"] as? [String: Any]) ?? [:]).values
+        .compactMap { (($0 as? [String: Any])?["contextWindow"] as? NSNumber)?.intValue }.max() ?? 0
+    guard window > 100_000 else { return check("(g) claude states the model's window on its result", false) }
+    try? String(window - 60_000).write(to: record.appendingPathComponent("reported"),
+                                       atomically: true, encoding: .utf8)
+    let session = UUID().uuidString.lowercased()
+    _ = send("HARNESS-OLD-CONVERSATION " + String(repeating: "earlier work ", count: 400),
+             ["--session-id", session])
+    let pad = String(repeating: "This line pads the project notes so that the file is large.\n", count: 7_000)
+    try? ("# Notes\n\nVersion two HARNESS-INSTRUCTIONS-V2.\n\n" + pad)
+        .write(to: notes, atomically: true, encoding: .utf8)
+    let requestsSoFar = kinds().count
+
+    let message = "Summarise the notes."
+    let attempts = [send(message, ["--resume", session]), send(message, ["--resume", session])]
+    check("(g) auto-compact off: claude refuses a message near the limit before sending it, and the re-send too",
+          attempts.allSatisfy {
+              ($0.rawResult?["terminal_reason"] as? String) == "blocking_limit"
+                  && resultEvent($0.events)?.refusedAsTooLong == true
+                  && resultEvent($0.events)?.turnFailure == "Prompt is too long"
+          } && kinds().count == requestsSoFar, "\(attempts.map { String(describing: $0.rawResult) }) \(kinds())")
+    let first = attempts[0]
+    check("(g) … the runner's rule sends the first once more: claude tried no compaction, and nothing ran",
+          resultEvent(first.events).map {
+              AgentEventParser.resendsTooLongRefusal(
+                  $0, attempt: before(first)[...], resumedSession: true,
+                  compactionTried: first.lines.contains { AgentEventParser.compactingSignal(line: $0) == true },
+                  alreadyResent: false, stopped: false)
+          } == true)
+    let projects = cfg.appendingPathComponent("projects", isDirectory: true)
+    let transcript = (fm.enumerator(at: projects, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+        .first { $0.lastPathComponent == "\(session).jsonl" }
+    let reopened = transcript.map { rows(AgentSessionScanner.readHistory(of: $0)) } ?? []
+    check("(g) … reopened: the message twice, claude's notice under each",
+          Array(reopened.suffix(4)) == ["you: \(message)", "notice: Prompt is too long",
+                                        "you: \(message)", "notice: Prompt is too long"],
+          "\(reopened.map { String($0.prefix(40)) })")
+    let compacted = send("/compact", ["--resume", session])
+    let answered = send(message, ["--resume", session])
+    check("(g) … /compact makes the room: claude compacts, and the message is answered",
+          compacted.status == 0 && kinds().dropFirst(requestsSoFar).first == "compact"
+              && answered.status == 0 && resultEvent(answered.events)?.turnFailure == nil
+              && answered.events.contains { if case .assistantText("OK") = $0.kind { return true }; return false },
+          "exits \(compacted.status), \(answered.status) \(kinds().dropFirst(requestsSoFar))")
+    check("(g) … which is what Help says of it",
+          read("SipAI/Views/Settings/SettingsView.swift")
+              .contains("With auto-compact off, \\(claudeLabel) refuses it again and the turn ends there: "
+                        + "send /compact to compact the conversation yourself"))
+}
+
 if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
     // (a) A refused connection — what a Mac with no network gets.
     if let port = closedPort() {
@@ -704,8 +796,10 @@ if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
         check("(c) the fake endpoint starts", false)
     }
 
-    // (e) A message claude refuses as too long before sending it, then the
-    // same message sent once more — the runner's two attempts, by hand.
+    // (e) A message near the limit, the project notes changed since the
+    // conversation's last copy. A claude that refuses it as too long before
+    // sending gets the same message once more — the runner's two attempts,
+    // by hand; a claude that compacts before sending answers it at once.
     let recE = scratch.appendingPathComponent("recE", isDirectory: true)
     try? fm.createDirectory(at: recE, withIntermediateDirectories: true)
     if let server = startFakeServer(recordDir: recE, script: harnessDir + "/too_long_server.py") {
@@ -763,49 +857,104 @@ if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
             let triedCompaction = refusedTurn.lines.contains { AgentEventParser.compactingSignal(line: $0) == true }
             note("claude said: \((refusedTurn.rawResult?["result"] as? String) ?? "nothing") · "
                  + "\((refusedTurn.rawResult?["terminal_reason"] as? String) ?? "no reason")")
-            check("(e) claude refuses the next message as too long, before sending it, and exits non-zero",
-                  refusedResult?.turnFailure == "Prompt is too long" && refusedTurn.status != 0
-                  && (refusedTurn.rawResult?["terminal_reason"] as? String) == "blocking_limit",
-                  "\(String(describing: refusedTurn.rawResult))")
-            check("(e) … nothing reached the endpoint, and no compaction was tried",
-                  kinds().count == requestsSoFar && !triedCompaction, "\(kinds())")
-            check("(e) the reader reads it as refused before sending", refusedResult?.refusedAsTooLong == true)
-            check("(e) the runner's rule sends it once more",
-                  refusedResult.map {
-                      AgentEventParser.resendsTooLongRefusal($0, attempt: before(refusedTurn)[...],
-                                                             resumedSession: true,
-                                                             compactionTried: triedCompaction,
-                                                             alreadyResent: false, stopped: false)
-                  } == true)
-            let resent = claudeTurn(claude, prompt: message, port: server.port, home: home,
-                                    extraArgs: flags + ["--resume", session])
-            let compactedFirst = resent.lines.contains { AgentEventParser.compactingSignal(line: $0) == true }
-            let compactionRow = resent.events.contains { if case .compaction = $0.kind { return true }; return false }
-            let answered = resent.events.contains {
-                if case .assistantText(let text) = $0.kind { return text == "OK" }
-                return false
-            }
-            check("(e) sent once more, claude compacts first and answers",
-                  resent.status == 0 && compactedFirst && compactionRow && answered
-                  && resultEvent(resent.events)?.turnFailure == nil
-                  && resultEvent(resent.events)?.refusedAsTooLong == false,
-                  "exit \(resent.status)")
-            let seen = Array(kinds().dropFirst(requestsSoFar))
-            check("(e) … the endpoint saw the compaction, then the answer, and refused nothing",
-                  seen.first == "compact" && seen.contains("ok") && !seen.contains("refused"), "\(seen)")
-            let projects = home.appendingPathComponent("cfg/projects", isDirectory: true)
-            let transcript = (fm.enumerator(at: projects, includingPropertiesForKeys: nil)?
-                .allObjects as? [URL] ?? []).first { $0.lastPathComponent == "\(session).jsonl" }
-            if let transcript {
-                let reopened = rows(AgentSessionScanner.readHistory(of: transcript))
-                check("(e) reopened: the message twice — the refused attempt and the re-send — never three times",
-                      reopened.filter { $0 == "you: \(message)" }.count == 2, "\(reopened)")
-                check("(e) … with claude's notice between them, the compaction after the second, the answer last",
-                      inOrder(reopened, ["you: \(message)", "notice: Prompt is too long", "you: \(message)",
-                                         "compacted"])
-                      && reopened.last == "agent: OK", "\(reopened)")
+            // Which claude this is, by its own word for the turn — never by
+            // SipAI's reading of it, which is one of the things checked. A
+            // claude that refuses the message before sending it ends on
+            // `terminal_reason: "blocking_limit"`: SipAI's one re-send is for
+            // it, and the checks of the refusal run. A claude that counts the
+            // instruction files it attaches compacts before sending and
+            // answers: the re-send has nothing to do there.
+            if (refusedTurn.rawResult?["terminal_reason"] as? String) == "blocking_limit" {
+                check("(e) claude refuses the next message as too long, before sending it, and exits non-zero",
+                      refusedResult?.turnFailure == "Prompt is too long" && refusedTurn.status != 0
+                      && (refusedTurn.rawResult?["terminal_reason"] as? String) == "blocking_limit",
+                      "\(String(describing: refusedTurn.rawResult))")
+                check("(e) … nothing reached the endpoint, and no compaction was tried",
+                      kinds().count == requestsSoFar && !triedCompaction, "\(kinds())")
+                check("(e) the reader reads it as refused before sending", refusedResult?.refusedAsTooLong == true)
+                check("(e) the runner's rule sends it once more",
+                      refusedResult.map {
+                          AgentEventParser.resendsTooLongRefusal($0, attempt: before(refusedTurn)[...],
+                                                                 resumedSession: true,
+                                                                 compactionTried: triedCompaction,
+                                                                 alreadyResent: false, stopped: false)
+                      } == true)
+                let resent = claudeTurn(claude, prompt: message, port: server.port, home: home,
+                                        extraArgs: flags + ["--resume", session])
+                let compactedFirst = resent.lines.contains { AgentEventParser.compactingSignal(line: $0) == true }
+                let compactionRow = resent.events.contains { if case .compaction = $0.kind { return true }; return false }
+                let answered = resent.events.contains {
+                    if case .assistantText(let text) = $0.kind { return text == "OK" }
+                    return false
+                }
+                check("(e) sent once more, claude compacts first and answers",
+                      resent.status == 0 && compactedFirst && compactionRow && answered
+                      && resultEvent(resent.events)?.turnFailure == nil
+                      && resultEvent(resent.events)?.refusedAsTooLong == false,
+                      "exit \(resent.status)")
+                let seen = Array(kinds().dropFirst(requestsSoFar))
+                check("(e) … the endpoint saw the compaction, then the answer, and refused nothing",
+                      seen.first == "compact" && seen.contains("ok") && !seen.contains("refused"), "\(seen)")
+                let projects = home.appendingPathComponent("cfg/projects", isDirectory: true)
+                let transcript = (fm.enumerator(at: projects, includingPropertiesForKeys: nil)?
+                    .allObjects as? [URL] ?? []).first { $0.lastPathComponent == "\(session).jsonl" }
+                if let transcript {
+                    let reopened = rows(AgentSessionScanner.readHistory(of: transcript))
+                    check("(e) reopened: the message twice — the refused attempt and the re-send — never three times",
+                          reopened.filter { $0 == "you: \(message)" }.count == 2, "\(reopened)")
+                    check("(e) … with claude's notice between them, the compaction after the second, the answer last",
+                          inOrder(reopened, ["you: \(message)", "notice: Prompt is too long", "you: \(message)",
+                                             "compacted"])
+                          && reopened.last == "agent: OK", "\(reopened)")
+                } else {
+                    check("(e) the session's transcript is on disk", false)
+                }
             } else {
-                check("(e) the session's transcript is on disk", false)
+                let answeredFirst = refusedTurn.events.contains {
+                    if case .assistantText(let text) = $0.kind { return text == "OK" }
+                    return false
+                }
+                let compactionRow = refusedTurn.events.contains {
+                    if case .compaction = $0.kind { return true }
+                    return false
+                }
+                let seenFirst = Array(kinds().dropFirst(requestsSoFar))
+                // What claude did, by its own exit and what the endpoint
+                // saw: the note says it only where that is what happened.
+                let compactedBeforeSending = refusedTurn.status == 0 && answeredFirst
+                    && seenFirst.first == "compact" && seenFirst.contains("ok") && !seenFirst.contains("refused")
+                if compactedBeforeSending {
+                    note("claude compacted before sending the message near the limit and answered: no refusal, so "
+                         + "SipAI's one re-send has nothing to do (kept for an older claude)")
+                }
+                check("(e) a message near the limit: claude compacts before sending it and answers, refusing nothing",
+                      compactedBeforeSending, "exit \(refusedTurn.status) \(seenFirst)")
+                check("(e) … read as a turn that went through and not as a refusal, claude's compacting heard and "
+                      + "its compaction drawn as a row",
+                      refusedResult?.turnFailure == nil && refusedResult?.refusedAsTooLong == false
+                      && triedCompaction && compactionRow,
+                      "failure \(String(describing: refusedResult?.turnFailure)), refused "
+                      + "\(String(describing: refusedResult?.refusedAsTooLong)), compacting heard \(triedCompaction), "
+                      + "row \(compactionRow)")
+                check("(e) … and the runner's rule sends nothing more",
+                      refusedResult.map {
+                          !AgentEventParser.resendsTooLongRefusal($0, attempt: before(refusedTurn)[...],
+                                                                  resumedSession: true,
+                                                                  compactionTried: triedCompaction,
+                                                                  alreadyResent: false, stopped: false)
+                      } == true)
+                let projects = home.appendingPathComponent("cfg/projects", isDirectory: true)
+                let transcript = (fm.enumerator(at: projects, includingPropertiesForKeys: nil)?
+                    .allObjects as? [URL] ?? []).first { $0.lastPathComponent == "\(session).jsonl" }
+                if let transcript {
+                    let reopened = rows(AgentSessionScanner.readHistory(of: transcript))
+                    check("(e) reopened: the message once, the compaction after it, the answer last",
+                          reopened.filter { $0 == "you: \(message)" }.count == 1
+                          && inOrder(reopened, ["you: \(message)", "compacted"]) && reopened.last == "agent: OK",
+                          "\(reopened.map { String($0.prefix(60)) })")
+                } else {
+                    check("(e) the session's transcript is on disk", false)
+                }
             }
         } else {
             check("(e) claude states the model's window on its result", false,
@@ -816,12 +965,13 @@ if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
         check("(e) the stand-in endpoint starts", false)
     }
 
-    // (f) The same refusal for a message edited IN PLACE — sent at the
-    // entry above it with `--resume-session-at`. The refused attempt
-    // already hangs the edit off that entry, with the instruction files
-    // claude attached for it; the runner's second attempt goes without
-    // the flag. With it, the cut is made again, the copy is off the line
-    // again, and claude refuses again (the control).
+    // (f) The same for a message edited IN PLACE — sent at the entry above
+    // it with `--resume-session-at`. Where claude refuses, the refused
+    // attempt already hangs the edit off that entry, with the instruction
+    // files claude attached for it; the runner's second attempt goes
+    // without the flag. With it, the cut is made again, the copy is off the
+    // line again, and claude refuses again (the control). Where claude
+    // compacts before sending, the edit goes in place at once.
     let recF = scratch.appendingPathComponent("recF", isDirectory: true)
     try? fm.createDirectory(at: recF, withIntermediateDirectories: true)
     if let server = startFakeServer(recordDir: recF, script: harnessDir + "/too_long_server.py") {
@@ -884,49 +1034,99 @@ if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
             }
             let edit = "HARNESS-EDITED"
             if let control = prepared() {
+                let beforeFirst = recorded().count
                 let refused = claudeTurn(claude, prompt: edit, port: server.port, home: home,
                                          extraArgs: flags + ["--resume", control.session, resumeAt, control.entry])
-                check("(f) an edit sent in place near the limit is refused as too long, before sending",
-                      resultEvent(refused.events)?.refusedAsTooLong == true,
-                      "\(String(describing: refused.rawResult?["terminal_reason"]))")
-                let again = claudeTurn(claude, prompt: edit, port: server.port, home: home,
-                                       extraArgs: flags + ["--resume", control.session, resumeAt, control.entry])
-                check("(f) sent again at the same entry, it is refused again: the cut drops the copy claude counts",
-                      resultEvent(again.events)?.refusedAsTooLong == true,
-                      "exit \(again.status) \(String(describing: again.rawResult?["terminal_reason"]))")
+                // By claude's own word again: one that still refuses the edit
+                // gets the runner's second attempt, as the checks of the
+                // refusal have it; one that compacts before sending takes the
+                // edit in place at once.
+                if (refused.rawResult?["terminal_reason"] as? String) == "blocking_limit" {
+                    check("(f) an edit sent in place near the limit is refused as too long, before sending",
+                          resultEvent(refused.events)?.refusedAsTooLong == true,
+                          "\(String(describing: refused.rawResult?["terminal_reason"]))")
+                    let again = claudeTurn(claude, prompt: edit, port: server.port, home: home,
+                                           extraArgs: flags + ["--resume", control.session, resumeAt, control.entry])
+                    check("(f) sent again at the same entry, it is refused again: the cut drops the copy claude counts",
+                          resultEvent(again.events)?.refusedAsTooLong == true,
+                          "exit \(again.status) \(String(describing: again.rawResult?["terminal_reason"]))")
+                    if let fixed = prepared() {
+                        let refused = claudeTurn(claude, prompt: edit, port: server.port, home: home,
+                                                 extraArgs: flags + ["--resume", fixed.session, resumeAt, fixed.entry])
+                        let before = recorded().count
+                        let again = claudeTurn(claude, prompt: edit, port: server.port, home: home,
+                                               extraArgs: flags + ["--resume", fixed.session])
+                        let compactedFirst = again.lines.contains { AgentEventParser.compactingSignal(line: $0) == true }
+                        let answered = again.events.contains {
+                            if case .assistantText(let text) = $0.kind { return text == "OK" }
+                            return false
+                        }
+                        check("(f) sent again from where the refused attempt left it, claude compacts first and answers",
+                              resultEvent(refused.events)?.refusedAsTooLong == true
+                              && again.status == 0 && compactedFirst && answered,
+                              "exit \(again.status)")
+                        let seen = Array(recorded().dropFirst(before))
+                        let summarized = seen.first { $0["kind"] as? String == "compact" }
+                        let marks = (summarized?["marks"] as? [String]) ?? []
+                        check("(f) … what claude summarized holds the edit, not the message it replaced",
+                              marks.contains(edit) && !marks.contains("HARNESS-SECOND-MESSAGE"), "\(seen)")
+                        if let file = transcript(fixed.session) {
+                            let drawn = rows(AgentSessionScanner.readHistory(of: file))
+                            check("(f) reopened, the edit is drawn and the message it replaced is not",
+                                  drawn.contains("you: \(edit)") && !drawn.contains("you: HARNESS-SECOND-MESSAGE")
+                                  && drawn.last == "agent: OK", "\(drawn.map { String($0.prefix(40)) })")
+                        } else {
+                            check("(f) the edited session's transcript is on disk", false)
+                        }
+                    } else {
+                        check("(f) the edited session is prepared", false)
+                    }
+                } else {
+                    let compactedFirst = refused.lines.contains {
+                        AgentEventParser.compactingSignal(line: $0) == true
+                    }
+                    let answered = refused.events.contains {
+                        if case .assistantText(let text) = $0.kind { return text == "OK" }
+                        return false
+                    }
+                    let seen = Array(recorded().dropFirst(beforeFirst))
+                    let seenKinds = seen.compactMap { $0["kind"] as? String }
+                    // What claude did, by its own exit and what the endpoint
+                    // saw: the note says it only where that is what happened.
+                    let compactedBeforeSending = refused.status == 0 && answered
+                        && seenKinds.first == "compact" && seenKinds.contains("ok") && !seenKinds.contains("refused")
+                    if compactedBeforeSending {
+                        note("claude compacted before sending the edit near the limit and answered: no refusal, so "
+                             + "SipAI's one re-send has nothing to do (kept for an older claude)")
+                    }
+                    check("(f) an edit sent in place near the limit: claude compacts before sending it and answers, "
+                          + "refusing nothing",
+                          compactedBeforeSending, "exit \(refused.status) \(seenKinds)")
+                    check("(f) … read as a turn that went through and not as a refusal, claude's compacting heard",
+                          resultEvent(refused.events)?.turnFailure == nil
+                          && resultEvent(refused.events)?.refusedAsTooLong == false && compactedFirst,
+                          "failure \(String(describing: resultEvent(refused.events)?.turnFailure)), refused "
+                          + "\(String(describing: resultEvent(refused.events)?.refusedAsTooLong)), "
+                          + "compacting heard \(compactedFirst)")
+                    let summarized = seen.first { $0["kind"] as? String == "compact" }
+                    let answering = seen.last { $0["kind"] as? String == "ok" }
+                    let summaryMarks = (summarized?["marks"] as? [String]) ?? []
+                    let answerMarks = (answering?["marks"] as? [String]) ?? []
+                    check("(f) … claude summarized the conversation above the edit, without the message it replaced, and sent the edit after it",
+                          summarized != nil && !summaryMarks.contains("HARNESS-SECOND-MESSAGE")
+                          && answerMarks.contains(edit) && !answerMarks.contains("HARNESS-SECOND-MESSAGE"),
+                          "\(seen)")
+                    if let file = transcript(control.session) {
+                        let drawn = rows(AgentSessionScanner.readHistory(of: file))
+                        check("(f) reopened, the edit is drawn and the message it replaced is not",
+                              drawn.contains("you: \(edit)") && !drawn.contains("you: HARNESS-SECOND-MESSAGE")
+                              && drawn.last == "agent: OK", "\(drawn.map { String($0.prefix(40)) })")
+                    } else {
+                        check("(f) the edited session's transcript is on disk", false)
+                    }
+                }
             } else {
                 check("(f) the control session is prepared", false)
-            }
-            if let fixed = prepared() {
-                let refused = claudeTurn(claude, prompt: edit, port: server.port, home: home,
-                                         extraArgs: flags + ["--resume", fixed.session, resumeAt, fixed.entry])
-                let before = recorded().count
-                let again = claudeTurn(claude, prompt: edit, port: server.port, home: home,
-                                       extraArgs: flags + ["--resume", fixed.session])
-                let compactedFirst = again.lines.contains { AgentEventParser.compactingSignal(line: $0) == true }
-                let answered = again.events.contains {
-                    if case .assistantText(let text) = $0.kind { return text == "OK" }
-                    return false
-                }
-                check("(f) sent again from where the refused attempt left it, claude compacts first and answers",
-                      resultEvent(refused.events)?.refusedAsTooLong == true
-                      && again.status == 0 && compactedFirst && answered,
-                      "exit \(again.status)")
-                let seen = Array(recorded().dropFirst(before))
-                let summarized = seen.first { $0["kind"] as? String == "compact" }
-                let marks = (summarized?["marks"] as? [String]) ?? []
-                check("(f) … what claude summarized holds the edit, not the message it replaced",
-                      marks.contains(edit) && !marks.contains("HARNESS-SECOND-MESSAGE"), "\(seen)")
-                if let file = transcript(fixed.session) {
-                    let drawn = rows(AgentSessionScanner.readHistory(of: file))
-                    check("(f) reopened, the edit is drawn and the message it replaced is not",
-                          drawn.contains("you: \(edit)") && !drawn.contains("you: HARNESS-SECOND-MESSAGE")
-                          && drawn.last == "agent: OK", "\(drawn.map { String($0.prefix(40)) })")
-                } else {
-                    check("(f) the edited session's transcript is on disk", false)
-                }
-            } else {
-                check("(f) the edited session is prepared", false)
             }
         } else {
             note("(f) SKIP — claude states no window, or does not name \(resumeAt)")
@@ -935,6 +1135,8 @@ if let claude = realClaude, fm.fileExists(atPath: fakeServerScript) {
     } else {
         check("(f) the stand-in endpoint starts", false)
     }
+
+    checkAutoCompactOff(claude)
 } else {
     note("SKIP — no installed claude, or no fake endpoint")
 }

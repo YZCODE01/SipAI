@@ -41,7 +41,6 @@ let standIn = CommandLine.arguments.count > 2 ? CommandLine.arguments[2] : ""
 let scratch = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("shellharness-\(UUID().uuidString.prefix(8))")
 try? FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: scratch) }
 // The codex scanner's store is under the home folder, read once: a
 // throwaway home, set before anything reads it, keeps the user's own
 // sessions out of the title check.
@@ -779,9 +778,10 @@ if let claude = which("claude") {
         }
 
         // Claude's own message by itself runs a plain /bin/sh: no startup
-        // file, no folder carried over, its input left open — the tripwire:
-        // were claude to run it the terminal's way itself, SipAI's command
-        // line would be doubled up and this section would say so.
+        // file, no folder carried over, and no input (a claude before
+        // 2.1.333 left the input open, so a command reading it waited) — the
+        // tripwire: were claude to run it the terminal's way itself, SipAI's
+        // command line would be doubled up and this section would say so.
         try? FileManager.default.createDirectory(at: work.appendingPathComponent("sub"),
                                                  withIntermediateDirectories: true)
         if let c = Claude(binary: claude, home: home, port: port, work: work, resume: nil) {
@@ -793,10 +793,18 @@ if let claude = which("claude") {
             let answeredWhileOpen = waitFor(3) { c.outputs.count >= 4 }
             c.finish()
             let outs = c.outputs
-            check("claude's own message by itself: a plain /bin/sh, a cd that does not carry over, its input left open",
+            let noInput = answeredWhileOpen && outs.count == 4 && outs[3].stdout.contains("READ_DONE")
+                && !outs[3].interrupted
+            let inputLeftOpen = !answeredWhileOpen && outs.count == 4 && outs[3].interrupted
+            if noInput {
+                print("  note  claude gives its own command no input (2.1.333 and newer)")
+            } else if inputLeftOpen {
+                print("  note  claude leaves its own command's input open (before 2.1.333)")
+            }
+            check("claude's own message by itself: a plain /bin/sh, a cd that does not carry over, its input none or left open",
                   outs.count == 4 && outs[0].stdout.contains("shell=/bin/sh")
                     && outs[2].stdout.trimmingCharacters(in: .whitespacesAndNewlines) == physicalPath(work)
-                    && !answeredWhileOpen && outs[3].interrupted,
+                    && (noInput || inputLeftOpen),
                   "answered while open: \(answeredWhileOpen), \(outs.map(\.text))")
         }
 
@@ -1159,6 +1167,8 @@ check("a message held during a ! command is offered no Steer into it: claude wor
       runner.contains("case .systemInit: claudeWorking = claudeShell?.awaitingOutput != true; refreshSteerable()")
         && runner.contains("if responds { claudeWorking = true; refreshSteerable() }"))
 
+// `exit` runs no `defer`: the scratch folder is removed here, or it outlives the run.
+try? FileManager.default.removeItem(at: scratch)
 print("")
 if failures == 0 {
     print("PASS — \(skips) skipped")

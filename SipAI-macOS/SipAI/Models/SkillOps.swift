@@ -153,13 +153,13 @@ enum SkillPlanner {
     /// library when anyone else still has the skill. When nobody does —
     /// the agent held the files, or held the last link to a skill in
     /// the library — `needsKeepOrTrash` asks the caller. A skill in the
-    /// common folder is moved out of it so the other of Codex and Kimi
-    /// can keep it.
+    /// common folder is moved out of it so its other readers — of Codex,
+    /// Kimi and, in a project, the Antigravity CLI — can keep it.
     ///
-    /// `present`: the agents that are on this Mac. The other reader of
-    /// the common folder is given a link of its own only when it is one
-    /// of them: for a tool that is not installed SipAI makes no folder
-    /// and no link, and the agent the skill is taken from is its last.
+    /// `present`: the agents that are on this Mac. Another reader of the
+    /// common folder is given a link of its own only when it is one of
+    /// them: for a tool that is not installed SipAI makes no folder and
+    /// no link, and the agent the skill is taken from is its last.
     static func plan(row: SkillRow, agent: String, include: Bool,
                      env: SkillEnvironment, projectRoot: URL?,
                      keepWhenLast: Bool = true,
@@ -207,18 +207,18 @@ enum SkillPlanner {
 
         guard let entry = row.entries[agent] else { return plan }
         // Who else has it, and through what.
-        let commonReaders = [SkillAgent.codex, SkillAgent.kimi]
         let viaCommon = entry.rootKind == .common
-        // Whoever reads this very entry with it: the other of the two
-        // the common folder serves. It keeps the skill through a link of
-        // its own — if it is on this Mac.
-        let sharers = viaCommon ? commonReaders.filter { $0 != agent && row.entries[$0]?.entryPath == entry.entryPath } : []
+        // Whoever reads this very entry with it: the others the common
+        // folder serves. Each keeps the skill through a link of its own —
+        // if it is on this Mac.
+        let sharers = viaCommon
+            ? SkillRoots.commonReaders.filter { $0 != agent && row.entries[$0]?.entryPath == entry.entryPath } : []
         let coReaders = sharers.filter(present.contains)
         let others = row.agents.filter { $0 != agent && !sharers.contains($0) }
         plan.keeps = others + coReaders
         // An agent that reaches this SAME entry by another path — its
-        // skills folder is this one, linked. The common folder's two
-        // readers can each be given a folder of their own; these cannot:
+        // skills folder is this one, linked. The common folder's readers
+        // can each be given a folder of their own; these cannot:
         // their own folder is the one the skill would be taken out of.
         // Unlinked or moved, the skill would leave both, under a
         // sentence saying the other keeps it.
@@ -245,7 +245,7 @@ enum SkillPlanner {
                 plan.steps.append(.repoint(at: through.entryPath, target: real))
             }
             plan.steps.append(.unlink(at: entry.entryPath))
-            // A link in the common folder served both Codex and Kimi.
+            // A link in the common folder served every one of its readers.
             for co in coReaders {
                 if let link = ownLink(co) { plan.steps.append(.link(at: link, target: real)) }
             }

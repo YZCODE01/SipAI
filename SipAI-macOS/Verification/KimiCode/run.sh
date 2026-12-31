@@ -359,23 +359,20 @@ PY
         && ok "state.json names \"cwd\"" \
         || no "state.json has no \"cwd\" key" \
               "sessions would resolve to \$HOME — readState reads it from here"
-      # MEASURED: kimi stores NO title for an ordinary session — the
-      # keys are id/version/cwd/archived/agents/custom/lastTurnReason/
-      # createdAt/updatedAt/isCustomTitle, and session_index.jsonl
-      # carries only sessionId/sessionDir/workDir. So SipAI ALWAYS
-      # derives the title from the first user message, and
-      # `titleIsFallback` is correspondingly always true. This is not a
-      # gap to close; it is the shape of the store. What would be worth
-      # noticing is a title APPEARING — that is where a renamed session
-      # would put it, and `readState` should then learn the spelling.
-      if grep -qw title <<<"$keys"; then
-        no "state.json now carries a \"title\" — readState should read it" \
-           "add the spelling to readState's list in KimiSessions.swift"
+      # Kimi keeps the first prompt as the title, cut at 200 characters,
+      # until a rename or a title its model wrote (an older kimi stores
+      # none), and calls it "replaceable". SipAI names the session from its
+      # first message either way. A kind readState does not know would pass
+      # for such a copy: a real name of kimi's, never shown.
+      kind="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("titleKind"))' "$sdir/state.json" 2>/dev/null)"
+      if ! grep -qw title <<<"$keys"; then
+        ok "no stored title — SipAI names the session from its first message"
+      elif [ "$kind" = replaceable ]; then
+        ok "the stored title is kimi's copy of the first prompt (replaceable) — SipAI names the session from the message"
       else
-        ok "no stored title (expected) — SipAI derives it from turn 1"
+        no "a new session's title is of the kind \"$kind\"" \
+           "readState (KimiSessions.swift) reads custom and generated as names, any other kind as a copy of a message"
       fi
-      grep -qw isCustomTitle <<<"$keys" \
-        && echo "        (isCustomTitle present: a renamed session may store one)"
     fi
 
     if [ -f "$home/session_index.jsonl" ]; then

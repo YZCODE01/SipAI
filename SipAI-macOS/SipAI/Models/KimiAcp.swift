@@ -10,14 +10,18 @@
 // Foundation only, and free of the runner and the views, so the
 // harnesses compile it with the readers it leans on.
 //
-// What this file decides, each rule read out of kimi's own ACP server
-// (bundled in its binary) and measured against it:
+// The protocol itself — the requests' params, the answers to a permission
+// request, what an update carries, the requests — is the layer every ACP
+// agent shares (Acp.swift). What this file decides is kimi's, each rule
+// read out of kimi's own ACP server (bundled in its binary) and measured
+// against it:
 //
 //  * which ACP mode each asking mode is (`modeId(for:)`);
 //  * the card a request becomes, in kimi's words (`permissionCard`,
-//    `questionForm`) — and the reply each answer is (`permissionReply`,
-//    `questionReply`). An answer is never an error reply: kimi reads a
-//    failed request as a reason to ask AGAIN another way;
+//    `questionForm`) — and the reply each answer is
+//    (`AcpProtocol.permissionReply`, `questionReply`). An answer is never
+//    an error reply: kimi reads a failed request as a reason to ask AGAIN
+//    another way;
 //  * what the session's own record says while the turn runs
 //    (`KimiAcpWireFollow`) — the transcript is drawn from it, through the
 //    reader a reopened session uses, so a live turn and the same turn
@@ -38,30 +42,63 @@ enum KimiAcp {
 
     // MARK: - The conversation
 
-    /// The ACP version kimi speaks. `initialize` answers with it; another
-    /// number is a protocol this file was not written against.
-    static let protocolVersion = 1
-
     /// The child: kimi's ACP server on stdio. Its stdout carries one JSON
     /// value per line and is flushed per line through a pipe (measured
     /// against a terminal: the same arrival times), so it needs no
     /// terminal of its own.
     static let arguments = ["acp"]
 
-    /// What SipAI declares. No file system and no terminal — kimi then
-    /// reads, writes and runs commands itself, as its headless run does —
-    /// and forms, which is what lets kimi ask a whole question set at
-    /// once (without them it asks the first question alone).
-    static func initializeParams(clientVersion: String) -> [String: Any] {
-        [
-            "protocolVersion": protocolVersion,
-            "clientCapabilities": [
-                "fs": ["readTextFile": false, "writeTextFile": false],
-                "terminal": false,
-                "elicitation": ["form": [String: Any]()],
-            ] as [String: Any],
-            "clientInfo": ["name": "SipAI", "version": clientVersion],
-        ]
+    /// Whether kimi is told it may ask in forms (`AcpProtocol
+    /// .initializeParams`): yes — a form is what lets kimi ask a whole
+    /// question set at once, and without one it asks the first question
+    /// alone.
+    static let asksInForms = true
+
+    /// The oldest kimi that sends its retries as `notice` updates to a
+    /// client that declares notices (`AcpProtocol.initializeParams`) —
+    /// measured, as are the next two. Without the declaration it sends them
+    /// as reply text, which SipAI does not draw; an older kimi sends none
+    /// over ACP, and a newer one keeps none in its record. An older kimi
+    /// takes the declaration and ignores it; it is still made only where it
+    /// is read.
+    static let noticesFloor = "2.9.0"
+
+    /// Whether the installed kimi is told it may send notices. A version
+    /// not read yet answers no.
+    static func declaresNotices(kimiVersion: String?) -> Bool {
+        ChatOnlyAvailability.versionAtLeast(kimiVersion, noticesFloor)
+    }
+
+    /// The oldest kimi that stops its background commands when it is
+    /// SIGTERMed. An older one exits at once and leaves them running, owned
+    /// by nobody, so it is given time to stop them itself (`KimiAcpTurn`).
+    static let stopsTasksOnSignalFloor = "2.10.0"
+
+    /// Whether a kimi with a background task pending must be left to wind
+    /// down rather than be stopped. A version not read yet answers yes: the
+    /// wait costs a Stop a few seconds, and its absence leaves a task
+    /// running for good.
+    static func windsDownTasks(kimiVersion: String?) -> Bool {
+        !ChatOnlyAvailability.versionAtLeast(kimiVersion, stopsTasksOnSignalFloor)
+    }
+
+    /// A retry kimi tells of over ACP (`noticesFloor`), in the shape of its
+    /// terminal's line — "Retrying (attempt 2) · status · 500 · upstream
+    /// exploded": the attempt as the notice numbers it (it does not say how
+    /// many kimi will make), and no countdown, which the line would have to
+    /// tick. Nil for any other update.
+    static func retryNotice(update: [String: Any]) -> String? {
+        guard let notice = AcpProtocol.notice(update: update) else { return nil }
+        let pattern = #"retrying \(attempt [0-9]+\)"#
+        guard let match = notice.title.range(of: pattern, options: [.regularExpression, .caseInsensitive]),
+              let attempt = notice.title[match].split(separator: " ").last?.dropLast()
+        else { return nil }
+        var parts = notice.description.components(separatedBy: " · ")
+        if let first = parts.first,
+           first == "immediately" || first.range(of: #"^in [0-9]+s$"#, options: .regularExpression) != nil {
+            parts.removeFirst()
+        }
+        return (["Retrying (attempt \(attempt))"] + parts.filter { !$0.isEmpty }).joined(separator: " · ")
     }
 
     /// The ACP mode a turn runs in — kimi's own table (`acpModeToToggles`):
@@ -239,48 +276,17 @@ enum KimiAcp {
         ]
     }
 
-    /// The folder kimi is told the session runs in: the PHYSICAL path,
-    /// `/private` included, because kimi files the session under a bucket
-    /// computed from it and a later headless turn computes it from its
-    /// own `process.cwd()` — which is always the physical path.
-    static func newSessionParams(cwd: String) -> [String: Any] {
-        ["cwd": cwd, "mcpServers": [Any]()]
-    }
-
-    static func resumeParams(sessionId: String, cwd: String) -> [String: Any] {
-        ["sessionId": sessionId, "cwd": cwd, "mcpServers": [Any]()]
-    }
-
-    static func promptParams(sessionId: String, text: String) -> [String: Any] {
-        ["sessionId": sessionId, "prompt": [["type": "text", "text": text]]]
-    }
-
     // MARK: - Permission requests
-
-    /// One of kimi's answers to a request, exactly as it offered it.
-    struct Option: Equatable {
-        let id: String
-        let name: String
-        /// ACP's `allow_once` / `allow_always` / `reject_once` /
-        /// `reject_always`.
-        let kind: String
-    }
-
-    static func options(in params: [String: Any]) -> [Option] {
-        guard let raw = params["options"] as? [Any] else { return [] }
-        return raw.compactMap { item in
-            guard let o = item as? [String: Any],
-                  let id = o["optionId"] as? String, !id.isEmpty,
-                  let name = o["name"] as? String
-            else { return nil }
-            return Option(id: id, name: name, kind: (o["kind"] as? String) ?? "")
-        }
-    }
+    //
+    // A request is answered through the shared `AcpProtocol.permissionReply`.
+    // Kimi tells its model a `cancelled` answer as "the approval request was
+    // cancelled" (a plan review: "Plan approval dismissed. Plan mode remains
+    // active.").
 
     /// The answers of a PLAN review (`approvalRequestToPermissionOptions`
     /// for a `plan_review` display): one approval per approach the plan
     /// offered, or one Approve, then Revise and Reject and Exit.
-    static func isPlanReview(_ options: [Option]) -> Bool {
+    static func isPlanReview(_ options: [AcpProtocol.PermissionOption]) -> Bool {
         options.contains { isPlanOption($0.id) }
     }
 
@@ -311,21 +317,14 @@ enum KimiAcp {
     ///     (nil: Default) — where a plan review's approval starts.
     static func permissionCard(params: [String: Any], arguments: [String: Any]?,
                                cwd: String, turnMode: String? = nil) -> Card? {
-        let options = options(in: params)
+        let options = AcpProtocol.permissionOptions(in: params)
         guard !options.isEmpty else { return nil }
         let call = params["toolCall"] as? [String: Any] ?? [:]
         // The request's title IS the tool's name (kimi builds it from the
         // request, never from a description).
         let toolName = (call["title"] as? String) ?? ""
         let content = call["content"] as? [Any] ?? []
-        let texts: [String] = content.compactMap { item in
-            guard let entry = item as? [String: Any],
-                  (entry["type"] as? String) == "content",
-                  let inner = entry["content"] as? [String: Any],
-                  (inner["type"] as? String) == "text"
-            else { return nil }
-            return inner["text"] as? String
-        }
+        let texts = AcpProtocol.contentTexts(content)
 
         if isPlanReview(options) {
             // The plan is the text that is not kimi's "Requesting
@@ -342,9 +341,8 @@ enum KimiAcp {
 
         let preview = permissionPreview(content: content, texts: texts,
                                         arguments: arguments, toolName: toolName, cwd: cwd)
-        return Card(toolName: toolName, toolInput: arguments ?? [:],
-                    presentation: .permission(PermissionCardContent(
-                        prompt: nil, preview: preview, choices: choices(for: options))))
+        let shown = PermissionCardContent(prompt: nil, preview: preview, choices: AcpProtocol.choices(for: options))
+        return Card(toolName: toolName, toolInput: arguments ?? [:], presentation: .permission(shown))
     }
 
     /// Kimi's own sentence under every request (`buildPermissionToolCall
@@ -376,22 +374,14 @@ enum KimiAcp {
         let reason = (arguments?["description"] as? String)
             .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         // An edit: kimi sends the diff itself.
-        let diffs: [CardFileChange] = content.compactMap { item in
-            guard let entry = item as? [String: Any],
-                  (entry["type"] as? String) == "diff",
-                  let path = entry["path"] as? String
-            else { return nil }
-            return CardFileChange(path: path, kind: "",
-                                  diff: lineDiff(old: entry["oldText"] as? String ?? "",
-                                                 new: entry["newText"] as? String ?? ""))
-        }
+        let diffs = AcpProtocol.fileChanges(in: content)
         if !diffs.isEmpty { return .fileChanges(diffs, reason: reason) }
         // A write: the new contents, every line added.
         if let path = arguments?["path"] as? String,
            let contents = arguments?["content"] as? String {
-            return .fileChanges([CardFileChange(path: resolved(path, in: cwd), kind: "",
-                                                diff: lineDiff(old: "", new: contents))],
-                                reason: reason)
+            let diff = AcpProtocol.lineDiff(old: "", new: contents)
+            let written = CardFileChange(path: resolved(path, in: cwd), kind: "", diff: diff)
+            return .fileChanges([written], reason: reason)
         }
         // A command.
         if let command = arguments?["command"] as? String,
@@ -411,36 +401,6 @@ enum KimiAcp {
         return (cwd as NSString).appendingPathComponent(path)
     }
 
-    /// The old text's lines removed and the new text's added — what an
-    /// edit kimi sends as two snippets IS. A trailing newline is not an
-    /// empty last line.
-    static func lineDiff(old: String, new: String) -> String {
-        func lines(_ s: String) -> [String] {
-            guard !s.isEmpty else { return [] }
-            var parts = s.components(separatedBy: "\n")
-            if parts.last == "" { parts.removeLast() }
-            return parts
-        }
-        return (lines(old).map { "-" + $0 } + lines(new).map { "+" + $0 })
-            .joined(separator: "\n")
-    }
-
-    /// A tool request's answers, in kimi's order and words. The kind is
-    /// kimi's own statement of what an answer does.
-    static func choices(for options: [Option]) -> [CardChoice] {
-        options.map { option in
-            let role: CardChoiceRole
-            switch option.kind {
-            case "allow_once": role = .accept
-            case "allow_always": role = .acceptForSession
-            case "reject_once": role = .decline
-            case "reject_always": role = .declineForSession
-            default: role = .other
-            }
-            return CardChoice(id: option.id, label: option.name, role: role)
-        }
-    }
-
     /// A plan review's answers, in kimi's words. Every approval leaves plan
     /// mode (kimi writes `plan_mode.exit` and the turn carries on with every
     /// tool), and the card names the mode each one continues in
@@ -455,7 +415,7 @@ enum KimiAcp {
     /// with it — the user's next message says what to change, and sent
     /// under any other mode it would take the session out of plan mode
     /// (`statedMode`) and the changes would be carried out unreviewed.
-    static func planChoices(for options: [Option]) -> [CardChoice] {
+    static func planChoices(for options: [AcpProtocol.PermissionOption]) -> [CardChoice] {
         options.map { option in
             switch option.id {
             case "plan_revise":
@@ -471,55 +431,28 @@ enum KimiAcp {
         }
     }
 
-    /// The reply to a permission request. Only an answer kimi offered is
-    /// sent as chosen (kimi reads any other id as a refusal); everything
-    /// else — Stop, a quit, a card that could not be drawn — is
-    /// `cancelled`, which kimi tells the model as "the approval request
-    /// was cancelled" (a plan review: "Plan approval dismissed. Plan mode
-    /// remains active.").
-    static func permissionReply(to resolution: CardResolution,
-                                options: [Option]) -> [String: Any] {
-        // A plan approval that names a mode is kimi's own answer for it.
-        if case .chose(let picked) = resolution {
-            let id = PlanContinue.split(picked).answer
-            if options.contains(where: { $0.id == id }) {
-                return ["outcome": ["outcome": "selected", "optionId": id]]
-            }
-        }
-        return ["outcome": ["outcome": "cancelled"]]
-    }
-
     // MARK: - Questions
 
     /// The form for an `elicitation/create` — kimi's AskUserQuestion,
     /// every question at once (`questionRequestToElicitationParams`): the
     /// questions' texts joined by newlines in `message`, one property per
-    /// question (`q0`, `q1`, … in `required`'s order) titled by its header
-    /// or, without one, by the question itself; a single choice is a
-    /// `string` with `oneOf`, a multiple one an `array` with
-    /// `items.anyOf`. Nil when the form cannot be drawn faithfully — and
+    /// question (`q0`, `q1`, …) titled by its header or, without one, by
+    /// the question itself; a single choice is a `string` with `oneOf`, a
+    /// multiple one an `array` with `items.anyOf`. A newer kimi sends a
+    /// text field beside each for an answer in the user's own words
+    /// (`ownWordsKey`), as its own terminal always offers one; an older
+    /// one takes none. Nil when the form cannot be drawn faithfully — and
     /// the driver then declines it, which kimi tells the model as "User
     /// dismissed the question without answering."
     ///
-    /// No answer in the user's own words: kimi's form has no field for
-    /// one. Skip is offered (it is kimi's dismissal); "Chat about this"
-    /// is not — kimi's reply carries no words.
+    /// Skip is offered (it is kimi's dismissal); "Chat about this" is not:
+    /// nothing in kimi's reply reaches the model but answers.
     static func questionForm(params: [String: Any]) -> AgentQuestionForm? {
         guard (params["mode"] as? String ?? "form") == "form",
               let schema = params["requestedSchema"] as? [String: Any],
               let properties = schema["properties"] as? [String: Any],
-              !properties.isEmpty
+              let keys = questionKeys(of: properties, required: schema["required"] as? [String] ?? [])
         else { return nil }
-        let keys: [String] = {
-            if let required = schema["required"] as? [String],
-               Set(required) == Set(properties.keys) {
-                return required
-            }
-            // `qN`, in N's order.
-            return properties.keys.sorted { a, b in
-                (Int(a.dropFirst()) ?? Int.max, a) < (Int(b.dropFirst()) ?? Int.max, b)
-            }
-        }()
         let message = params["message"] as? String ?? ""
         let lines = message.components(separatedBy: "\n")
         var questions: [AgentQuestionForm.Question] = []
@@ -553,18 +486,49 @@ enum KimiAcp {
             }
             // A header that only repeats the question is no header.
             let header = title == asked ? "" : title
+            let ownWords = properties[ownWordsKey(for: key)] as? [String: Any]
             questions.append(AgentQuestionForm.Question(
                 text: text, header: header, options: options, multiSelect: multi,
-                id: key, allowsOther: false, isSecret: false))
+                id: key, allowsOther: ownWords?["type"] as? String == "string", isSecret: false))
         }
         return AgentQuestionForm(questions: questions, offersSkip: true, offersChat: false)
     }
 
+    /// The field kimi puts beside question `id` for the user's own words.
+    private static func ownWordsKey(for id: String) -> String { id + "_other" }
+
+    /// The properties that are questions, in the order kimi asks them: the
+    /// order it requires them in, else `qN` in N's order. Nil where there
+    /// is none.
+    ///
+    /// A property named for another one (`q0_other` beside `q0`) is a field
+    /// OF that question, never one more question: read as a question it has
+    /// no options, the form reads as one no card can draw, and the user
+    /// never sees any of it. A field of a question SipAI does not know is
+    /// left out, of the card and of the reply — unless kimi requires it:
+    /// such a form cannot be answered, and is no form.
+    private static func questionKeys(of properties: [String: Any], required: [String]) -> [String]? {
+        let questions = properties.keys.filter { key in
+            !properties.keys.contains { key.hasPrefix($0 + "_") }
+        }
+        guard !questions.isEmpty,
+              !required.contains(where: { properties[$0] != nil && !questions.contains($0) })
+        else { return nil }
+        if Set(required) == Set(questions) { return required }
+        return questions.sorted { a, b in
+            (Int(a.dropFirst()) ?? Int.max, a) < (Int(b.dropFirst()) ?? Int.max, b)
+        }
+    }
+
     /// The reply to an elicitation. Answers go back by each question's
     /// property: one label, or the labels picked in the order kimi listed
-    /// them (kimi joins those with ", " for the model). A form answered
-    /// nowhere is a dismissal, and so is Skip, Non-stop and every reason
-    /// a card could not be drawn; Stop and a quit are `cancel`.
+    /// them (kimi joins those with ", " for the model); the user's own
+    /// words under the field kimi sent for them — instead of a single
+    /// choice, beside the picks of a multiple one, which is how kimi reads
+    /// the two. Words typed and then left for an option are no answer, as
+    /// the card counts them. A form answered nowhere is a dismissal, and so
+    /// is Skip, Non-stop and every reason a card could not be drawn; Stop
+    /// and a quit are `cancel`.
     static func questionReply(to resolution: CardResolution,
                               form: AgentQuestionForm?) -> [String: Any] {
         switch resolution {
@@ -574,9 +538,12 @@ enum KimiAcp {
             for question in form.questions {
                 guard let id = question.id, let answer = answers[question.text] else { continue }
                 let picked = question.options.map(\.label).filter { answer.labels.contains($0) }
+                let own = answer.otherText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let inOwnWords = question.allowsOther && answer.otherPicked && !own.isEmpty
+                if inOwnWords { content[ownWordsKey(for: id)] = own }
                 if question.multiSelect {
                     if !picked.isEmpty { content[id] = picked }
-                } else if let label = picked.first {
+                } else if !inOwnWords, let label = picked.first {
                     content[id] = label
                 }
             }
@@ -599,12 +566,9 @@ enum KimiAcp {
     /// is drawn from. Nil for anything that is not a call update or whose
     /// text is not yet a whole JSON object.
     static func toolCallArguments(update: [String: Any]) -> (id: String, arguments: [String: Any])? {
-        let kind = update["sessionUpdate"] as? String
-        guard kind == "tool_call" || kind == "tool_call_update",
-              let id = update["toolCallId"] as? String, !id.isEmpty
-        else { return nil }
-        if let raw = update["rawInput"] as? [String: Any] { return (id, raw) }
-        for item in update["content"] as? [Any] ?? [] {
+        guard let call = AcpProtocol.toolCall(update: update) else { return nil }
+        if let raw = call.rawInput { return (call.id, raw) }
+        for item in call.content {
             guard let entry = item as? [String: Any],
                   (entry["type"] as? String) == "content",
                   let inner = entry["content"] as? [String: Any],
@@ -612,21 +576,9 @@ enum KimiAcp {
                   let data = text.data(using: .utf8),
                   let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { continue }
-            return (id, object)
+            return (call.id, object)
         }
         return nil
-    }
-
-    /// The text of an `agent_message_chunk`, or nil for any other update.
-    /// Kept for one case only: a prompt kimi answers ITSELF (a slash
-    /// command — `/status`, `/usage`, `/help`, an unknown one) writes
-    /// nothing to the session, so its answer exists only in these chunks.
-    static func messageChunk(update: [String: Any]) -> String? {
-        guard (update["sessionUpdate"] as? String) == "agent_message_chunk",
-              let content = update["content"] as? [String: Any],
-              (content["type"] as? String) == "text"
-        else { return nil }
-        return content["text"] as? String
     }
 
     // MARK: - Plan mode, left on
@@ -700,9 +652,10 @@ enum KimiAcp {
 /// and inputs included, which ACP sends only as a title that may be a
 /// description. It also holds what ACP never streams: a turn kimi starts
 /// on its own when a background task finishes, a provider's failure (ACP
-/// ends such a turn as if it had succeeded), and each retry of a failed
-/// request. Kimi writes a step's text when the step ends, the same moment
-/// a headless turn prints it.
+/// ends such a turn as if it had succeeded), and — where kimi keeps them
+/// there — each retry of a failed request (a newer kimi tells of a retry
+/// over ACP instead, `noteRetry`). Kimi writes a step's text when the step
+/// ends, the same moment a headless turn prints it.
 struct KimiAcpWireFollow {
     private var decoder = KimiSessionScanner.WireDecoder()
     /// The turns and the background tasks the record shows
@@ -727,13 +680,16 @@ struct KimiAcpWireFollow {
     private var retry = KimiSessionScanner.RetryWatch()
     /// The newest retry, in the words kimi's terminal shows it with.
     var retryNotice: String? { retry.notice }
+    /// A retry kimi told of over ACP rather than in the record (a newer kimi
+    /// keeps none there): held, and let go, by the record's own rule.
+    mutating func noteRetry(_ line: String) { retry.notice = line }
     /// The context footprint of the newest call (`usage.record`, the
     /// input side, as the context chip counts it everywhere).
     private(set) var contextTokens: Int?
-    /// Since when a compaction kimi began has been running. `/compact` is
-    /// answered at once ("Context compaction started — it runs in the
-    /// background") and the compaction itself — a request to the model —
-    /// follows; kimi cancels it the moment its stdin closes.
+    /// Since when a compaction kimi began has been running. An older kimi
+    /// answers `/compact` at once and begins the compaction itself — a
+    /// request to the model — after, and cancels it the moment its stdin
+    /// closes; a newer one answers once the compaction is done.
     private(set) var compactionOpenSince: Date?
     /// How many compactions this follow has seen begin.
     private(set) var compactionsBegun = 0
@@ -776,7 +732,7 @@ struct KimiAcpWireFollow {
     /// And a compaction that is under way, for as long as one request to
     /// the model may reasonably take (`compactionCeiling`): closed under
     /// it, kimi records the compaction cancelled — the user asked for
-    /// `/compact`, was told it had started, and nothing was compacted.
+    /// `/compact`, and nothing was compacted.
     func keepsChildUp(at now: Date, taskMargin: TimeInterval, noticeSettle: TimeInterval,
                       compactionCeiling: TimeInterval = 600) -> Bool {
         if turnOpen { return true }

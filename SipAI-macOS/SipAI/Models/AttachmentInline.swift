@@ -9,6 +9,9 @@
 // read it through this enum directly — this file is Foundation-only so
 // the headless reader harnesses can compile it, where `ChatAttachment`
 // drags in AppKit, PDFKit and the image pipeline.
+//
+// And the attachments of a message sent from Codex's own apps, which list
+// them in a shape of their own (`CodexAppMessage`).
 
 import Foundation
 
@@ -131,6 +134,19 @@ enum AttachmentInline {
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// `stripping` for a copy of a message another tool CUT SHORT — Kimi
+    /// Code keeps 200 characters of one as its session's title. An opening
+    /// with no closing is the user's own text in a whole message; in a cut
+    /// one it is a marker that lost its end, and what follows it is the
+    /// file, or the note to the model. So the copy ends where that marker
+    /// begins, even when the cut fell inside the opening itself.
+    static func strippingCut(_ content: String) -> String {
+        let whole = stripping(content)
+        if let open = whole.range(of: openPrefix) { return String(whole[..<open.lowerBound]) }
+        let cut = (2..<openPrefix.count).last { whole.hasSuffix(openPrefix.prefix($0)) } ?? 0
+        return String(whole.dropLast(cut))
+    }
+
     /// The file names an inlined message carries, in order — what the
     /// paperclip line prints. Read off the SAME balanced pairs the strip
     /// removes: an unbalanced tag names nothing, exactly as it strips
@@ -170,5 +186,30 @@ enum AttachmentInline {
             .replacingOccurrences(of: "&gt;", with: ">")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&amp;", with: "&")
+    }
+}
+
+/// A message sent from one of Codex's own apps, as Codex records it: what
+/// the app sent along — the files attached, the editor's open files —
+/// written above the words the user typed, which stand under a heading of
+/// Codex's own. Its clients draw the words alone.
+enum CodexAppMessage {
+    private static let heading = "\n## My request for Codex:"
+
+    /// The words, and the names of the files attached; nil for any other
+    /// text — one of the user's that quotes the heading included, since
+    /// what an app writes opens with a heading too.
+    static func split(_ text: String) -> (words: String, files: [String])? {
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard body.hasPrefix("# "), let mark = body.range(of: heading) else { return nil }
+        var files: [String] = [], listsFiles = false
+        for line in body[..<mark.lowerBound].split(separator: "\n") {
+            if line.hasPrefix("# ") {
+                listsFiles = line.hasPrefix("# Files mentioned by the user:")
+            } else if listsFiles, line.hasPrefix("## "), let end = line.range(of: ": /") {
+                files.append(String(line[..<end.lowerBound].dropFirst(3)))
+            }
+        }
+        return (body[mark.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines), files)
     }
 }

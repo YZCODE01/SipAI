@@ -16,12 +16,13 @@
 #
 #   ./run.sh
 #   SIPAI_SKILLS_LIVE=1 ./run.sh    # also re-measure the CLI facts against
-#                                   # the installed claude, codex and kimi —
-#                                   # what each loads, which SKILL.md
+#                                   # the installed claude, codex, kimi and
+#                                   # agy — what each loads, which SKILL.md
 #                                   # shapes each skips, and which folders
-#                                   # codex and kimi read by where they
-#                                   # start (token-free: throwaway homes
-#                                   # and the fake endpoint; see live.py)
+#                                   # codex, kimi and agy read by where they
+#                                   # start (token-free: throwaway homes,
+#                                   # the fake endpoint, and agy in a
+#                                   # sandbox with no network; see live.py)
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(cd "$here/../.." && pwd)"
@@ -32,15 +33,22 @@ if ! swiftc -O -o "$out/skillsharness" \
   "$here/../KimiCode/Stubs.swift" \
   "$m/AttachmentInline.swift" \
   "$m/SkillModel.swift" \
+  "$m/SkillModel+Antigravity.swift" \
   "$m/SkillOps.swift" \
   "$m/ShellCommands.swift" \
   "$m/AgentSession.swift" \
+  "$m/AgentSessionScanner+Turns.swift" \
   "$m/AgentSessionTailer.swift" \
+  "$m/AgentHomes.swift" \
+  "$m/AntigravitySessions.swift" \
   "$m/AgentEventParsing.swift" \
   "$m/AgentSessionFork.swift" \
   "$m/CodexSessions.swift" \
+  "$m/CodexSessions+Homes.swift" \
   "$m/CodexRecordedTools.swift" \
   "$m/AgentLaunchOptions.swift" \
+  "$m/AgentAccounts.swift" \
+  "$m/AgentTurnFrontEnd.swift" \
   "$m/KimiSessions.swift" \
   "$m/KimiEventParsing.swift" \
   "$here/main.swift" 2>"$out/build.log"; then
@@ -49,6 +57,7 @@ if ! swiftc -O -o "$out/skillsharness" \
 fi
 if ! swiftc -O -o "$out/taskfile" \
   "$m/ScheduledTaskDefinition.swift" \
+  "$m/AgentHomes.swift" \
   "$here/taskfile/main.swift" 2>"$out/task-build.log"; then
   cat "$out/task-build.log" >&2
   exit 1

@@ -154,7 +154,8 @@ print("installed version — claude's symlink fast path, and the fallback")
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
     .appendingPathComponent("sipai-cliupdates-\(getpid())", isDirectory: true)
 try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: tmp) }
+// At exit, since `exit` runs no `defer`.
+atexit { try? FileManager.default.removeItem(at: tmp) }
 
 // A throwaway copy of claude's native layout: a version-named file
 // under …/claude/versions/, and a bin symlink pointing at it.
@@ -768,7 +769,7 @@ do {
 
 print("AgentCLIRelease — measured agents only")
 
-for key in ["claude_code", "codex", "kimi"] {
+for key in ["claude_code", "codex", "kimi", "agy"] {
     check("\(key) has a measured release endpoint",
           AgentCLIRelease.measured(agentKey: key) != nil)
 }
@@ -782,6 +783,26 @@ check("npm's /latest document is read for its version field",
 check("a plain-text endpoint is read as text",
       AgentCLIRelease.measured(agentKey: "kimi")?
         .version(from: Data("0.40.1\n".utf8))?.text == "0.40.1")
+// Google's release manifest, per platform — what Google's installer and
+// agy's own updater read: `{version, url, sha512}`, for darwin_arm64 and
+// darwin_amd64 alike.
+#if arch(arm64)
+let agyPlatform = "darwin_arm64"
+#else
+let agyPlatform = "darwin_amd64"
+#endif
+check("agy reads Google's release manifest for this Mac's platform",
+      AgentCLIRelease.measured(agentKey: "agy")?.latestURL.absoluteString
+        == "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/\(agyPlatform).json")
+check("…for its version field, never the download's address",
+      AgentCLIRelease.measured(agentKey: "agy")?.version(from: Data(
+        #"{"version":"1.5.13","url":"https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.13-5/darwin-arm/cli_mac_arm64.tar.gz","sha512":"d98"}"#.utf8))?.text
+        == "1.5.13"
+      && AgentCLIRelease.measured(agentKey: "agy")?.version(from: Data(#"{"url":"x"}"#.utf8)) == nil)
+check("…and the manifest has no channel and names no installer",
+      AgentCLIRelease.measured(agentKey: "agy")!.onChannel("stable").latestURL
+        == AgentCLIRelease.measured(agentKey: "agy")!.latestURL
+      && AgentCLIRelease.measured(agentKey: "agy")!.nativeInstallers.isEmpty)
 check("a garbage payload yields nothing, not a wrong version",
       AgentCLIRelease.measured(agentKey: "codex")?
         .version(from: Data("<html>502</html>".utf8)) == nil)
@@ -817,7 +838,7 @@ check("a plain-text endpoint has no channel",
         == "https://code.kimi.com/kimi-code/latest")
 // Argv only, and only the CLI's own subcommand.
 for (key, expected) in [("claude_code", ["update"]), ("codex", ["update"]),
-                        ("kimi", ["upgrade"])] {
+                        ("kimi", ["upgrade"]), ("agy", ["update"])] {
     check("\(key) updates via its own `\(expected.joined(separator: " "))`",
           AgentCLIRelease.measured(agentKey: key)?.updateArguments == expected)
 }

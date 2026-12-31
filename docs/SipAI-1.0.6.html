@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  :root { color-scheme: light dark; }
+  body {
+    font: 13px/1.55 -apple-system, BlinkMacSystemFont, sans-serif;
+    margin: 0; padding: 4px 2px;
+  }
+  h3 { font-size: 13px; margin: 14px 0 6px; }
+  h3:first-child { margin-top: 0; }
+  ul { margin: 0; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  code {
+    font: 11.5px ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    padding: 1px 4px; border-radius: 3px;
+  }
+</style></head>
+<body>
+  <p><strong>Highlights.</strong> SipAI drives a fourth agent: Google's <strong>Antigravity CLI</strong>, with its conversations, cards, skills, usage and updates. An agent can hold more than one account, and an <strong>Account</strong> chip picks the one a session runs on. In the sidebar, a session that is waiting for you raises an orange hand. Codex gains <strong>Ask for approval</strong> and <strong>Persistent</strong> mode, Claude Code's context chip shows how close the conversation is to being compacted, and Kimi Code's questions reach you again. This version also fixes a security problem in SipAI 1.0.5: it marked folders as trusted in Codex without asking you. <strong>If you use Codex, please read Security below.</strong></p>
+  <h3>Added</h3>
+  <ul>
+    <li><strong>The Antigravity CLI, Google's agent.</strong> Once <code>agy</code> is installed and signed in, it has a section of its own in the sidebar, like Claude Code, Codex and Kimi Code. Its conversations are listed there, open with their history, can be searched, and carry on from SipAI. Messages go through the connection the Antigravity CLI offers apps, in its own modes — <strong>Default</strong>, <strong>Accept edits</strong>, <strong>Auto</strong> where your account has it, <strong>Plan</strong> and <strong>Skip permissions</strong> — with its models and thinking levels on the chips. A tool call that needs your approval, or a question, arrives as a card; a message sent while it works can be steered into the turn; and a conversation can be branched from an earlier message. It needs the Antigravity CLI 1.5.9 or newer; usage and Chat only need 1.5.14, loading skills 1.5.16, and branching 1.5.30.</li>
+    <li><strong>The Antigravity CLI: installing, usage, skills and tasks.</strong> Settings → Agent Initialization installs it with Google's own installer and signs it in through its own sign-in page; Settings → Updates keeps it current. The plan-usage window and Settings → Usage show what is left of each limit. Its skills are listed in Settings → Agent Skills, can be shared with the other agents, and load from the skill chip. It runs scheduled tasks. Chat only works through a small plugin, which SipAI adds only after asking you and which does nothing for your other messages.</li>
+    <li><strong>More than one account per agent.</strong> Settings → Agent Initialization offers <strong>Sign in one more account</strong> for Claude Code, Codex and Kimi Code. Another Claude Code or Codex account gets a folder of its own beside the tool's (<code>~/.claude-2</code>, <code>~/.codex-2</code>); Kimi Code keeps its membership and a key for each Moonshot platform side by side. With two or more accounts, an <strong>Account</strong> chip left of the model chip picks the one a new session starts on, a scheduled task names its account, and the plan-usage window and Settings → Usage show each account under its name, which you can change. A Codex login that belongs to several ChatGPT workspaces lists them, with the one in use marked.</li>
+    <li><strong>Ask for approval, a mode for Codex</strong> (0.180 or newer), under Codex's own name for it: Codex works in the folder, and you are the one who approves anything beyond it. In <strong>Default</strong> and <strong>Plan</strong>, Codex 0.180 has a reviewer of its own that answers these requests in a folder it trusts. SipAI now says <strong>Reviewing approval request</strong> while that reviewer looks, and tells you what it refused and why.</li>
+    <li><strong>Persistent mode for Codex</strong>, where the model offers it: <code>/persistent</code>, typed alone, turns it on for that session or back off, and the effort chip reads <strong>∞ Persistent</strong>. Codex then keeps working on a long task and sleeps between steps; each sleep is a row in the conversation, and a message from you wakes it.</li>
+    <li><strong>Claude Code's context window, explained and set from SipAI.</strong> The context chip on a Claude Code session has a <strong>?</strong> that opens a Help answer: the window Claude Code works within for each model, where it compacts the conversation, and a button per model for <strong>Use the whole window</strong> or <strong>Back to automatic</strong>, which runs Claude Code's own <code>/autocompact</code>.</li>
+    <li><strong>When Claude Code won't continue a session</strong> that another account or an API key began — a check Anthropic is rolling out — the session shows Claude Code's words and its own two ways out as buttons: <strong>Continue on this account</strong> and <strong>Continue in a copy</strong>.</li>
+    <li><strong>Settings → Help</strong> gained four answers: when Claude Code compacts a conversation, why Codex doesn't always ask before it acts, what SipAI can do with the Antigravity CLI, and using more than one account.</li>
+  </ul>
+  <h3>Changed</h3>
+  <ul>
+    <li><strong>A raised hand for a session that waits for you.</strong> While a question, a tool call to approve or a plan is waiting for your answer, the session's row in the sidebar shows a solid orange hand in place of the pulsing dot. A folded group, a collapsed section and a scheduled task's row show the same hand. The yellow sign after the name is gone.</li>
+    <li><strong>Claude Code's context chip counts against the window Claude Code works within</strong>, as its own <code>/context</code> does (Claude Code 2.1.335 or newer). On most current 1M-token models Claude Code compacts a conversation near 400,000 tokens unless you set it otherwise, so the chip used to read about a third full at the moment it compacted.</li>
+    <li><strong>Links to files in a reply</strong> now include <code>file://</code> addresses, the way the Antigravity CLI cites files: the path is shown with the lines it points at, and a click opens the document.</li>
+    <li><strong>Fast mode is no longer offered on Claude Opus 4.8</strong>, where Anthropic ended it on November 30, 2026.</li>
+    <li><strong>Claude Code skills in a folder whose name has a space</strong> are listed as not loaded unless the skill's <code>name:</code> has none, because Claude Code no longer offers them.</li>
+    <li><strong>When SipAI's approval helper can't start</strong> — on a Mac whose organization turns local MCP servers off, or one without Python 3 — a Claude Code turn says so, where it used to stop at its first tool with no explanation.</li>
+  </ul>
+  <h3>Fixed</h3>
+  <ul>
+    <li><strong>Kimi Code's questions were dismissed before you saw them.</strong> Kimi Code 2.12 changed the form its questions come in, and SipAI declined every one of them unseen. They are back on a card, now with a field for an answer in your own words.</li>
+    <li><strong>Kimi Code: a command left running in the background was stopped after two minutes</strong> (Kimi Code 2.11). The turn now stays open until the command has finished and Kimi has reported on it.</li>
+    <li><strong>Kimi Code: Chat only.</strong> On current versions a new session's first Chat only message never finished, and from Kimi Code 2.9 a Chat only message could leave the session without its tools for every later message, in Kimi's own terminal as well. SipAI gives such a session its tools back with your next message, and stops a Chat only turn if a tool it switched off runs all the same.</li>
+    <li><strong>Kimi Code: sessions had the wrong names.</strong> With Kimi Code 2.11 a scheduled run was listed under a <code>&lt;scheduled-task …&gt;</code> marker, and a session that began with an attached file could be listed under the file's contents. Sessions are named by your first message again.</li>
+    <li><strong>Kimi Code: smaller things.</strong> A provider whose key is in an environment variable, or one on Amazon Bedrock or Vertex AI, no longer reads as signed out. A session is no longer refused as open elsewhere after your Mac's name has changed. The model menu marks the models your plan doesn't include again. The line that shows a retried connection is back (Kimi Code 2.9 or newer). A turn that failed with "Internal error" now gives the reason, and a failed Never Ask turn ends with Kimi's own words. A skill Kimi still remembers after it summarizes a conversation isn't sent a second time.</li>
+    <li><strong>Claude Code: a session that switched models by itself.</strong> When a model's safeguards flag a message, Claude Code moves the session to another model. SipAI said nothing, went on naming the model you had picked, and sent every later message to it first, to be refused again. The conversation now shows Claude Code's notice, the chip names the model it runs, and later messages stay on it until you pick a model.</li>
+    <li><strong>Claude Code: model names, effort levels and fast mode</strong> had fallen back to guesses with Claude Code 2.1.339 and newer, and <strong>Other models</strong> was empty. SipAI now asks Claude Code itself, through Amazon Bedrock and Vertex AI as well.</li>
+    <li><strong>Claude Code: its built-in skills and its plugins' skills</strong> were marked as not loaded and couldn't be chosen from the skill chip.</li>
+    <li><strong>Claude Code's usage card had lost its weekly row for all models.</strong> It is back, with how far into its week the limit is, such as "Day 5 of 7". On Kimi Code's card, the line under the monthly bar no longer cuts the reset times short.</li>
+    <li><strong>Claude Code: a turn left running by a crash or a force quit</strong> couldn't be stopped from SipAI any more, and read as finished while it still waited for a background task. Stop works on it again.</li>
+    <li><strong>Codex: messages missing from a session.</strong> A message sent from Codex's own app with files attached was left out of the conversation, while notes Codex writes for itself, such as <code>&lt;turn_aborted&gt;</code>, were drawn as yours. Both are fixed.</li>
+    <li><strong>Codex: Chat only in an existing session</strong> could run on the model and effort of the message before it (Codex 0.178 or newer) instead of the ones the chips show.</li>
+    <li><strong>The turn clock on a session you open again.</strong> It was missing on long Claude Code sessions, showed only the last minutes of a turn that had waited for a background task, and never appeared for Codex or Kimi Code. It now shows the whole of the last turn.</li>
+    <li><strong>Chinese and accented text in the commands an agent runs.</strong> Claude Code's and Kimi Code's commands treated text as single bytes, so <code>cut</code> or <code>sed</code> could split a character and leave a damaged file. SipAI now tells every tool that text is UTF-8, as Terminal does. As in Terminal, <code>sed</code> and <code>tr</code> then stop with "illegal byte sequence" at a file in an older encoding; the README says what to do.</li>
+    <li><strong>Chats: a server of your own that needs no key</strong> (one at an <code>http://</code> address) could be added but not used; sending asked for an API key.</li>
+    <li><strong>Chats: MiniMax's international platform</strong> was reached at the mainland address, where an international key doesn't work. If yours failed, add the provider again.</li>
+    <li><strong>Chats: a message Claude declines</strong> says so, with Anthropic's explanation where there is one. It used to end in "Decode error", or in an unfinished reply shown as a whole one.</li>
+    <li><strong>Smaller things.</strong> Claude Code's and Kimi Code's <strong>Agent</strong> rows open on the task the subagent was given, where they showed raw data. Help's example for a Codex cloud task uses today's command, <code>!codex exec --cloud</code>; newer versions of Codex have no <code>codex cloud</code>.</li>
+  </ul>
+  <h3>Security</h3>
+  <ul>
+    <li><strong>Codex: SipAI 1.0.5 marked folders as trusted.</strong> In 1.0.5, the first message you sent to Codex in <strong>Workspace Write</strong> or <strong>Full Access</strong> marked the Git folder you were in as trusted in Codex; so did <strong>Default</strong>, if your own Codex settings let it write. In a trusted folder Codex also follows the project's own <code>.codex/config.toml</code>, and that file can start commands. A repository you had only cloned could therefore run commands of its own with your first message. SipAI 1.0.6 never marks a folder as trusted.</li>
+    <li><strong>What to check.</strong> The folders 1.0.5 marked stay marked, because Codex doesn't record who marked them. Open <code>~/.codex/config.toml</code> and look for entries like <code>[projects."/path/to/folder"]</code> with <code>trust_level = "trusted"</code>. Delete the ones for folders you don't trust; Codex asks you again the next time you open one in its own terminal.</li>
+  </ul>
+</body></html>

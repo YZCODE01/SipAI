@@ -182,12 +182,15 @@ enum AgentSessionRewind {
 
     /// Revert through codex. Reads nothing, writes nothing itself: codex
     /// writes the new segment.
-    static func revertCodex(threadId: String, beforeTurnId: String,
-                            binary: String) async -> CodexOutcome {
+    /// `home` names the session's account folder (`AgentHome.environment`):
+    /// codex finds the thread in its own folder.
+    static func revertCodex(
+        threadId: String, beforeTurnId: String, binary: String, home: [String: String] = [:]
+    ) async -> CodexOutcome {
         guard let requests = codexRevertRequests(threadId: threadId, beforeTurnId: beforeTurnId)
         else { return .refused("could not build the request") }
-        let answers = await CodexAppServerCall.run(binary: binary, requests: requests,
-                                                   awaiting: [2, 3])
+        let answers = await CodexAppServerCall.run(
+            binary: binary, requests: requests, awaiting: [2, 3], home: home)
         return codexRevertOutcome(from: answers)
     }
 

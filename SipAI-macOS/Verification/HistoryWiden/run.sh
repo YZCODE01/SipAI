@@ -28,6 +28,8 @@ swiftc -O -o "$out/historywiden" \
   "$here/Stubs.swift" "$here/main.swift" \
   "$src/SipAI/Models/AttachmentInline.swift" \
   "$src/SipAI/Models/SkillModel.swift" \
+  "$src/SipAI/Models/SkillModel+Antigravity.swift" \
   "$src/SipAI/Models/ShellCommands.swift" \
-  "$src/SipAI/Models/AgentSession.swift"
+  "$src/SipAI/Models/AgentSession.swift" \
+  "$src/SipAI/Models/AgentSessionScanner+Turns.swift"
 "$out/historywiden" "$src/SipAI/Views/Chat/AgentSessionView.swift"

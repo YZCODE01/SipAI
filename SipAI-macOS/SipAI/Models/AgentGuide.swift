@@ -87,14 +87,30 @@ enum AgentAddRow {
         case addMoreAgents
     }
 
-    /// nil when nothing is owed: every agent is listed or hidden, or
-    /// any is still pending (the first frame). "ADD AGENTS" when no
-    /// agent is usable at all; "ADD MORE AGENTS" when some are.
-    nonisolated static func label(presences: [AgentPresence]) -> Label? {
-        if presences.contains(.pending) { return nil }
-        let actionable = presences.filter { $0 == .notInstalled || $0 == .notSignedIn }
+    /// One agent as the row weighs it: its presence, and whether SipAI
+    /// can act on it — install it where it is missing
+    /// (`AgentInstallRoute.route`), sign it in where it is not
+    /// (`AgentSignIn.routes`).
+    struct Entry: Equatable {
+        var presence: AgentPresence
+        var canInstall: Bool
+        var canSignIn: Bool
+    }
+
+    /// nil when nothing is owed: every agent is listed or hidden, or SipAI
+    /// can do nothing for those that are not, or any is still pending (the
+    /// first frame). "ADD AGENTS" when no agent is usable at all; "ADD MORE
+    /// AGENTS" when some are. An agent SipAI can neither install nor sign
+    /// in owes no row: its card would offer nothing, and the row would
+    /// stand for good over a page where nothing can be done.
+    nonisolated static func label(_ agents: [Entry]) -> Label? {
+        if agents.contains(where: { $0.presence == .pending }) { return nil }
+        let actionable = agents.filter {
+            ($0.presence == .notInstalled && $0.canInstall)
+                || ($0.presence == .notSignedIn && $0.canSignIn)
+        }
         guard !actionable.isEmpty else { return nil }
-        let usable = presences.filter { $0 == .listed || $0 == .hiddenByUser }
+        let usable = agents.filter { $0.presence == .listed || $0.presence == .hiddenByUser }
         return usable.isEmpty ? .addAgents : .addMoreAgents
     }
 }
@@ -116,14 +132,19 @@ enum AgentCardButtons {
         case delete
     }
 
+    /// `canSignIn`: SipAI has a sign-in route for the tool
+    /// (`AgentSignIn.routes`). With none, Sign In would open a sheet with no
+    /// way to sign in: the card says where it is done instead.
     nonisolated static func buttons(presence: AgentPresence,
                                     canInstall: Bool,
-                                    canDelete: Bool) -> [Kind] {
+                                    canDelete: Bool,
+                                    canSignIn: Bool) -> [Kind] {
         switch presence {
         case .notInstalled:
             return canInstall ? [.install] : []
         case .notSignedIn:
-            return canDelete ? [.delete, .signIn] : [.signIn]
+            let signIn: [Kind] = canSignIn ? [.signIn] : []
+            return (canDelete ? [.delete] : []) + signIn
         case .listed, .hiddenByUser:
             return canDelete ? [.delete] : []
         case .pending:
@@ -244,20 +265,31 @@ enum KimiServerAnswer {
     }
 }
 
-/// kimi's config.toml, read for the two facts the Guide needs: the
-/// `[providers.<id>]` tables that carry an `api_key` — the ones a
-/// sign-out of a key-based kimi removes, through kimi's own `provider
-/// remove` — and the API base kimi runs on when it runs on a key, which
-/// the row names. The quoting rule is kimi's: an id with a slash is
-/// written `[providers."moonshot-ai/x"]`, and so is a model alias.
+/// kimi's config.toml, read for what the Guide needs: the
+/// `[providers.<id>]` tables kimi can run on without a login of its own —
+/// the ones a sign-out of a key-based kimi removes, through kimi's own
+/// `provider remove`: one with a key (`api_key`; `api_key_env`, naming the
+/// environment variable that holds it; `registry`, naming a
+/// `[provider_registries.<id>]` that has either), or of a cloud that signs
+/// in its own way (`keyless`); the variables so named; the API base kimi
+/// runs on when it runs on a key, which
+/// the row names, and kimi's accounts (`accounts(configText:…)`). The
+/// quoting rule is kimi's: an id with a slash is written
+/// `[providers."moonshot-ai/x"]`, and so is a model alias.
 enum KimiConfigProviders {
-    private struct Tables {
+    struct Tables {
         var defaultModel: String?
         var providers: [String] = []
         var keyed: Set<String> = []
+        /// The environment variables that hold a key.
+        var keyVariables: [String] = []
         var baseURL: [String: String] = [:]
         var modelProvider: [String: String] = [:]
     }
+
+    /// The provider types kimi asks no key of: Amazon Bedrock and Google's
+    /// Vertex AI, signed in to by the cloud's own means.
+    static let keyless: Set<String> = ["bedrock", "vertexai"]
 
     /// `<id>` of a `[<section>.<id>]` header, or nil for anything else —
     /// a sub-table of one included: `[providers."managed:kimi-code".oauth]`,
@@ -276,10 +308,12 @@ enum KimiConfigProviders {
         return id
     }
 
-    nonisolated private static func read(_ configText: String) -> Tables {
+    nonisolated static func read(_ configText: String) -> Tables {
         var tables = Tables()
         var provider: String? = nil
         var model: String? = nil
+        var registry: String? = nil
+        var keyedRegistries: Set<String> = [], registryOfProvider: [String: String] = [:]
         var topLevel = true
         for rawLine in configText.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -289,6 +323,7 @@ enum KimiConfigProviders {
                     .trimmingCharacters(in: .whitespaces)
                 provider = tableId(header, section: "providers")
                 model = tableId(header, section: "models")
+                registry = tableId(header, section: "provider_registries")
                 if let id = provider, !tables.providers.contains(id) { tables.providers.append(id) }
                 continue
             }
@@ -297,15 +332,22 @@ enum KimiConfigProviders {
             let key = stripped[stripped.startIndex..<eq].trimmingCharacters(in: .whitespaces)
             let value = stripped[stripped.index(after: eq)...].trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            guard !value.isEmpty else { continue }
+            let holdsKey = key == "api_key" || key == "api_key_env"
+            if key == "api_key_env", provider != nil || registry != nil { tables.keyVariables.append(value) }
             if topLevel {
-                if key == "default_model", !value.isEmpty { tables.defaultModel = value }
+                if key == "default_model" { tables.defaultModel = value }
             } else if let id = provider {
-                if key == "api_key", !value.isEmpty { tables.keyed.insert(id) }
-                if key == "base_url", !value.isEmpty { tables.baseURL[id] = value }
-            } else if let alias = model, key == "provider", !value.isEmpty {
+                if holdsKey || key == "type" && keyless.contains(value) { tables.keyed.insert(id) }
+                if key == "registry" { registryOfProvider[id] = value }
+                if key == "base_url" { tables.baseURL[id] = value }
+            } else if let id = registry, holdsKey {
+                keyedRegistries.insert(id)
+            } else if let alias = model, key == "provider" {
                 tables.modelProvider[alias] = value
             }
         }
+        tables.keyed.formUnion(registryOfProvider.filter { keyedRegistries.contains($0.value) }.keys)
         return tables
     }
 
@@ -511,6 +553,17 @@ enum AgentInstallSource: Equatable {
                kimiInstallSource == nil || kimiInstallSource == "native" {
                 return .native(directory: directory)
             }
+        case "agy":
+            // Google's script puts one flat file at ~/.local/bin/agy. The
+            // folder holds other tools' programs too, so it is never the
+            // install's own; anywhere else (the script's `--dir`, a copy)
+            // is a place SipAI does not manage.
+            let directory = (resolvedPath as NSString).deletingLastPathComponent
+            if (resolvedPath as NSString).lastPathComponent == "agy",
+               URL(fileURLWithPath: directory).standardizedFileURL.path
+                   == URL(fileURLWithPath: home + "/.local/bin").standardizedFileURL.path {
+                return .native(directory: directory)
+            }
         default:
             break
         }
@@ -525,6 +578,12 @@ enum AgentDeletePlan {
     enum Step: Equatable {
         case remove(path: String)
         case run(binary: String, arguments: [String])
+        /// The copies of the program its own updater left in `directory`
+        /// (`AgentUpdateLeftovers`), found when the plan runs.
+        case removeUpdateLeftovers(directory: String, binaryName: String)
+        /// The plugin SipAI added to the Antigravity CLI for Chat only
+        /// (`AntigravityChatOnly`): its folder, only when it is SipAI's.
+        case removeChatOnlyPlugin
     }
 
     /// nil when the source is unknown — nothing is removed that SipAI
@@ -542,6 +601,13 @@ enum AgentDeletePlan {
             return [.remove(path: home + "/.local/bin/codex"), .remove(path: directory)]
         case ("kimi", .native(let directory)):
             return [.remove(path: directory + "/bin")]
+        case ("agy", .native(let directory)):
+            // The program alone, and the copies `agy update` left beside it;
+            // never the folder, which other tools share, and never
+            // `~/.gemini`, which holds the conversations (and Gemini CLI's).
+            return [.remove(path: directory + "/agy"),
+                    .removeUpdateLeftovers(directory: directory, binaryName: "agy"),
+                    .removeChatOnlyPlugin]
         case (_, .npm(let prefix, let package)):
             return [.run(binary: prefix + "/bin/npm", arguments: ["uninstall", "-g", package])]
         case (_, .brew(let prefix, let cask)):
@@ -580,6 +646,10 @@ enum AgentInstallRoute: Equatable {
             return .script(KimiSite.mainlandCN.installer)
         case "codex":
             return .package
+        case "agy":
+            // Its last step, `agy install`, adds the PATH line to the shell
+            // files itself, whatever PATH it runs under.
+            return URL(string: "https://antigravity.google/cli/install.sh").map { .script($0) }
         default:
             return nil
         }
@@ -638,9 +708,11 @@ enum AgentInstallRoute: Equatable {
 /// | `global` | www.kimi.ai | auth.kimi.ai | api.kimi.ai/coding/v1 | code.kimi.ai |
 ///
 /// So the site is the FIRST thing the Guide asks on kimi's sign-in sheet.
-/// Kimi decides its own region in this order: an environment
-/// override, a saved login's host in `config.toml`, the `<home>/region`
-/// marker its installer wrote (read only until the first login), then
+/// Kimi decides its own region in this order: an environment override, a
+/// saved login's host in `config.toml`, the `<home>/region` marker its
+/// installer wrote (read only until the first login), the time zone and
+/// language it is started with — a clear answer from those is kept in
+/// `<home>/region.json` until a login, and read before them — then
 /// `mainland-cn`. `GET /api/v1/oauth/region` on kimi's local server
 /// answers exactly that, and the sign-in sheet presets it. Every host
 /// here exists twice — never hard-code one site.
@@ -735,6 +807,12 @@ enum AgentSignIn {
     static let claudeSubscriptionHost = "claude.com"
     static let claudeConsoleHost = "platform.claude.com"
     static let codexHost = "auth.openai.com"
+    /// Google's sign-in page, where agy's own sign-in page — which agy opens
+    /// itself, served on this Mac — takes the user. SipAI is handed no
+    /// address to check before the page opens, so the host the notice names
+    /// is held to the real agy's instead (`Verification/AntigravityCode`,
+    /// section 8).
+    static let antigravityHost = "accounts.google.com"
 
     nonisolated static func claudeHost(method: Method) -> String {
         method == .console ? claudeConsoleHost : claudeSubscriptionHost
@@ -752,6 +830,8 @@ enum AgentSignIn {
             return [Route(agentKey: agentKey, method: .subscription,
                           host: kimiHost(region: kimiRegion)),
                     Route(agentKey: agentKey, method: .apiKey, host: "")]
+        case "agy":
+            return [Route(agentKey: agentKey, method: .subscription, host: antigravityHost)]
         default:
             return []
         }
@@ -1087,8 +1167,9 @@ enum CodexPackageInstall {
 /// "Who is this tool signed in as?", asked of the tool itself and
 /// answered in a shape SipAI reads: `claude auth status --json` (no
 /// transcript, under a second), codex's `account/read`, kimi's
-/// `/oauth/userinfo`. `.unknown` means the tool did not answer — a
-/// failed probe changes nothing.
+/// `/oauth/userinfo`, agy's ACP `session/list` (`AntigravityAccount`).
+/// `.unknown` means the tool did not answer — a failed probe changes
+/// nothing.
 enum AgentAccountProbe {
     static let claudeCeiling: TimeInterval = 15
 
@@ -1107,12 +1188,14 @@ enum AgentAccountProbe {
     }
 
     /// A probe's answer: who the tool is signed in as, and — kimi only —
-    /// the site kimi would sign in to (`KimiSite`), asked in the same
-    /// server session: a saved login's site, else the site its installer
-    /// came from, else kimi's default. nil when kimi did not say.
+    /// the site kimi would sign in to (`KimiSite`: how kimi decides it),
+    /// asked in the same server session. nil when kimi did not say.
     struct Answer: Equatable {
         var kind: PlanAccountKind
         var kimiRegion: String? = nil
+        /// The membership's e-mail, as kimi reports it: an account label,
+        /// kept in memory only (`AgentAccountDetails`).
+        var kimiEmail: String? = nil
     }
 
     nonisolated static func run(agentKey: String, binary: String,
@@ -1143,6 +1226,7 @@ enum AgentAccountProbe {
             if case .success(let body) = who,
                let verdict = KimiServerAnswer.userInfoVerdict(body: body) {
                 answer.kind = verdict
+                answer.kimiEmail = KimiMembership.email(userInfoBody: body)
             }
             if case .success(let body) = site {
                 answer.kimiRegion = KimiServerAnswer.region(body: body)
@@ -1171,6 +1255,8 @@ enum AgentAccountProbe {
             let answer = await CodexAppServerCall.run(binary: binary,
                                                       request: CodexUsageProbe.accountRequest)
             return CodexUsageAnswer.accountKind(answer)
+        case "agy":
+            return await AntigravityAccount.probe(binary: binary, scratchDirectory: scratchDirectory)
         default:
             return .unknown
         }
@@ -1314,9 +1400,12 @@ final class CodexAppServerSession: @unchecked Sendable {
 
     /// Spawn and complete the handshake. nil when codex has no
     /// app-server or exited first.
-    nonisolated static func start(binary: String) async -> CodexAppServerSession? {
+    /// `home` names the account folder (`AgentHome.environment`); empty is
+    /// the tool's own.
+    nonisolated static func start(binary: String, home: [String: String] = [:]) async -> CodexAppServerSession? {
         await ShellEnvironment.prepare()
-        let environment = AgentRunner.buildEnvironment()
+        var environment = AgentRunner.buildEnvironment()
+        for (name, value) in home { environment[name] = value }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: binary)
         p.arguments = ["app-server"]
@@ -1588,19 +1677,24 @@ final class AgentGuideActions: ObservableObject {
         let host: String
         let url: URL?
         let userCode: String?
+        /// The tool opens a sign-in page of its own first, served on this
+        /// Mac, which takes the user on to `host` (agy).
+        var viaOwnPage = false
         var id: String { agentKey }
     }
 
     struct Progress: Equatable {
         var phase: Phase
-        /// A tool-derived detail for the row (a version, a host).
+        /// A tool-derived detail for the row: a version, or, while the
+        /// browser notice is up, the host that opens first (nil when it is
+        /// a page of the tool's own, `BrowserStep.viaOwnPage`).
         var detail: String? = nil
     }
 
-    @Published private(set) var progress: [String: Progress] = [:]
+    @Published var progress: [String: Progress] = [:]
     /// The tool's own words after a failure, per agent; cleared by the
     /// next action on that row. Verbatim — never translated.
-    @Published private(set) var failures: [String: String] = [:]
+    @Published var failures: [String: String] = [:]
     /// A browser route paused at the notice sheet.
     @Published private(set) var browserStep: BrowserStep? = nil
     /// The Guide's last structured probe answer per agent — refines
@@ -1608,11 +1702,10 @@ final class AgentGuideActions: ObservableObject {
     @Published private(set) var probed: [String: PlanAccountKind] = [:]
     /// The Install action's own version lookup; the row names it.
     @Published private(set) var latestKnown: [String: CLIVersion] = [:]
-    /// The site kimi would sign in to, as kimi's own local server answers
-    /// it (`/oauth/region`, asked beside `/oauth/userinfo`): a saved
-    /// login's site, else the site its installer came from, else kimi's
-    /// default. The sign-in sheet presets its site question from it; nil
-    /// — kimi did not answer — presets nothing.
+    /// The site kimi would sign in to (`KimiSite`: how kimi decides it),
+    /// as kimi's own local server answers it (`/oauth/region`, asked
+    /// beside `/oauth/userinfo`). The sign-in sheet presets its site
+    /// question from it; nil — kimi did not answer — presets nothing.
     @Published private(set) var kimiRegion: String? = nil
     /// What the kimi row names beside "Signed in": the site a membership
     /// is on ("kimi.com" / "kimi.ai"), or the platform the key kimi runs
@@ -1622,14 +1715,18 @@ final class AgentGuideActions: ObservableObject {
     /// a Kimi Code key is the membership's, and the row says so.
     @Published private(set) var kimiAccountKeyProvider: AgentSignIn.KimiKeyProvider? = nil
 
-    private weak var agents: AgentManager?
-    private weak var config: ConfigManager?
+    private(set) weak var agents: AgentManager?
+    private(set) weak var config: ConfigManager?
     private var claudeChild: InteractiveCLIProcess? = nil
     private var codexSession: CodexAppServerSession? = nil
     private var codexLoginId: String? = nil
     private var kimiSession: KimiWebServerCall.Session? = nil
+    private var agyChild: Process? = nil
     private var pendingContinue: CheckedContinuation<Bool, Never>? = nil
     private var cancelRequested: Set<String> = []
+    /// The account folder a sign-in under way signs in to (`AgentHome`
+    /// index), by agent; absent is the tool's own.
+    var actionHome: [String: Int] = [:]
     private var claudeOutput: [String: String] = [:]
 
     private init() {}
@@ -1660,11 +1757,18 @@ final class AgentGuideActions: ObservableObject {
         let answer = await AgentAccountProbe.answer(agentKey: key, binary: binary,
                                                     scratchDirectory: scratch)
         if progress[key]?.phase == .probing { progress[key] = nil }
+        UsageMonitor.shared.noteAskedForAccount(agentKey: key)
         await record(answer, agentKey: key)
+        await probeHomes(agentKey: key)
     }
 
     private func record(_ answer: AgentAccountProbe.Answer, agentKey key: String) async {
         if key == "kimi", let region = answer.kimiRegion { kimiRegion = region }
+        // A probe that got no answer says nothing about who is signed in.
+        if key == "kimi", answer.kind != .unknown {
+            let email = answer.kind.isPlan ? answer.kimiEmail : nil
+            AgentAccountEmails.shared.note(email: email, for: AgentAccounts.kimiMembershipId)
+        }
         record(verdict: answer.kind, agentKey: key)
         if key == "kimi" { await refreshKimiAccountSite() }
     }
@@ -1773,7 +1877,10 @@ final class AgentGuideActions: ObservableObject {
             failures[key] = nil
             await monitor.refreshLocal()
             monitor.relearnAfterUpdate(agentKey: key)
-            if key == "codex" || key == "claude_code" { await appendRCLineIfNeeded(key: key) }
+            // Kimi's installer writes its own PATH line. Google's writes one
+            // only into a startup file that is already there, and a new Mac
+            // has none, so its line too is added where it is still missing.
+            if ["claude_code", "codex", "agy"].contains(key) { await appendRCLineIfNeeded(key: key) }
         } else if cancelRequested.contains(key) {
             failures[key] = nil
         } else {
@@ -1964,8 +2071,8 @@ final class AgentGuideActions: ObservableObject {
 
     /// One guarded line in the login shell's rc file, only when the
     /// shell's captured PATH lacks `~/.local/bin` and the file does not
-    /// already name it — what both vendors' installers do for their
-    /// own binaries. An empty capture skips the edit.
+    /// already name it — the installer's own line included. An empty
+    /// capture skips the edit.
     private func appendRCLineIfNeeded(key: String) async {
         await ShellEnvironment.prepare()
         let fm = FileManager.default
@@ -2042,14 +2149,19 @@ final class AgentGuideActions: ObservableObject {
     /// passed explicitly every time — a default would sign a kimi.ai
     /// account in on kimi.com. Ignored for the others. `kimiModel` is the
     /// model a kimi key starts on, picked on the sheet.
+    /// `homeIndex` is the account folder to sign in to (`AgentHome`): 1 is
+    /// the tool's own; Claude Code and Codex take another for another
+    /// account (Sign in one more account).
     func signIn(agentKey key: String, method: AgentSignIn.Method,
                 apiKey: String = "", region: String,
-                kimiProviderId: String = "moonshotai", kimiModel: String = "") {
+                kimiProviderId: String = "moonshotai", kimiModel: String = "",
+                homeIndex: Int = 1) {
         // One browser notice at a time: the pending Continue is a
         // single slot, and a second sign-in would strand the first's.
         guard progress[key] == nil, pendingContinue == nil else { return }
         failures[key] = nil
         cancelRequested.remove(key)
+        actionHome[key] = AgentHome.takesFolders(agentKey: key) && homeIndex >= 2 ? homeIndex : nil
         Task {
             await self.performSignIn(agentKey: key, method: method, apiKey: apiKey,
                                      region: region, kimiProviderId: kimiProviderId,
@@ -2070,7 +2182,8 @@ final class AgentGuideActions: ObservableObject {
 
     private func awaitBrowserConfirmation(_ step: BrowserStep) async -> Bool {
         browserStep = step
-        progress[step.agentKey] = Progress(phase: .awaitingBrowserConfirmation, detail: step.host)
+        let host = step.viaOwnPage ? nil : step.host
+        progress[step.agentKey] = Progress(phase: .awaitingBrowserConfirmation, detail: host)
         let confirmed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             pendingContinue = continuation
         }
@@ -2082,9 +2195,12 @@ final class AgentGuideActions: ObservableObject {
                                apiKey: String, region: String, kimiProviderId: String,
                                kimiModel: String) async {
         guard let binary = AgentManager.binaryPath(for: key) else { return }
+        // Another account's folder is made before the tool is started in it.
+        guard prepareActionHome(agentKey: key) else { return }
         progress[key] = Progress(phase: .signingIn)
         defer {
             progress[key] = nil
+            actionHome[key] = nil
             // Only this agent's handles: a codex key login ending while
             // claude's browser flow is still up must not drop the child
             // that flow's Cancel needs.
@@ -2092,6 +2208,7 @@ final class AgentGuideActions: ObservableObject {
             case "claude_code": claudeChild = nil
             case "codex": codexSession = nil; codexLoginId = nil
             case "kimi": kimiSession = nil
+            case "agy": agyChild = nil
             default: break
             }
         }
@@ -2111,15 +2228,35 @@ final class AgentGuideActions: ObservableObject {
             } else {
                 await signInKimiMembership(binary: binary, region: region)
             }
+        case "agy":
+            // agy opens its own sign-in page in the browser itself, served on
+            // this Mac, which goes on to Google's and takes the answer back
+            // there; so the notice comes first and nothing is pasted. Cancel
+            // ends the conversation, and the request with it.
+            let step = BrowserStep(agentKey: key, host: AgentSignIn.antigravityHost,
+                                   url: nil, userCode: nil, viaOwnPage: true)
+            guard await awaitBrowserConfirmation(step) else { break }
+            progress[key] = Progress(phase: .waitingForBrowser, detail: step.host)
+            let scratch = await Task.detached(priority: .utility) { PlanUsageScratch.directory }.value
+            let words = await AntigravityAccount.signIn(
+                binary: binary, methodId: AntigravityAccount.googleMethodId, directory: scratch,
+                ceiling: Self.signInCeiling,
+                onSpawn: { [weak self] process in
+                    self?.agyChild = process
+                    if self?.cancelRequested.contains(key) == true { process.terminate() }
+                })
+            if let words, !cancelRequested.contains(key) { failures[key] = words }
         default:
             break
         }
-        if !cancelRequested.contains(key) {
+        if !cancelRequested.contains(key), actionHome[key] != nil {
+            await recordActionHome(agentKey: key, binary: binary)
+        } else if !cancelRequested.contains(key) {
             await probeAfterAction(agentKey: key, binary: binary)
         }
     }
 
-    private func probeAfterAction(agentKey key: String, binary: String) async {
+    func probeAfterAction(agentKey key: String, binary: String) async {
         let scratch = await Task.detached(priority: .utility) { PlanUsageScratch.directory }.value
         let answer = await AgentAccountProbe.answer(agentKey: key, binary: binary,
                                                     scratchDirectory: scratch)
@@ -2147,7 +2284,7 @@ final class AgentGuideActions: ObservableObject {
                 let child = await InteractiveCLIProcess.spawn(
                     binary: binary,
                     arguments: AgentSignIn.claudeArguments(method: method),
-                    extraEnvironment: ["TERM": "xterm-256color"],
+                    extraEnvironment: ["TERM": "xterm-256color"].merging(self?.actionEnvironment(key) ?? [:]) { $1 },
                     onLine: { line in
                         Task { @MainActor [weak self] in
                             guard let self else { return }
@@ -2202,7 +2339,7 @@ final class AgentGuideActions: ObservableObject {
 
     private func signInCodexChatGPT(binary: String) async {
         let key = "codex"
-        guard let session = await CodexAppServerSession.start(binary: binary) else {
+        guard let session = await CodexAppServerSession.start(binary: binary, home: actionEnvironment(key)) else {
             failures[key] = Self.noAppServer
             return
         }
@@ -2250,7 +2387,7 @@ final class AgentGuideActions: ObservableObject {
 
     private func signInCodexKey(binary: String, apiKey: String) async {
         let key = "codex"
-        guard let session = await CodexAppServerSession.start(binary: binary) else {
+        guard let session = await CodexAppServerSession.start(binary: binary, home: actionEnvironment(key)) else {
             failures[key] = Self.noAppServer
             return
         }
@@ -2328,9 +2465,13 @@ final class AgentGuideActions: ObservableObject {
         await session.shutdown()
     }
 
-    /// `kimi provider catalog add <id> --default-model <the model picked
-    /// on the sheet>` with the key in `KIMI_REGISTRY_API_KEY`: kimi's own
-    /// config writer. The key rides the ENVIRONMENT, which kimi reads when
+    /// `kimi provider catalog add <id> [--default-model <the model picked
+    /// on the sheet>]` with the key in `KIMI_REGISTRY_API_KEY`: kimi's own
+    /// config writer. The flag goes only while kimi has no default model:
+    /// beside an account kimi already runs, the default stays where it is
+    /// (measured: an add without the flag leaves `default_model` alone), and
+    /// the pick is the new account's model when the Account chip moves to
+    /// it (`AgentAccounts.kimiPick`). The key rides the ENVIRONMENT, which kimi reads when
     /// `--api-key` is absent: an argument is readable by every account on
     /// the Mac (`ps`) for as long as the command runs, an environment only
     /// by the user's own. A kimi too old to read it says an API key is
@@ -2347,9 +2488,15 @@ final class AgentGuideActions: ObservableObject {
                                model: String) async {
         let key = "kimi"
         let apiKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let file = KimiSessionScanner.configFile
+        let hasDefault = await Task.detached(priority: .utility) { () -> Bool in
+            guard let text = try? String(contentsOf: file, encoding: .utf8) else { return false }
+            return KimiConfigProviders.defaultModel(configText: text) != nil
+        }.value
+        let defaultFlag = hasDefault ? [] : ["--default-model", model]
+        let add = ["provider", "catalog", "add", providerId] + defaultFlag
         var result = await AgentCLIProbe.run(binary: binary,
-                                             arguments: ["provider", "catalog", "add", providerId,
-                                                         "--default-model", model],
+                                             arguments: add,
                                              ceiling: 120,
                                              outputCap: AgentCLIProbe.outputTailCap,
                                              extraEnvironment: ["KIMI_REGISTRY_API_KEY": apiKey],
@@ -2357,13 +2504,18 @@ final class AgentGuideActions: ObservableObject {
         if result.exitCode != 0,
            result.output.range(of: "api key", options: .caseInsensitive) != nil
             || result.output.contains("--api-key") {
+            let addWithKey = ["provider", "catalog", "add", providerId, "--api-key", apiKey] + defaultFlag
             result = await AgentCLIProbe.run(binary: binary,
-                                             arguments: ["provider", "catalog", "add", providerId,
-                                                         "--api-key", apiKey,
-                                                         "--default-model", model],
+                                             arguments: addWithKey,
                                              ceiling: 120,
                                              outputCap: AgentCLIProbe.outputTailCap,
                                              onSpawn: { _ in })
+        }
+        if result.exitCode == 0, !model.isEmpty {
+            // kimi qualifies a catalog id with its provider in the alias it
+            // writes (`<provider>/<model>`, measured).
+            let account = AgentAccount.id(agentKey: key, provider: providerId)
+            config?.setAgentAccountModel("\(providerId)/\(model)", for: account)
         }
         if result.exitCode != 0 {
             let said = AgentSignIn.scrubbed(result.output, secret: apiKey)
@@ -2375,14 +2527,17 @@ final class AgentGuideActions: ObservableObject {
         }
     }
 
-    /// Cancel a sign-in in flight: the claude child is stopped, codex's
-    /// login cancelled through its own RPC, kimi's through its DELETE.
+    /// Cancel a sign-in in flight: the claude child is stopped, and so is
+    /// agy's — its conversation ends, and the request with it; codex's
+    /// login is cancelled through its own RPC, kimi's through its DELETE.
     func cancelSignIn(agentKey key: String) {
         cancelRequested.insert(key)
         if browserStep?.agentKey == key { cancelBrowser() }
         switch key {
         case "claude_code":
             claudeChild?.terminate()
+        case "agy":
+            agyChild?.terminate()
         case "codex":
             if let session = codexSession, let loginId = codexLoginId {
                 Task {
@@ -2462,6 +2617,18 @@ final class AgentGuideActions: ObservableObject {
                 _ = await session.request(method: "POST", path: "/api/v1/oauth/logout", body: [:])
                 await session.shutdown()
             }
+        case "agy":
+            let scratch = await Task.detached(priority: .utility) { PlanUsageScratch.directory }.value
+            if let words = await AntigravityAccount.signOut(binary: binary, directory: scratch) {
+                failures[key] = words
+            } else {
+                // agy said it is signed out. What it answers when asked
+                // next is believed only while the Mac has a network path
+                // (`AntigravityAccount.believed`): offline, the card would
+                // go on saying "Signed in". An agy still signed in some
+                // other way lists when asked, and that answer stands.
+                record(verdict: .signedOut, agentKey: key)
+            }
         default:
             break
         }
@@ -2504,6 +2671,16 @@ final class AgentGuideActions: ObservableObject {
                     }
                 })
                 tail += result.output
+            case .removeUpdateLeftovers(let directory, let binaryName):
+                for path in AgentUpdateLeftovers.paths(in: directory, binaryName: binaryName) {
+                    do {
+                        try FileManager.default.removeItem(atPath: path)
+                    } catch {
+                        tail += error.localizedDescription + "\n"
+                    }
+                }
+            case .removeChatOnlyPlugin:
+                if !AntigravityChatOnly.remove() { tail += AntigravityChatOnly.pluginFolder.path + "\n" }
             }
         }
         agents?.reloadNow()
@@ -2523,12 +2700,12 @@ final class AgentGuideActions: ObservableObject {
 
     // MARK: Sentences the tool did not say
 
-    private static var noAppServer: String {
+    static var noAppServer: String {
         String(localized: "The tool's app server could not be started.",
                comment: "Agent Guide: codex's app-server did not start or complete its handshake")
     }
 
-    private static func refusal(_ answer: [String: Any]?) -> String {
+    static func refusal(_ answer: [String: Any]?) -> String {
         if let error = answer?["error"] as? [String: Any],
            let message = error["message"] as? String, !message.isEmpty {
             return message

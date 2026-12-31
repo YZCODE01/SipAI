@@ -4,8 +4,9 @@
 // only a page has room for: Claude Code's own account of what is using
 // the limits, Codex's credits, spend cap, resets and token history, and a
 // link to each tool's own usage page. An agent on an API key gets one
-// line and its provider's page. A codex limit reset is used here, through
-// codex's own app-server, after codex's own confirmation.
+// line and its provider's page. The Antigravity CLI's card adds agy's
+// own account of its limits and its credits. A codex limit reset is used
+// here, through codex's own app-server, after codex's own confirmation.
 //
 // Nothing here polls. The figures are asked for when the section appears
 // — unless a reading finished in the last minute, so "Learn more" from a
@@ -20,6 +21,13 @@ struct UsagePane: View {
     @EnvironmentObject var agents: AgentManager
     @ObservedObject private var monitor = UsageMonitor.shared
     @ObservedObject private var updates = AgentCLIUpdateMonitor.shared
+    /// An agent on two or more accounts is shown account by account
+    /// (`UsageAccounts`): its accounts, their labels, and the membership's
+    /// name kimi gave.
+    @ObservedObject private var kimiCatalog = KimiCatalog.shared
+    @ObservedObject private var accountEmails = AgentAccountEmails.shared
+    @ObservedObject private var guideActions = AgentGuideActions.shared
+    @ObservedObject private var homeAccounts = AgentHomeAccounts.shared
     @Environment(\.sipFontScale) private var fontScale
     @Environment(\.sipLineSpacingFactor) private var lineSpacingFactor
 
@@ -28,6 +36,10 @@ struct UsagePane: View {
     /// cloud provider, or a host other than Anthropic's API, has no
     /// Anthropic page), and the provider kimi runs its key on.
     @State private var claude = ClaudeRoute()
+    /// The same for each other account's folder of Claude Code's
+    /// (`AgentHome.index`): the process's environment under that folder's
+    /// own settings, as a turn there runs.
+    @State private var claudeFolderRoutes: [Int: ClaudeRoute] = [:]
     @State private var kimiKeyProviderId: String?
 
     /// What claude's child environment says about where a key is billed.
@@ -39,13 +51,36 @@ struct UsagePane: View {
     private enum Block: Identifiable {
         case plan(PlanUsageCard)
         case apiKey(AgentInfo)
+        /// An agent on two or more accounts: each under its own name, the
+        /// plan's card under the account it is for.
+        case accounts(AgentInfo, PlanUsageCard?, UsageAccounts)
+        /// Claude Code or Codex on two or more accounts, one per folder: each
+        /// under its own name with its own card, or how its key is billed.
+        case folders(AgentInfo, [FolderUsage])
 
         var id: String {
             switch self {
             case .plan(let card): return card.agentKey
             case .apiKey(let agent): return agent.key
+            case .accounts(let agent, _, _): return agent.key
+            case .folders(let agent, _): return agent.key
             }
         }
+
+        var hasCard: Bool {
+            switch self {
+            case .plan: return true
+            case .apiKey: return false
+            case .accounts(_, let card, _): return card != nil
+            case .folders(_, let entries): return entries.contains { $0.card != nil }
+            }
+        }
+    }
+
+    /// One Claude Code or Codex account and its figures (none for a key).
+    struct FolderUsage {
+        let account: AgentAccount
+        let card: PlanUsageCard?
     }
 
     /// One block per listed agent, in registry order: a plan's card, or
@@ -53,6 +88,17 @@ struct UsagePane: View {
     /// none — the window shows none for it either.
     private var blocks: [Block] {
         agents.listedAgents.compactMap { agent in
+            let folders = homeAccounts.signedIn(agent.key)
+            if folders.count > 1 {
+                return .folders(agent, folders.map { account in
+                    FolderUsage(account: account, card: account.kind == .apiKey ? nil
+                                : monitor.cards.first { $0.agentKey == agent.key && $0.home == account.home })
+                })
+            }
+            if monitor.accounts[agent.key] != nil,
+               let layout = AgentAccountDetails.shared.usageAccounts(agentKey: agent.key, config: config) {
+                return .accounts(agent, monitor.cards.first { $0.agentKey == agent.key }, layout)
+            }
             switch monitor.accounts[agent.key] {
             case .plan?:
                 return monitor.cards.first { $0.agentKey == agent.key }.map(Block.plan)
@@ -74,10 +120,7 @@ struct UsagePane: View {
     var body: some View {
         let blocks = self.blocks
         VStack(alignment: .leading, spacing: gap(12)) {
-            intro(showsReading: monitor.refreshing || blocks.contains {
-                if case .plan = $0 { return true }
-                return false
-            })
+            intro(showsReading: monitor.refreshing || blocks.contains(where: \.hasCard))
             if agents.listedAgents.isEmpty {
                 Text("No agent is set up yet. Install and sign in to one in Settings → Agent Initialization.",
                      comment: "Settings → Usage when no agent is listed")
@@ -90,6 +133,8 @@ struct UsagePane: View {
                 switch block {
                 case .plan(let card): planBlock(card)
                 case .apiKey(let agent): apiKeyBlock(agent)
+                case .accounts(let agent, let card, let layout): accountsBlock(agent, card: card, layout: layout)
+                case .folders(let agent, let entries): foldersBlock(agent, entries: entries)
                 }
             }
             Divider().padding(.vertical, 4)
@@ -104,10 +149,15 @@ struct UsagePane: View {
         .onAppear {
             monitor.refreshIfStale()
             monitor.loadCodexHistory(installedCodex: updates.installed["codex"])
+            kimiCatalog.ensureLoaded()
             Task { await readAccountFacts() }
         }
         .onChange(of: monitor.accounts) { _, _ in
             monitor.loadCodexHistory(installedCodex: updates.installed["codex"])
+            Task { await readAccountFacts() }
+        }
+        // Another account's folder signed in or out.
+        .onChange(of: homeAccounts.kinds) { _, _ in
             Task { await readAccountFacts() }
         }
         // A codex version read after the section appeared.
@@ -145,31 +195,43 @@ struct UsagePane: View {
     /// both on one line.
     private func blockTitle(agentKey: String, defaultName: String, detail: String,
                             page: URL?) -> some View {
-        let name = config.agentLabel(for: agentKey, defaultName: defaultName)
+        titleLine(name: config.agentLabel(for: agentKey, defaultName: defaultName),
+                  detail: detail, page: page, agentKey: agentKey, size: 14, weight: .semibold)
+    }
+
+    /// One of an agent's accounts, under the agent's title: the account's
+    /// name, what it is, and its own page.
+    private func accountTitle(name: String, detail: String, page: URL?, agentKey: String) -> some View {
+        titleLine(name: name, detail: detail, page: page, agentKey: agentKey, size: 13, weight: .medium)
+    }
+
+    private func titleLine(name: String, detail: String, page: URL?, agentKey: String,
+                           size: CGFloat, weight: Font.Weight) -> some View {
         let link = page.flatMap { PlanUsagePages.opensSafely($0, agentKey: agentKey) ? $0 : nil }
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                titleWords(name: name, detail: detail)
+                titleWords(name: name, detail: detail, size: size, weight: weight)
                 Spacer(minLength: 12)
                 if let link { pageLink(link, agentKey: agentKey) }
             }
             VStack(alignment: .leading, spacing: gap(4)) {
-                titleWords(name: name, detail: detail)
+                titleWords(name: name, detail: detail, size: size, weight: weight)
                 if let link { pageLink(link, agentKey: agentKey) }
             }
         }
     }
 
-    private func titleWords(name: String, detail: String) -> some View {
+    private func titleWords(name: String, detail: String, size: CGFloat,
+                            weight: Font.Weight) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             Text(verbatim: name)
-                .sipFont(14, weight: .semibold)
+                .sipFont(size, weight: weight)
                 .foregroundColor(SipDesign.textPrimary)
             Text(verbatim: "·")
-                .sipFont(14)
+                .sipFont(size)
                 .foregroundColor(SipDesign.textHint)
             Text(verbatim: detail)
-                .sipFont(14)
+                .sipFont(size)
                 .foregroundColor(SipDesign.textSecondary)
         }
     }
@@ -206,7 +268,62 @@ struct UsagePane: View {
             if card.agentKey == "codex" {
                 codexDetail(card)
             }
+            if card.agentKey == "agy" {
+                antigravityDetail(card)
+            }
         }
+    }
+
+    // MARK: Antigravity CLI
+
+    /// What agy's answer says beyond its rows, in agy's own words: which
+    /// models each group holds, how its limits work, and its credits beside
+    /// its own page for more.
+    @ViewBuilder
+    private func antigravityDetail(_ card: PlanUsageCard) -> some View {
+        if let detail = card.antigravity {
+            VStack(alignment: .leading, spacing: gap(4)) {
+                ForEach(Array(detail.groups.enumerated()), id: \.offset) { _, group in
+                    if let models = group.models {
+                        Text(verbatim: "\(group.name) · \(models)")
+                            .sipFont(12)
+                            .foregroundColor(SipDesign.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let explanation = detail.explanation {
+                    Text(verbatim: explanation)
+                        .sipFont(12)
+                        .foregroundColor(SipDesign.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let credits = detail.remainingCredits {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(verbatim: PlanUsageCardView.creditsText(credits))
+                            .sipFont(12)
+                            .foregroundColor(SipDesign.textSecondary)
+                        if let page = detail.upgradePage,
+                           PlanUsagePages.opensSafely(page, agentKey: card.agentKey) {
+                            upgradeLink(page, agentKey: card.agentKey)
+                        }
+                    }
+                }
+            }
+            .opacity(card.stale ? 0.55 : 1)
+        }
+    }
+
+    /// agy's own link for more credits, under agy's own word for it.
+    private func upgradeLink(_ page: URL, agentKey: String) -> some View {
+        LinkButton(
+            title: String(localized: "Upgrade on \(page.host ?? "")",
+                          comment: "Settings → Usage: the Antigravity CLI's own credits page; placeholder is its site"),
+            size: 12, leavesApp: true) {
+                // Checked again at the click, as every page link here is.
+                if PlanUsagePages.opensSafely(page, agentKey: agentKey) {
+                    NSWorkspace.shared.open(page)
+                }
+            }
     }
 
     // MARK: Codex
@@ -486,6 +603,119 @@ struct UsagePane: View {
         }
     }
 
+    // MARK: Two or more accounts
+
+    /// The agent's title and how many accounts it is on, then each account
+    /// under its own name: the plan's card under the account it is for,
+    /// and for a key what its usage is — nothing is added together.
+    private func accountsBlock(_ agent: AgentInfo, card: PlanUsageCard?,
+                               layout: UsageAccounts) -> some View {
+        VStack(alignment: .leading, spacing: gap(10)) {
+            VStack(alignment: .leading, spacing: gap(6)) {
+                blockTitle(agentKey: agent.key, defaultName: agent.name,
+                           detail: PlanUsageCardView.accountCount(layout.count), page: nil)
+                Text("Each account's usage is its own and is shown under its name. Nothing here is added together.",
+                     comment: "Settings → Usage: under an agent signed in on two or more accounts")
+                    .sipFont(12)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let plan = layout.plan {
+                let detail = card.map(PlanUsageCardView.planLabel(for:)) ?? plan.kind
+                VStack(alignment: .leading, spacing: gap(8)) {
+                    accountTitle(name: plan.name, detail: detail,
+                                 page: accountPage(agent, onPlan: true, region: card?.kimiRegion, keyProvider: nil),
+                                 agentKey: agent.key)
+                    if let card {
+                        PlanUsageCardView(card: card, refreshing: monitor.refreshing, style: .settings)
+                    }
+                }
+            }
+            ForEach(layout.others) { other in
+                let page = accountPage(agent, onPlan: false, region: nil, keyProvider: other.keyProviderId)
+                VStack(alignment: .leading, spacing: gap(6)) {
+                    accountTitle(name: other.name, detail: other.kind, page: page, agentKey: agent.key)
+                    Text(verbatim: other.drawsOnMembership
+                         ? PlanUsageCardView.otherAccountSentence(other)
+                         : Self.apiKeySentence(cloud: false, hasPage: page != nil))
+                        .sipFont(12)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    /// Claude Code's or Codex's accounts, one per folder: the agent's title
+    /// and how many, then each account under its name — its plan's card, or
+    /// how its key is billed. Nothing is added together.
+    private func foldersBlock(_ agent: AgentInfo, entries: [FolderUsage]) -> some View {
+        VStack(alignment: .leading, spacing: gap(10)) {
+            VStack(alignment: .leading, spacing: gap(6)) {
+                blockTitle(agentKey: agent.key, defaultName: agent.name,
+                           detail: PlanUsageCardView.accountCount(entries.count), page: nil)
+                Text("Each account's usage is its own and is shown under its name. Nothing here is added together.",
+                     comment: "Settings → Usage: under an agent signed in on two or more accounts")
+                    .sipFont(12)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(entries, id: \.account.id) { entry in
+                folderEntry(agent, entry)
+            }
+        }
+    }
+
+    private func folderEntry(_ agent: AgentInfo, _ entry: FolderUsage) -> some View {
+        let details = AgentAccountDetails.shared
+        let name = details.label(for: entry.account, number: entry.account.home, config: config)
+        // Where a key is billed, as the single account's line says it: a
+        // cloud provider's console, or no page for a host that is not
+        // Anthropic's API — read for the account's own folder.
+        let route = agent.key == "claude_code" ? claudeRoute(forHome: entry.account.home) : ClaudeRoute()
+        let cloud = entry.card == nil ? route.cloudProvider : nil
+        let page = PlanUsagePages.page(
+            agentKey: agent.key, onPlan: entry.card != nil, claudeCloudProvider: cloud,
+            claudeBaseURL: route.baseURL, kimiRegion: nil, kimiKeyProviderId: nil)
+        let detail = cloud.map(Self.cloudName) ?? details.kindLine(for: entry.account)
+        return VStack(alignment: .leading, spacing: gap(8)) {
+            accountTitle(name: name, detail: detail, page: page, agentKey: agent.key)
+            if let card = entry.card {
+                PlanUsageCardView(card: card, refreshing: monitor.refreshing, style: .settings)
+                if card.agentKey == "claude_code", let text = card.contributing {
+                    ClaudeContributingView(text: text)
+                        .opacity(card.stale ? 0.55 : 1)
+                }
+                // The tool's own folder keeps its resets and history; another
+                // folder shows its account's lines alone — a reset is used, and
+                // the history read, in the tool's own folder.
+                if card.agentKey == "codex", entry.account.home == 1 {
+                    codexDetail(card)
+                } else if card.agentKey == "codex", let detail = card.codex {
+                    accountLines(detail).opacity(card.stale ? 0.55 : 1)
+                }
+            } else {
+                Text(verbatim: Self.apiKeySentence(cloud: cloud != nil, hasPage: page != nil))
+                    .sipFont(12)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Where a Claude Code account's key is billed: the tool's own folder's
+    /// route, or another folder's own.
+    private func claudeRoute(forHome index: Int) -> ClaudeRoute {
+        index <= 1 ? claude : (claudeFolderRoutes[index] ?? ClaudeRoute())
+    }
+
+    /// An account's own usage page: the membership's console on its site,
+    /// a key's on the platform that issued it.
+    private func accountPage(_ agent: AgentInfo, onPlan: Bool, region: String?, keyProvider: String?) -> URL? {
+        PlanUsagePages.page(agentKey: agent.key, onPlan: onPlan, claudeCloudProvider: nil,
+                            kimiRegion: region, kimiKeyProviderId: keyProvider)
+    }
+
     // MARK: An API key
 
     private func apiKeyBlock(_ agent: AgentInfo) -> some View {
@@ -531,19 +761,31 @@ struct UsagePane: View {
     /// The facts the API-key lines need, read off the MainActor.
     private func readAccountFacts() async {
         let kimiFile = KimiSessionScanner.configFile
-        let facts = await Task.detached(priority: .utility) { () -> (ClaudeRoute, String?) in
+        let facts = await Task.detached(priority: .utility) { () -> (ClaudeRoute, String?, [Int: ClaudeRoute]) in
             let env = ClaudeModelCatalog.childEnvironmentFacts()
             let base = (try? String(contentsOf: kimiFile, encoding: .utf8))
                 .flatMap(KimiConfigProviders.keyedBaseURL(configText:))
+            // Another account's folder holds its own settings, whose `env`
+            // block claude applies over the process's.
+            var folders: [Int: ClaudeRoute] = [:]
+            for home in AgentHomes.extra("claude_code") {
+                guard let folder = home.folder() else { continue }
+                let files = ["settings.json", "settings.local.json"].map { folder.appendingPathComponent($0) }
+                let own = ClaudeModelCatalog.childEnvironmentFacts(
+                    environment: ProcessInfo.processInfo.environment,
+                    settingsEnvironment: ClaudeModelCatalog.settingsEnvironment(files: files))
+                folders[home.index] = ClaudeRoute(cloudProvider: own.provider, baseURL: own.baseURL)
+            }
             return (ClaudeRoute(cloudProvider: env.provider, baseURL: env.baseURL),
-                    base.flatMap { AgentSignIn.kimiKeyProvider(forBaseURL: $0)?.id })
+                    base.flatMap { AgentSignIn.kimiKeyProvider(forBaseURL: $0)?.id }, folders)
         }.value
         if claude != facts.0 { claude = facts.0 }
         if kimiKeyProviderId != facts.1 { kimiKeyProviderId = facts.1 }
+        if claudeFolderRoutes != facts.2 { claudeFolderRoutes = facts.2 }
     }
 }
 
-/// Claude Code's "What's contributing to your limits usage?" block: its
+/// Claude Code's "What's contributing to your usage?" block: its
 /// heading and note, then its periods as one table — every word claude's
 /// (`ClaudeContributing`), laid out as the page lays out its other
 /// figures. A block in a shape SipAI does not read is shown as claude

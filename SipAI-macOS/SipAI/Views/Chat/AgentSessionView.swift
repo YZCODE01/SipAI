@@ -277,6 +277,10 @@ struct AgentSessionView: View {
     /// the filesystem runs on every streamed event).
     @State private var historyTruncationNote: String? = nil
     @State private var wideningHistory: Bool = false
+    /// How many more times the read a copied session's page owes its
+    /// transcript may be taken again while it comes early
+    /// (`TranscriptSeam.copyReadCameEarly`). Armed where that read starts.
+    @State private var copyRereadsLeft: Int = 0
 
     /// Set just before handleSessionIdDiscovered flips AppState so the
     /// openAgentSessionId onChange can tell the draft→existing
@@ -287,7 +291,7 @@ struct AgentSessionView: View {
 
     // MARK: - Session mode
 
-    private enum SessionMode: Equatable {
+    enum SessionMode: Equatable {
         case draft(ClaudeSessionDraft)
         case existing(id: String, fileURL: URL, cwd: URL, resolvedSession: AgentSession?)
         case empty
@@ -302,7 +306,7 @@ struct AgentSessionView: View {
         }
     }
 
-    private var mode: SessionMode {
+    var mode: SessionMode {
         if let draft = appState.pendingClaudeSessionDraft {
             return .draft(draft)
         }
@@ -326,7 +330,7 @@ struct AgentSessionView: View {
     /// would freeze the composer's folder control before the user ever
     /// sends. `handleSend` creates it with the folder chosen at that
     /// moment.
-    private var currentRunner: AgentRunner? {
+    var currentRunner: AgentRunner? {
         switch mode {
         case .draft(let d):
             return agents.cachedRunner(forDraft: d)
@@ -540,7 +544,7 @@ struct AgentSessionView: View {
 
     /// Which agent owns the open session — including a draft, which is
     /// born from whichever sidebar section's New-session row started it.
-    private var sessionAgentKey: String {
+    var sessionAgentKey: String {
         switch mode {
         case .existing(_, _, _, let resolved):
             return resolved?.agentKey ?? "claude_code"
@@ -733,6 +737,14 @@ struct AgentSessionView: View {
             // the session it leaves behind asks as the user's own pick
             // says.
             restoreNonStopPick()
+            // A copied session whose conversation is not on the page yet —
+            // its first turn failed before the page could read it — is read
+            // as its next turn starts, and when a turn of it ends well.
+            if let runner = currentRunner, case .existing(_, let url, _, _) = mode,
+               runner.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) {
+                copyRereadsLeft = TranscriptSeam.copyRereads
+                startHistoryLoad(url: url, viaSpinner: false)
+            }
         }
         .onChange(of: currentRunner?.sessionId) { _, newSessionId in
             // When a draft's runner discovers a session_id, flip AppState
@@ -876,7 +888,7 @@ struct AgentSessionView: View {
         guard (launchOptions.model ?? "") == resolved.alias,
               launchOptions.modelFullId != resolved.fullId else { return }
         // A mirror of recorded state, not a pick: written to the state
-        // alone, which saves nothing (only `userPicks` saves).
+        // alone, which saves nothing (only `saveUserPick` saves one).
         launchOptions.modelFullId = resolved.fullId
     }
 
@@ -937,9 +949,9 @@ struct AgentSessionView: View {
         // may have switched any of them.
         guard case .existing(_, let url, _, _) = mode else { return }
         // Per agent, like every other read keyed on a session's
-        // owner: the three scanners decode different schemas, and
+        // owner: each agent's scanner decodes its own schema, and
         // claude's would quietly answer 0 on a codex rollout — the
-        // tailer this publisher rides watches all three.
+        // tailer this publisher rides watches every agent's.
         if sessionAgentKey == "codex" {
             let info = CodexSessionScanner.lastContextInfo(of: url)
             if info.tokens > 0 { liveContextTokens = info.tokens }
@@ -962,6 +974,13 @@ struct AgentSessionView: View {
                     liveContextWindow = w
                 }
             }
+        } else if sessionAgentKey == "agy" {
+            // agy's own count, as its transcript records each request's.
+            let usage = AntigravitySessionScanner.lastContextUsage(of: url)
+            if usage.tokens > 0 { liveContextTokens = usage.tokens }
+            if let model = usage.model, !model.isEmpty {
+                liveContextModel = model
+            }
         } else if sessionAgentKey == "claude_code" {
             let usage = AgentSessionScanner.lastContextTokens(of: url)
             if usage.tokens > 0 { liveContextTokens = usage.tokens }
@@ -973,9 +992,10 @@ struct AgentSessionView: View {
         // terminal just finished — we have no live clock for it, so
         // the transcript is the only source, in each agent's own
         // figures (codex `duration_ms`, kimi `durationMs`). OFF-MAIN,
-        // unlike the token read above it: this scan can escalate to a
-        // 4 MB read, and doing that on the main actor at every external
-        // turn boundary is a visible stall on a big session.
+        // unlike the token read above it: claude's reader walks back to
+        // the message that opened the turn, megabytes on a long one, and
+        // doing that on the main actor at every external turn boundary is
+        // a visible stall on a big session.
         let agent = sessionAgentKey
         Task.detached(priority: .utility) {
             let took: Double
@@ -1172,7 +1192,9 @@ struct AgentSessionView: View {
     /// The window the composer's percentage is drawn over — the
     /// SELECTED model's, falling back to the model that produced the
     /// number, and nil when neither is known (the chip then states the
-    /// count and says the window is unknown).
+    /// count and says the window is unknown). For claude it is the window
+    /// claude stated it works within, the one it compacts at, wherever
+    /// claude has stated one for the model.
     ///
     /// The rule itself lives in `ContextWindowResolver` so all three
     /// agents share one; this only supplies the lookups, which are
@@ -1186,13 +1208,19 @@ struct AgentSessionView: View {
         // through the id the session last ran under, which is
         // display-only (`modelFullId`, the hover).
         let picked = launchOptions.model ?? ""
+        // While claude's own switch of the session holds
+        // (`ClaudeModelSwitch`), the next send runs the model claude
+        // switched to, whatever the pick names.
+        let switchedModel = sessionAgentKey == "claude_code"
+            ? config.agentSessionModelSwitch(for: transcriptKey, holdingFor: launchOptions.model)?.to : nil
         return ContextWindowResolver.resolve(
             agentKey: sessionAgentKey,
             selectedAlias: launchOptions.model,
-            selectedFullId: ClaudeModelDisplay.isFullId(picked) ? picked : nil,
+            selectedFullId: switchedModel ?? (ClaudeModelDisplay.isFullId(picked) ? picked : nil),
             numeratorModel: numeratorModel,
             recordedWindow: displayContextWindow ?? 0,
             aliasToId: { config.resolvedModelId(forAlias: $0) },
+            compactionWindow: { config.agentModelAutoCompactWindow(forModelId: $0)?.window },
             binaryWindow: { id in
                 guard let binary = AgentManager.binaryPath(for: "claude_code")
                 else { return nil }
@@ -1209,7 +1237,12 @@ struct AgentSessionView: View {
                         : codexCatalog.defaultModel(forFolder: composerFolder.path))
                     : sessionAgentKey == "kimi"
                         ? KimiCatalog.shared.maxContextSize(forModel: selection)
-                        : nil
+                        : sessionAgentKey == "agy"
+                            // The window agy stated for the model the next
+                            // turn runs: the pick, else agy's default.
+                            ? AntigravityCatalog.shared.state.model(forPick: selection)
+                                .flatMap { AntigravityCatalog.shared.state.windows[$0] }
+                            : nil
             })
     }
 
@@ -1368,6 +1401,17 @@ struct AgentSessionView: View {
                 stagedAttachments = []
                 attachmentNotice = nil
                 if let unsent { useUpNewSessionSkills(unsent) }
+            },
+            modelSwitch: sessionAgentKey == "claude_code"
+                ? config.agentSessionModelSwitch(for: transcriptKey, holdingFor: launchOptions.model) : nil,
+            onModelPicked: { picked in
+                if let id = transcriptKey { config.endAgentSessionModelSwitch(for: id, picked: picked) }
+            },
+            accountHome: pageHomeIndex,
+            accountHomeEditable: isDraftBeforeFirstSend,
+            onAccountHomePicked: { index in
+                appState.pendingClaudeSessionDraft?.homeIndex = index
+                config.setAgentDraftAccountHome(index, for: sessionAgentKey)
             }
         )
         .padding(.horizontal, 60)
@@ -1484,7 +1528,16 @@ struct AgentSessionView: View {
             rewindSupport: rewindSupport,
             onCancelEdit: cancelMessageEdit,
             onModeAdopted: adoptSessionMode(_:),
-            onImplementPlan: implementProposedPlan
+            onImplementPlan: implementProposedPlan,
+            onContinueInCopy: {
+                guard case .existing(let sourceId, _, let cwd, _) = mode,
+                      let offer = runner.accountSwitchOffer else { return }
+                let source = ClaudeSessionCopy.Source(
+                    sessionId: sourceId, cwd: cwd, customGroup: branchCustomGroup,
+                    skillPicks: skillPicks, homeIndex: pageHomeIndex, chips: launchOptions)
+                ClaudeSessionCopy.start(offer, of: source, from: runner,
+                                        appState: appState, agents: agents)
+            }
         )
         // New structural identity per session: session switches
         // otherwise reuse the view (same type, same position), so
@@ -1573,10 +1626,11 @@ struct AgentSessionView: View {
         } else {
             capBit = false
         }
-        // A codex branch is read in two bounded halves — the inherited
-        // prefix out of its parent, then its own file — each held to
-        // the budget on its own. Judged on the SUM, two halves that
-        // both fit would offer a "Show earlier" that reveals nothing;
+        // A codex or Antigravity CLI branch is read in two bounded halves
+        // — the inherited prefix out of its parent, then its own file —
+        // each held to the budget on its own. Judged on the SUM, two
+        // halves that both fit would offer a "Show earlier" that reveals
+        // nothing;
         // judged on the own file alone, a long inherited prefix bounded
         // by the read would pass for the whole conversation.
         let budget = UInt64(historyLoadedBudget)
@@ -1645,6 +1699,7 @@ struct AgentSessionView: View {
         let withThoughts = allThoughts || !chatOnlyTurns.isEmpty
         let wordlessFailure = AgentAskingMode.wordlessFailureMessage(agentName: sessionAgentName)
         let turnAtRead = currentRunner?.status.runningSince
+        let agyInherited = agentKey == "agy" ? agyInheritance : []
         Task {
             let (items, reachedStart) = await Task.detached(priority: .userInitiated) {
                 () -> ([AgentSessionHistoryItem], Bool?) in
@@ -1659,6 +1714,10 @@ struct AgentSessionView: View {
                     read = KimiSessionScanner.readHistory(
                         of: url, maxTurns: .max, byteBudget: budget,
                         includeThinking: withThoughts, wordlessFailure: wordlessFailure)
+                case "agy":
+                    read = AntigravitySessionScanner.readHistory(
+                        of: url, maxTurns: .max, byteBudget: budget,
+                        includeThinking: withThoughts, inherited: agyInherited)
                 case "claude_code":
                     let reading = AgentSessionScanner.readHistoryReaching(
                         of: url, maxTurns: .max, byteBudget: budget,
@@ -1926,12 +1985,12 @@ struct AgentSessionView: View {
 
     private static func skillMark(_ item: AgentSessionHistoryItem) -> SkillTranscriptMark? {
         switch item.kind {
-        case .userText(let text) where !item.isSystemNotice:
-            return .user(text: text, loadedSkills: item.loadedSkills)
+        case .userText(let text) where !item.isSystemNotice && !item.shellCommand:
+            return .user(text: text, loadedSkills: item.loadedSkills, opensSession: item.opensSession)
         case .toolUse(_, let name, let input):
             return .tool(name: name, input: input)
         case .compaction:
-            return .compaction(keepsUserLoads: item.compactionKeepsUserMessages)
+            return .compaction(keeping: item.keptUserMessages)
         default:
             return nil
         }
@@ -1939,12 +1998,12 @@ struct AgentSessionView: View {
 
     private static func skillMark(_ event: StreamEvent) -> SkillTranscriptMark? {
         switch event.kind {
-        case .userMessage(let text) where !event.isSystemNotice:
-            return .user(text: text, loadedSkills: event.loadedSkills)
+        case .userMessage(let text) where !event.isSystemNotice && !event.shellCommand:
+            return .user(text: text, loadedSkills: event.loadedSkills, opensSession: event.opensSession)
         case .toolUse(_, let name, let input):
             return .tool(name: name, input: input)
         case .compaction:
-            return .compaction(keepsUserLoads: event.compactionKeepsUserMessages)
+            return .compaction(keeping: event.keptUserMessages)
         case .assistantText, .thinking, .toolResult, .result:
             // The agent answered: what was sent before this reached it.
             return .answered
@@ -1992,8 +2051,8 @@ struct AgentSessionView: View {
     }
 
     /// The chosen skills one send loads: those the conversation does not
-    /// hold, loadable here — none in Chat only, and none with a claude
-    /// or kimi message that opens on a command of its own (the chosen
+    /// hold, loadable here — none in Chat only, and none with a claude,
+    /// kimi or agy message that opens on a command of its own (the chosen
     /// ones wait for the next message).
     /// A command, by the one rule that tells one from a pasted path
     /// (`AgentSlashCommands.leadingCommand`): `/Users/me/notes.md` is
@@ -2004,9 +2063,11 @@ struct AgentSessionView: View {
         let picks = skillPicks
         guard !picks.isEmpty else { return [] }
         // A message that opens on a command of its own: claude takes one
-        // leading command, kimi's front end one leading `/skill:` — the
-        // chosen ones wait for the next message.
-        if sessionAgentKey == SkillAgent.claude || sessionAgentKey == SkillAgent.kimi,
+        // leading command, kimi's front end one leading `/skill:`, agy's
+        // the run of `/name`s it opens on — the chosen ones wait for the
+        // next message.
+        if sessionAgentKey == SkillAgent.claude || sessionAgentKey == SkillAgent.kimi
+            || sessionAgentKey == SkillAgent.antigravity,
            AgentSlashCommands.leadingCommand(in: text) != nil { return [] }
         // A claude known to be older than the one the batch was measured
         // on is sent none — also before the folder's skills are read,
@@ -2023,8 +2084,12 @@ struct AgentSessionView: View {
                 codexSend: AskingModeGate.subfolderSkillSend(
                     agentKey: sessionAgentKey, mode: options.permissionMode,
                     chatOnly: options.chatOnly))
-        return SkillPickReport.triggers(picks: picks, choices: choices, evidence: evidence,
-                                        sendsUnread: sessionAgentKey == SkillAgent.claude,
+        // Claude and agy take a skill by its bare name — agy's front end
+        // says before the message goes whether it offers it
+        // (`AntigravityAcpTurn.skillPrompt`) — so a pick goes before the
+        // folder's skills are read.
+        let byName = sessionAgentKey == SkillAgent.claude || sessionAgentKey == SkillAgent.antigravity
+        return SkillPickReport.triggers(picks: picks, choices: choices, evidence: evidence, sendsUnread: byName,
                                         onePerMessage: SkillAgent.oneSkillPerMessage(sessionAgentKey))
     }
 
@@ -2043,6 +2108,31 @@ struct AgentSessionView: View {
         if sessionAgentKey == "codex" {
             options.codexServiceTierOverride = CodexCatalog.shared
                 .serviceTierOverride(for: options, folder: composerFolder.path)
+        }
+        // Claude switched the session's model by itself after a refusal
+        // (`ClaudeModelSwitch`): while the user has picked no model since,
+        // the send leaves the model to claude, as its terminal does; after a
+        // pick of Default, it names the default claude is configured with.
+        if sessionAgentKey == "claude_code", let id = transcriptKey,
+           let change = config.agentSessionModelSwitch(for: id) {
+            if change.holds(forPick: options.model) {
+                options.claudeFollowsModelSwitch = true
+                // The speed is the model's that runs, not the pick's: asked
+                // for on a model without it, the message can end on an error.
+                if ClaudeCapabilities.shared.fastModeSupported(forModelId: change.to) == false {
+                    options.fastMode = false
+                }
+            } else if change.released, (options.model ?? "").isEmpty {
+                let configured = ClaudeModelCatalog.configuredDefaultModel(cwd: composerFolder)
+                options.claudeDefaultModel = configured ?? "default"
+            }
+        }
+        // Fast mode is asked for on the model that runs: a Default or a
+        // family's word can run one that no longer has it, where the chip's
+        // own word says nothing of it.
+        if sessionAgentKey == "claude_code", options.fastMode {
+            let configured = ClaudeModelCatalog.configuredDefaultModel(cwd: composerFolder)
+            options = config.claudeSendOptions(options, configuredDefault: configured)
         }
         return options
     }
@@ -2205,6 +2295,11 @@ struct AgentSessionView: View {
                 inputDraft = ""
                 stashComposerDraft()
                 reviewPickerOpen = true
+            case .persistent(let left):
+                let old = launchOptions
+                (launchOptions, inputDraft) = (left, "")
+                saveUserPick(left, replacing: old, forNewSessions: false)
+                stashComposerDraft()
             }
             return
         }
@@ -2365,11 +2460,19 @@ struct AgentSessionView: View {
     /// same rule.
     private var typedCodexCommand: CodexCommand? {
         guard sessionAgentKey == "codex", stagedAttachments.isEmpty,
-              AskingModeGate.frontEnd(agentKey: sessionAgentKey) == .offered,
-              let command = CodexCommand.parse(inputDraft) else { return nil }
+              AskingModeGate.frontEnd(agentKey: sessionAgentKey) == .offered else { return nil }
+        // `/persistent` moves the chips, and nothing is sent (`CodexPersistent.typed`).
+        let model = launchOptions.model.flatMap { $0.isEmpty ? nil : $0 }
+            ?? codexCatalog.defaultModel(forFolder: composerFolder.path)
+        let levels = codexCatalog.effortLevels(forModel: model)
+        if let left = CodexPersistent.typed(inputDraft, options: launchOptions, levels: levels) {
+            return .persistent(left)
+        }
+        guard let command = CodexCommand.parse(inputDraft) else { return nil }
         switch command {
         case .compact: return isDraftBeforeFirstSend ? nil : .compact
         case .review: return chatOnlyInForce ? nil : .review
+        case .persistent: return nil
         }
     }
 
@@ -2458,16 +2561,23 @@ struct AgentSessionView: View {
     /// conversation ends.
     ///
     /// Every agent, under one rule. Each has its own writer
-    /// (`AgentSessionFork`, `CodexSessionFork`, `KimiSessionFork`) and
-    /// `createSessionBranch` dispatches on the AGENT, never on a probe
-    /// at click time. `externalInProgress` is fed by the tailer for all
-    /// three — for a session this app has a runner for — so the pencil
-    /// goes down through a turn another process is running, where a
-    /// kimi cut would land above the live tail and codex refuses to
-    /// fork through a turn that is still running.
+    /// (`AgentSessionFork`, `CodexSessionFork`, `KimiSessionFork`,
+    /// `AntigravitySessionFork`) and `createSessionBranch` dispatches on
+    /// the AGENT, never on a probe at click time. `externalInProgress` is
+    /// fed by the tailer for all four — for a session this app has a
+    /// runner for — so the pencil goes down through a turn another
+    /// process is running, where a kimi cut would land above the live
+    /// tail and codex refuses to fork through a turn that is still
+    /// running. The Antigravity CLI is asked its version too
+    /// (`AntigravitySessionFork.versionAllows`): one that does not read
+    /// the step a fork names forks the whole conversation.
     private var canBranch: Bool {
         guard case .existing = mode, agentIsListed,
-              AgentSessionFork.hasWriter(agentKey: sessionAgentKey) else { return false }
+              AgentSessionFork.hasWriter(agentKey: sessionAgentKey),
+              AntigravitySessionFork.versionAllows(
+                agentKey: sessionAgentKey,
+                agyVersion: AgentCLIUpdateMonitor.shared.installed["agy"]?.text)
+        else { return false }
         guard let runner = currentRunner else { return false }
         return !runner.status.isRunning && !runner.externalInProgress
     }
@@ -2511,12 +2621,13 @@ struct AgentSessionView: View {
     ///
     /// `recordUuid` is the row's handle into the transcript, in the
     /// writer's own vocabulary (claude record uuid, codex turn id, kimi
-    /// message id). History rows carry it; LIVE rows (a message sent
-    /// this run, still only in the runner's event buffer) don't, and
-    /// are resolved by matching their text against the transcript —
-    /// the same identification `TranscriptSeam.cut` already makes.
+    /// message id, the Antigravity CLI's step). History rows carry it;
+    /// LIVE rows (a message sent this run, still only in the runner's
+    /// event buffer) don't, and are resolved by matching their text
+    /// against the transcript — the same identification
+    /// `TranscriptSeam.cut` already makes.
     ///
-    /// Three writers, ONE tail: whichever agent forked, the lineage,
+    /// Four writers, ONE tail: whichever agent forked, the lineage,
     /// the name, the launch options, the runner (BEFORE routing, with
     /// the cwd and the agent handed in), the route and the send happen
     /// in the same order, written once.
@@ -2565,6 +2676,12 @@ struct AgentSessionView: View {
                                                   originalText: originalText,
                                                   attachedFiles: attachedFiles,
                                                   skippingNewer: skippingNewer)
+                case "agy":
+                    forked = try await forkAntigravity(sessionId: sourceId, transcript: url,
+                                                       cwd: cwd, recordUuid: recordUuid,
+                                                       originalText: originalText,
+                                                       attachedFiles: attachedFiles,
+                                                       skippingNewer: skippingNewer)
                 default:
                     throw AgentSessionFork.ForkError.agentNotSupported
                 }
@@ -2584,7 +2701,12 @@ struct AgentSessionView: View {
                 config.setAgentSessionBranch(source: sourceId,
                                              recordUuid: forked.cut,
                                              for: newId)
-                config.copyAgentChatOnlyTurns(from: sourceId, to: newId)
+                // The Antigravity CLI's handles are step numbers, which a
+                // branch's own steps take up again from the cut on.
+                config.copyAgentChatOnlyTurns(from: sourceId, to: newId) { turns in
+                    agentKey == "agy"
+                        ? AntigravitySessionFork.inheritedChatOnlyTurns(turns, cutBefore: forked.cut) : turns
+                }
                 config.copyAgentSessionSkillPicks(from: sourceId, to: newId)
                 // What the branch's own history holds is what lies above
                 // the cut: read now, while the parent's rows are on screen.
@@ -2706,6 +2828,13 @@ struct AgentSessionView: View {
         let chips: AgentLaunchOptions = {
             var options = sendOptions
             options.skillTriggers = skillTriggers(for: text, options: options, evidence: evidence)
+            // While claude's own switch of the session holds, the edit names
+            // the model claude switched to: its resume at an earlier entry
+            // runs the model the conversation ran there, and the chip would
+            // go on naming one claude no longer runs.
+            if options.claudeFollowsModelSwitch {
+                options.claudeSwitchedModel = config.agentSessionModelSwitch(for: sessionId)?.to
+            }
             return options
         }()
         // Read while the row is still the one being edited: a live message
@@ -2817,8 +2946,10 @@ struct AgentSessionView: View {
                                                    attachedFiles: attachedFiles,
                                                    skippingNewer: skippingNewer)
         }.value
-        switch await AgentSessionRewind.revertCodex(threadId: threadId, beforeTurnId: cut,
-                                                    binary: binary) {
+        let home = AgentHome(agentKey: "codex", index: AgentHome.index(ofPath: url.path, agentKey: "codex"))
+        let outcome = await AgentSessionRewind.revertCodex(
+            threadId: threadId, beforeTurnId: cut, binary: binary, home: home.environment())
+        switch outcome {
         case .reverted(let file): return file
         case .refused(let words): throw AgentSessionRewind.RewindError.refused(words)
         case .unsupported, .unavailable: throw AgentSessionFork.ForkError.agentUnavailable
@@ -2977,6 +3108,10 @@ struct AgentSessionView: View {
         // The parent's chosen skills, all of which load again: the new
         // session holds nothing yet.
         draft.skillPicks = skillPicks
+        // The parent's account (`AgentHome`): the new session starts where
+        // its parent runs, never on the account the agent's new sessions
+        // were last started on.
+        draft.homeIndex = pageHomeIndex
         // The chips its first message goes out with are the new session's
         // own from now (`sentOptions`), as after any first send: the page
         // the draft opens on seeds from them, and the switch to the
@@ -2984,6 +3119,10 @@ struct AgentSessionView: View {
         // latest choices, and the switch saves those over the parent's.
         draft.sentOptions = launchOptions
         var sending = sendOptions
+        // A model switch claude made is the parent session's
+        // (`ClaudeModelSwitch`): a new session names its own pick.
+        sending.claudeFollowsModelSwitch = false
+        sending.claudeDefaultModel = nil
         // A codex session keeps its saved speed (`CodexKeptSpeed`), which
         // its chips show: the new session is born at that speed too, as a
         // branch made at a later message is forked at it.
@@ -3105,7 +3244,7 @@ struct AgentSessionView: View {
             customGroups: config.agentCustomGroups(for: agent),
             assignments: config.agentSessionGroupAssignments,
             setup: { config.agentSessionLaunchOptions(for: $0) })
-        var options = start?.options ?? config.agentLaunchOptions(for: agent)
+        var options = start?.options.forNewSession ?? config.agentLaunchOptions(for: agent)
         // The id that session last ran under names ITS model; the chip's
         // hover would read it as this new session's "last ran as".
         options.modelFullId = nil
@@ -3159,6 +3298,10 @@ struct AgentSessionView: View {
         switch sessionAgentKey {
         case "kimi":
             return ModelOffer(efforts: KimiCatalog.shared.effortLevels(forModel: model),
+                              fastMode: false)
+        case "agy":
+            // nil while agy has not said which levels the model takes.
+            return ModelOffer(efforts: AntigravityCatalog.shared.state.levels(forPick: model)?.map(\.value),
                               fastMode: false)
         case "codex":
             let codex = CodexCatalog.shared
@@ -3293,13 +3436,21 @@ struct AgentSessionView: View {
         if let runner = currentRunner, runner.status.isRunning {
             options.nonStop = runner.nonStop
         }
+        // Chat only never runs Codex's Persistent effort (`CodexPersistent`):
+        // chips that arrive holding both — saved together, or mixed from a
+        // kept chip and a starting one — read as a pick of Chat only leaves
+        // them.
+        if sessionAgentKey == "codex", options.chatOnly, options.effort == CodexPersistent.effort {
+            ChatOnlyMode.select(ChatOnlyMode.rowValue, into: &options)
+        }
         guard options != launchOptions else { return }
         launchOptions = options
     }
 
-    /// The composer's chips write through this binding — the only place a
-    /// change of mode, model, effort or switch is the user's own pick,
-    /// and so the only one that saves it.
+    /// The composer's chips write through this binding: a change of mode,
+    /// model, effort or switch made here is the user's own pick, and is
+    /// saved here (Codex's `/persistent`, the one pick that is typed, is
+    /// saved where it is typed).
     ///
     /// Telling the user's picks from SipAI's own updates AFTER the fact
     /// cannot be done: an `onChange` on `launchOptions` sees both, and a
@@ -3320,9 +3471,11 @@ struct AgentSessionView: View {
             })
     }
 
-    /// Save a pick the user made on the chips, and let the turn in flight
-    /// know what it needs to.
-    private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions) {
+    /// Save a pick the user made, and let the turn in flight know what it
+    /// needs to. Codex's `/persistent` is the session's alone
+    /// (`forNewSessions` false), as in Codex's terminal.
+    private func saveUserPick(_ new: AgentLaunchOptions, replacing old: AgentLaunchOptions,
+                              forNewSessions: Bool = true) {
         // What is saved is the user's own pick: with a turn running,
         // the Non-stop switch shows THAT turn's setting, which is the
         // pick only when this edit flipped it (`ownPick`).
@@ -3331,7 +3484,7 @@ struct AgentSessionView: View {
         // vocabulary — "bypassPermissions" is meaningless to codex
         // and "workspace-write" to claude — so one sticky slot
         // would hand each agent the other's last choice.
-        config.setAgentLaunchOptions(picked, for: sessionAgentKey)
+        if forNewSessions { config.setAgentLaunchOptions(picked.forNewSession, for: sessionAgentKey) }
         if case .existing(let id, _, _, _) = mode {
             config.setAgentSessionLaunchOptions(picked, for: id)
         }
@@ -3343,7 +3496,7 @@ struct AgentSessionView: View {
         }
         // A codex chip moved to Plan: the mode it left is the one the
         // session was in before it planned — what "Implement this
-        // plan?" may offer Full Access on.
+        // plan?" may offer Full Access on, and starts Ask for approval on.
         if new.permissionMode == AgentAskingMode.codexPlan,
            old.permissionMode != AgentAskingMode.codexPlan {
             currentRunner?.noteCodexChipLeftForPlan(
@@ -3575,6 +3728,13 @@ struct AgentSessionView: View {
                                            turnRunning: runner.status.isRunning,
                                            liveRows: runner.events.count) {
             isLoading = false
+            // The one flip whose file holds what the buffer lacks: a
+            // session claude copied from another opens with the copied
+            // conversation. It is read in beside the live rows, which stay.
+            if runner.owesCopiedTurnsRead(historyOnScreen: false) {
+                copyRereadsLeft = TranscriptSeam.copyRereads
+                startHistoryLoad(url: url, viaSpinner: false)
+            }
             return
         }
         expandedToolResults = []
@@ -3673,6 +3833,9 @@ struct AgentSessionView: View {
     /// and pull to the new end via `repositionNonce`).
     private func startHistoryLoad(url: URL, viaSpinner: Bool) {
         let agentKey = sessionAgentKey
+        // Whether this read is one a copied session's page owes its
+        // transcript (`TranscriptSeam.copyOwesRead`), asked before it starts.
+        let copyOwed = currentRunner?.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) ?? false
         // Read on the MainActor, before the detached read: the readers
         // keep every thought while compact view is on, and otherwise only
         // for a session that has Chat only turns, where `keepingThoughts`
@@ -3688,6 +3851,9 @@ struct AgentSessionView: View {
         // cache look stale next open — a refresh, never a miss.
         let stat = Self.fileStat(url)
         let turnAtRead = currentRunner?.status.runningSince
+        // An Antigravity CLI branch: what it inherits is in its parents'
+        // transcripts, not its own.
+        let agyInherited = agentKey == "agy" ? agyInheritance : []
         Task {
             let ownSize = stat?.size ?? 0
             let loaded = await Task.detached(priority: .userInitiated)
@@ -3697,12 +3863,11 @@ struct AgentSessionView: View {
                      inheritedBytes: UInt64, lastCallSpeed: String?,
                      reachedStart: Bool?) in
                 if agentKey == "codex" {
-                    // No turn duration: codex reports no wall-clock time
-                    // anywhere, in the stream or the rollout. The context
-                    // footprint IS on record though — one `token_count`
-                    // per API call — and a hardcoded 0 here would keep
-                    // the composer's context chip from ever appearing on
-                    // a codex session (the chip hides itself at 0).
+                    // Codex records each turn's length (`duration_ms`) and
+                    // its context footprint (one `token_count` per API
+                    // call). A hardcoded 0 for either would keep its chip
+                    // from ever appearing on a reopened codex session:
+                    // the clock and the context chip both hide at 0.
                     let items = Self.keepingThoughts(
                         CodexSessionScanner.readHistory(of: url,
                                                         includeThinking: withThoughts),
@@ -3714,7 +3879,8 @@ struct AgentSessionView: View {
                     // partiality verdict has to count.
                     let extent = CodexSessionScanner.historyExtent(of: url)
                     let inherited = extent > ownSize ? extent - ownSize : 0
-                    return (items, info.tokens, info.window, nil, 0, [], inherited, nil, nil)
+                    let turnLength = CodexSessionScanner.latestTurn(of: url)?.seconds ?? 0
+                    return (items, info.tokens, info.window, nil, turnLength, [], inherited, nil, nil)
                 }
                 if agentKey == "kimi" {
                     // No derived "Interrupted" marker: the two liveness
@@ -3725,11 +3891,12 @@ struct AgentSessionView: View {
                     // that did arrive.
                     //
                     // The context total IS on record, one
-                    // `usage.record` per turn. A hardcoded 0 here would
-                    // be the same defect the codex branch above
-                    // documents: the chip hides itself at 0, so a
-                    // wrong 0 is indistinguishable from a fresh session
-                    // and nothing says why.
+                    // `usage.record` per turn, and so is each turn's
+                    // length (`durationMs`). A hardcoded 0 for either
+                    // would be the same defect the codex branch above
+                    // documents: each chip hides itself at 0, so a wrong
+                    // 0 is indistinguishable from a fresh session and
+                    // nothing says why.
                     let items = Self.keepingThoughts(
                         KimiSessionScanner.readHistory(of: url,
                                                        includeThinking: withThoughts,
@@ -3741,7 +3908,25 @@ struct AgentSessionView: View {
                     // the catalog holding it is MainActor state, so
                     // the join happens after this task lands.
                     let usage = KimiSessionScanner.lastContextUsage(of: url)
-                    return (items, usage.tokens, 0, usage.model, 0, [], 0, nil, nil)
+                    let turnLength = KimiSessionScanner.latestTurn(of: url)?.seconds ?? 0
+                    return (items, usage.tokens, 0, usage.model, turnLength, [], 0, nil, nil)
+                }
+                if agentKey == "agy" {
+                    // No turn duration and no window: agy records neither
+                    // in the transcript — the window joins after this task
+                    // lands, from what agy stated in a turn. The context
+                    // footprint it does.
+                    let items = Self.keepingThoughts(
+                        AntigravitySessionScanner.readHistory(
+                            of: url, includeThinking: withThoughts, inherited: agyInherited),
+                        all: allThoughts, in: chatOnlyTurns)
+                    Self.prewarmMarkdown(items)
+                    let usage = AntigravitySessionScanner.lastContextUsage(of: url)
+                    // A branch's history reaches into the conversations it
+                    // came from; what it covers there is what the partiality
+                    // verdict has to count, as for a codex branch.
+                    let inherited = AntigravitySessionScanner.inheritedExtent(agyInherited)
+                    return (items, usage.tokens, 0, usage.model, 0, [], inherited, nil, nil)
                 }
                 // A transcript no reader is named for is read by none: an
                 // empty page, never another agent's reader on its file.
@@ -3811,6 +3996,29 @@ struct AgentSessionView: View {
                 startHistoryLoad(url: url, viaSpinner: viaSpinner)
                 return
             }
+            // A copied session's transcript is on disk before claude has
+            // written the copied turns into it. A read owed to a copy that
+            // came that early is taken again a moment later, with the live
+            // rows left on the page meanwhile; one whose turn failed while
+            // it was read is dropped, since that turn's error row is the
+            // buffer's alone.
+            if copyOwed, let runner = currentRunner {
+                guard runner.owesCopiedTurnsRead(historyOnScreen: !historicalItems.isEmpty) else {
+                    if viaSpinner { isLoading = false }
+                    return
+                }
+                let turnText = runner.runningTurnStart != nil ? runner.inFlightUserText : nil
+                if TranscriptSeam.copyReadCameEarly(
+                    turnRunning: runner.status.isRunning,
+                    readHeldRunningTurn: TranscriptSeam.cut(loaded.items, runningTurnText: turnText).heldRunningTurn,
+                    rereads: TranscriptSeam.copyRereads - copyRereadsLeft) {
+                    copyRereadsLeft -= 1
+                    if viaSpinner { isLoading = false }
+                    try? await Task.sleep(nanoseconds: 150_000_000)
+                    startHistoryLoad(url: url, viaSpinner: false)
+                    return
+                }
+            }
             // Kimi's window joins here: the wire named the model, the
             // config names that model's `max_context_size`, and the
             // catalog holding the config is MainActor state the
@@ -3823,6 +4031,12 @@ struct AgentSessionView: View {
                    w > 0 {
                     window = w
                 }
+            }
+            // agy's the same way: the transcript names the model, and the
+            // window is what agy stated for it in a turn (`AntigravityCatalog`).
+            if window == 0, agentKey == "agy", let model = loaded.contextModel,
+               let w = AntigravityCatalog.shared.state.window(forModelId: model) {
+                window = w
             }
             historyCache.store(
                 AgentHistoryCache.Entry(
@@ -4121,6 +4335,9 @@ private struct RunnerStreamView: View {
     /// argument is the mode it names, as the chip spells it
     /// (`AgentSessionView.implementProposedPlan`).
     let onImplementPlan: (String) -> Void
+    /// "Continue in a copy" under claude's refusal to continue a session on
+    /// the current sign-in (`ClaudeSessionCopy`).
+    let onContinueInCopy: () -> Void
 
     init(runner: AgentRunner,
          historicalItems: [AgentSessionHistoryItem],
@@ -4149,7 +4366,8 @@ private struct RunnerStreamView: View {
          rewindSupport: AgentSessionRewind.Support,
          onCancelEdit: @escaping () -> Void,
          onModeAdopted: @escaping (String) -> Void,
-         onImplementPlan: @escaping (String) -> Void) {
+         onImplementPlan: @escaping (String) -> Void,
+         onContinueInCopy: @escaping () -> Void) {
         self.runner = runner
         self.historicalItems = historicalItems
         self.isLoadingHistory = isLoadingHistory
@@ -4178,6 +4396,7 @@ private struct RunnerStreamView: View {
         self.onCancelEdit = onCancelEdit
         self.onModeAdopted = onModeAdopted
         self.onImplementPlan = onImplementPlan
+        self.onContinueInCopy = onContinueInCopy
     }
 
     // Nothing in this view is time-based, deliberately — a 1 Hz tick
@@ -4855,6 +5074,15 @@ private struct RunnerStreamView: View {
 
     private var planFollowUpCardId: String { "plan-follow-up:" + runner.key }
 
+    /// Its answers. Codex's Ask for approval is among them only where a
+    /// message sent in it would go: an answer that cannot be carried out
+    /// does nothing when it is chosen.
+    private var planFollowUpAnswers: [CardChoice] {
+        let asks = AskingModeGate.hold(agentKey: runner.agentKey, mode: AgentAskingMode.codexAskForApproval,
+                                       chatOnly: false) == nil
+        return CodexAppServer.planFollowUpChoices(modeBeforePlan: runner.codexModeBeforePlan, asksOffered: asks)
+    }
+
     private var approvalsForRunner: [MCPApprovalRequest] {
         mcpBridge.pending(forSession: runner.sessionId,
                           taskUuid: runner.taskUuidForBridge)
@@ -5356,7 +5584,8 @@ private struct RunnerStreamView: View {
                         // height stays exact and the cost is paid a
                         // row at a time as a turn streams.
                         if !runner.events.isEmpty
-                            || !approvalsForRunner.isEmpty || showsPlanFollowUp {
+                            || !approvalsForRunner.isEmpty || showsPlanFollowUp
+                            || runner.accountSwitchOffer != nil {
                             VStack(alignment: .leading, spacing: 12 * gapScale) {
                                 ForEach(displayedEvents) { event in
                                     eventRow(event, pairing: pairing, activity: activity, names: names)
@@ -5380,12 +5609,17 @@ private struct RunnerStreamView: View {
                                 if showsPlanFollowUp {
                                     CodexPlanFollowUpCard(
                                         cardId: planFollowUpCardId,
-                                        choices: CodexAppServer.planFollowUpChoices(
-                                            modeBeforePlan: runner.codexModeBeforePlan),
+                                        choices: planFollowUpAnswers,
                                         ownsKeys: true,
                                         keys: cardKeys, onImplement: onImplementPlan,
                                         onStay: { runner.dismissPlanFollowUp() })
                                 }
+                                // Claude refused to continue this session on
+                                // the current sign-in: its two ways out.
+                                ClaudeAccountSwitchRow(
+                                    runner: runner,
+                                    cardsWaiting: !approvalsForRunner.isEmpty,
+                                    onCopy: onContinueInCopy)
                                 // Only until the agent's first output
                                 // lands — see `awaitingFirstAgentEvent`.
                                 // Not shown under an approval card: there
@@ -5887,6 +6121,11 @@ private struct RunnerStreamView: View {
     /// terminal offers only the messages after it. Create Branch is how to
     /// start again from such a message.
     private func sendBlockedReason(forRow rowId: UUID) -> String? {
+        if rewindSupport == .unsupported {
+            return String(
+                localized: "Send can't take \(assistantLabel) back to an earlier message from SipAI. Create Branch starts a new session and keeps this one.",
+                comment: "Message editor: the agent offers no way back to an earlier message in the same session (it can branch); the placeholder is the agent's label")
+        }
         if rewindSupport == .needsNewer {
             return String(
                 localized: "Send needs a newer version of \(assistantLabel). Create Branch starts a new session and keeps this one.",

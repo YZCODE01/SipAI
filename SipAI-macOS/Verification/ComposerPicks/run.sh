@@ -17,7 +17,13 @@
 #    $SIPAI_SPARKLE_FRAMEWORK (its macos-arm64_x86_64 slice); without one it
 #    says SKIP. On appearing the composer asks each installed agent CLI for
 #    its models, as the app does — an installed codex answers from the
-#    throwaway home too.
+#    throwaway home too. Codex's `/persistent` is typed on a Codex session
+#    planted there, with a made-up sign-in and a model list of one model;
+#    where no codex is installed, stand-in-codex.sh answers for its version.
+#    On the same session, Codex's Ask for approval is picked in the mode menu,
+#    and Plan from it (a codex that offers it, else SKIP).
+#    That session's folder goes in ~/Library/Caches and is removed on the
+#    way out: the app lists no session whose folder is in a temp folder.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "${1:-$here/../..}" && pwd)"
@@ -25,6 +31,8 @@ out="$(mktemp -d)"
 # The throwaway home's path is kept SHORT on purpose: the app's approver
 # socket lives under it, and macOS refuses a socket path past 104 bytes.
 home="$(mktemp -d /tmp/cpk.XXXXXX)"
+mkdir -p "$HOME/Library/Caches"
+work="$(mktemp -d "$HOME/Library/Caches/sipai-cpk.XXXXXX")"
 bundle_id="com.sipai.harness.composerpicks"
 cleanup() {
   # A turn's stand-in waits as `sleep` (it execs), so it is stopped by the
@@ -34,7 +42,7 @@ cleanup() {
       [ "$(ps -o command= -p "$p" 2>/dev/null)" = "sleep 600" ] && kill "$p" 2>/dev/null
     done < "$home/stand-in.pids"
   fi
-  rm -rf "$out" "$home"
+  rm -rf "$out" "$home" "$work"
   defaults delete "$bundle_id" >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -92,7 +100,8 @@ echo "compiling the app's ${#files[@]} sources with the replay (about a minute)"
 if ! swiftc -swift-version 5 -D DEBUG -Onone -target "$(uname -m)-apple-macos15.0" \
      -F "$fw" -framework Sparkle -Xlinker -rpath -Xlinker "$fw" \
      -o "$app/Contents/MacOS/ComposerPicks" "${files[@]}" ${objc[@]+"${objc[@]}"} \
-     "$here/Page/main.swift" 2> "$out/build.err"; then
+     "$here/Page/main.swift" "$here/Page/PersistentPage.swift" "$here/Page/AskForApprovalPage.swift" \
+     2> "$out/build.err"; then
   grep -E 'error' "$out/build.err" | head -10
   echo "  FAIL the app's sources did not compile with the replay"
   exit 1
@@ -105,9 +114,40 @@ chmod +x "$home/.local/bin/claude"
 printf '%s' '{"oauthAccount":{"accountUuid":"00000000-0000-4000-8000-000000000001","emailAddress":"example-user@example.com","organizationUuid":"00000000-0000-4000-8000-000000000002","billingType":"stripe_subscription","organizationType":"claude_max"},"hasCompletedOnboarding":true}' \
   > "$home/.claude.json"
 
+# Codex: a made-up API key, one model that offers Persistent, and a session.
+# Its config names a provider on a port nothing listens on, so a message
+# sent by mistake would reach no model.
+cp "$here/stand-in-codex.sh" "$home/.local/bin/codex"
+chmod +x "$home/.local/bin/codex"
+rollouts="$home/.codex/sessions/2026/01/02"
+mkdir -p "$rollouts" "$work/proj"
+printf '%s' '{"auth_mode":"apikey","OPENAI_API_KEY":"made-up"}' > "$home/.codex/auth.json"
+cat > "$home/.codex/config.toml" <<'TOML'
+model = "gpt-6.3-astra"
+model_provider = "nowhere"
+[model_providers.nowhere]
+name = "nowhere"
+base_url = "http://127.0.0.1:9/v1"
+TOML
+levels=""
+for level in low medium high persistent; do
+  levels="$levels${levels:+,}{\"effort\":\"$level\",\"description\":\"$level\"}"
+done
+printf '{"client_version":"0.179.0","fetched_at":"2026-01-02T03:04:05Z","models":[{"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","visibility":"list","priority":1,"context_window":272000,"effective_context_window_percent":95,"default_reasoning_level":"medium","supported_reasoning_levels":[%s]}]}' \
+  "$levels" > "$home/.codex/models_cache.json"
+codex_session="$rollouts/rollout-2026-01-02T03-04-05-019a0000-0000-7000-8000-0000000000a1.jsonl"
+{
+  printf '{"timestamp":"2026-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"019a0000-0000-7000-8000-0000000000a1","timestamp":"2026-01-02T03:04:05.000Z","cwd":"%s","originator":"codex_exec","cli_version":"0.179.0","source":"exec"}}\n' "$work/proj"
+  printf '{"timestamp":"2026-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1"}}\n'
+  printf '{"timestamp":"2026-01-02T03:04:06.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"look at the build"}]}}\n'
+  printf '{"timestamp":"2026-01-02T03:04:07.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"It builds."}]}}\n'
+  printf '{"timestamp":"2026-01-02T03:04:07.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-1"}}\n'
+} > "$codex_session"
+
 # Foundation reads its home from CFFIXED_USER_HOME (it ignores HOME); the
 # children the app starts read HOME.
-HOME="$home" CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/ComposerPicks" "$home" &
+HOME="$home" CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/ComposerPicks" \
+  "$home" "$codex_session" "$work/proj" &
 pid=$!
 ( sleep 150; kill -9 "$pid" 2>/dev/null ) >/dev/null 2>&1 &
 watchdog=$!

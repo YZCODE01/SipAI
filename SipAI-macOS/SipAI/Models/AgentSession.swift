@@ -158,6 +158,20 @@ struct ScheduledAgentTask: Identifiable, Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(name) }
 }
 
+/// The newest turn a transcript records, read from its turn markers
+/// (`CodexSessionScanner.latestTurn`, `KimiSessionScanner.latestTurn`):
+/// whether it is still open, when it started, and how long the newest
+/// turn that has ENDED took, in the agent's own figures — kept while a
+/// newer turn is open, since it is what the composer's clock rests on.
+/// What a watcher that starts mid-turn reads to know it did, and what the
+/// clock rests on when a session opens and after a turn another process
+/// ran.
+struct RecordedTurn: Equatable {
+    var open: Bool
+    var startedAt: Date?
+    var seconds: Double?
+}
+
 /// One item in a Claude Code session's replayed history. Ordered
 /// chronologically by the scanner: every user message, assistant text
 /// block, tool_use, and tool_result gets its own entry.
@@ -166,18 +180,6 @@ struct ScheduledAgentTask: Identifiable, Hashable {
 /// why `==` / `hash` key off `id` alone — same pattern as
 /// `StreamEvent` in `AgentRunner.swift`, so SwiftUI's `ForEach` diffing
 /// behaves identically across live and historical streams.
-/// The newest turn a transcript records, read from its turn markers
-/// (`CodexSessionScanner.latestTurn`, `KimiSessionScanner.latestTurn`):
-/// whether it is still open, when it started, and — once it has ended —
-/// how long it took, in the agent's own figures. What a watcher that
-/// starts mid-turn reads to know it did, and what the composer's clock
-/// rests on after a turn another process ran.
-struct RecordedTurn: Equatable {
-    var open: Bool
-    var startedAt: Date?
-    var seconds: Double?
-}
-
 struct AgentSessionHistoryItem: Identifiable, Hashable {
     let id: UUID = UUID()
     let kind: Kind
@@ -233,13 +235,18 @@ struct AgentSessionHistoryItem: Identifiable, Hashable {
     /// the row's own text instead. Empty on every other row.
     var loadedSkills: [String] = []
 
-    /// On a `.compaction` row: the agent's own record of the summary says
-    /// every message the user sent before it is still in the conversation
-    /// whole — so a skill the user started there is still held, and is
-    /// not sent again (`SkillEvidenceReader.evidence`). Kimi's, when it
-    /// did not have to trim them (`KimiSessionScanner
-    /// .compactionKeepsUserMessages`); false for every other agent.
-    var compactionKeepsUserMessages = false
+    /// On a `.compaction` row: how many of the messages the user sent
+    /// before the summary are still in the conversation whole, by the
+    /// agent's own record of it — the oldest `first` of them and the newest
+    /// `last`. A skill one of those started is still held, and is not sent
+    /// again (`SkillEvidenceReader.evidence`). Kimi's record says so
+    /// (`KimiSessionScanner.keptUserMessages`); none for every other agent.
+    var keptUserMessages: (first: Int, last: Int) = (0, 0)
+
+    /// True on the user's first message of the session, where the reader
+    /// read the record from its beginning: what `keptUserMessages.first`
+    /// counts from.
+    var opensSession = false
 
     /// True on the `.userText` row of a `!` command — the user's own shell
     /// command (`ShellCommands`). Its output is the `.shellOutput` row after
@@ -390,6 +397,11 @@ struct ClaudeSessionDraft: Identifiable, Hashable {
     /// (`AgentManager.noteSentDraft`, `migrateRunner`): the page may have
     /// moved on by then, and opening anything else drops the draft.
     var sentOptions: AgentLaunchOptions?
+    /// The account the new session starts on (`AgentHome.index`): the
+    /// folder its tool keeps that sign-in in. Nil is the account the
+    /// agent's new sessions start on (`ConfigManager.agentDraftAccountHome`);
+    /// the Account chip sets it, and a scheduled run takes its task's.
+    var homeIndex: Int?
 
     struct ScheduledRunIdentity: Hashable {
         let taskName: String
@@ -655,13 +667,15 @@ enum AgentSessionScanner {
 
     /// Enumerate every `.jsonl` session across every project directory.
     /// Returns sessions sorted newest-first. Unparseable files are skipped.
-    static func scan(limit: Int? = nil) -> [AgentSession] {
+    /// `root` is the `projects/` folder of the account read — the tool's
+    /// own, or another account's (`AgentHome`).
+    static func scan(limit: Int? = nil, root: URL = sessionRoot) -> [AgentSession] {
         let fm = FileManager.default
         var sessions: [AgentSession] = []
         let ledgerTaskNames = scheduledTaskNamesFromRunLedger()
-        guard fm.fileExists(atPath: sessionRoot.path),
+        guard fm.fileExists(atPath: root.path),
               let projectDirs = try? fm.contentsOfDirectory(
-                at: sessionRoot,
+                at: root,
                 includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles]) else {
             return []
@@ -791,6 +805,9 @@ enum AgentSessionScanner {
         var skillLoads = ClaudeSkillLoadReader()
         var seenRecords = Set<String>()
         var conversation = ClaudeConversationLine()
+        // What claude took back after a refusal, by the prefix it names a
+        // message's blocks with: claude's own loader drops those records.
+        var retracted = Set<String>()
 
         text.enumerateLines { line, _ in
             let trimmed = line.trimmingCharacters(in: .whitespaces)
@@ -918,6 +935,15 @@ enum AgentSessionScanner {
 
             case "system":
                 items.append(contentsOf: skillLoads.flush())
+                // Claude's own notice — the model switched after its
+                // safeguards refused a message, switched for a turn, or a
+                // line of its own — drawn as the live feed draws it.
+                if let notice = claudeNotice(ofRecord: obj) {
+                    items.append(AgentSessionHistoryItem(
+                        kind: .userText(notice), recordUuid: recordUuid, isSystemNotice: true))
+                    retracted.formUnion(claudeRetractedMessages(ofRecord: obj).map(claudeRecordPrefix))
+                    return
+                }
                 // A local slash command's answer — the one system record
                 // that renders. Dropping it left the command visible
                 // with its reply gone: the reply IS on screen while the
@@ -997,6 +1023,11 @@ enum AgentSessionScanner {
         let dropped = conversation.dropped()
         if !dropped.isEmpty {
             items.removeAll { $0.recordUuid.map(dropped.contains) ?? false }
+        }
+        if !retracted.isEmpty {
+            items.removeAll { item in
+                !item.isSystemNotice && (item.recordUuid.map { retracted.contains(claudeRecordPrefix($0)) } ?? false)
+            }
         }
 
         // Turn-based cap: count only user-text items so a 50-turn limit
@@ -1103,6 +1134,7 @@ enum AgentSessionScanner {
         }
         return total
     }
+
     /// The newest `budget` bytes of a claude transcript's CONVERSATION,
     /// lossy-decoded, and whether the walk reached the file's start.
     ///
@@ -1114,12 +1146,13 @@ enum AgentSessionScanner {
     /// a long session they can outweigh it nine to one: counted against a
     /// window, they push the session's prompts, its newest
     /// `permissionMode` and its newest usage out of every bounded read. So
-    /// this walk goes back from the end a chunk at a time, drops those
-    /// lines by their first bytes (no parse), keeps whole lines until
-    /// `budget` bytes of everything else are in hand, and reads at most
-    /// sixteen times the budget of the file — enough for that ratio, and
-    /// still a bound. The newest line may be a live writer's half line;
-    /// it fails JSON parsing downstream, as with `boundedTail`.
+    /// this keeps whole lines from the walk back from the end
+    /// (`walkConversationBackwards`, which drops those lines by their first
+    /// bytes, with no parse) until `budget` bytes of everything else are in
+    /// hand, and reads at most sixteen times the budget of the file —
+    /// enough for that ratio, and still a bound. The newest line may be a
+    /// live writer's half line; it fails JSON parsing downstream, as with
+    /// `boundedTail`.
     ///
     /// `reachedStart` false means older conversation may sit above the
     /// window: the partiality verdict a transcript's "Show earlier" needs,
@@ -1127,59 +1160,15 @@ enum AgentSessionScanner {
     /// be records the window never had to hold).
     static func conversationTail(of url: URL, budget: Int)
     -> (text: String, reachedStart: Bool)? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return nil
-        }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
-        let ceiling = UInt64(max(budget, 1)) * 16
-        let chunkSize: UInt64 = 1 << 20
-        var position = size
-        var readBytes: UInt64 = 0
-        // The bytes of the oldest line seen so far, whose start lies
-        // before `position` (not read yet).
-        var pending = Data()
         // Newest first; each a copy, so no chunk outlives its pass.
         var kept: [Data] = []
         var keptBytes = 0
-
-        /// Keeps a conversation line; false once the budget is in hand.
-        func take(_ line: Data) -> Bool {
-            if line.isEmpty || isRequestRecord(line) { return true }
-            kept.append(line.withUnsafeBytes { Data($0) })
-            keptBytes += line.count + 1
-            return keptBytes < budget
-        }
-
-        var full = false
-        while position > 0, !full, readBytes < ceiling {
-            let count = min(chunkSize, position)
-            position -= count
-            try? handle.seek(toOffset: position)
-            guard var chunk = try? handle.read(upToCount: Int(count)) else { return nil }
-            readBytes += UInt64(chunk.count)
-            chunk.append(pending)
-            // Whole lines newest first; the piece before the first
-            // newline starts further back and waits for the next chunk.
-            // The newline search is Foundation's own: a collection walk
-            // over `Data` goes through its representation per byte, and
-            // in a build without optimisation that cost the sidebar's
-            // whole-store scan nine times its old length.
-            var end = chunk.endIndex
-            while let found = chunk.range(of: Self.newlineByte, options: .backwards,
-                                          in: chunk.startIndex..<end) {
-                let newline = found.lowerBound
-                if !take(chunk[(newline + 1)..<end]) { full = true; break }
-                end = newline
-            }
-            pending = chunk[chunk.startIndex..<end].withUnsafeBytes { Data($0) }
-        }
-        var reachedStart = false
-        if !full, position == 0 {
-            // The file's first line, with no newline above it.
-            _ = take(pending)
-            reachedStart = true
-        }
+        guard let reachedStart = walkConversationBackwards(
+            of: url, ceiling: UInt64(max(budget, 1)) * 16, { line in
+                kept.append(line.withUnsafeBytes { Data($0) })
+                keptBytes += line.count + 1
+                return keptBytes < budget
+            }) else { return nil }
         // Appended, never a joined sequence read byte by byte.
         var text = Data(capacity: keptBytes)
         for (index, line) in kept.reversed().enumerated() {
@@ -1198,7 +1187,6 @@ enum AgentSessionScanner {
     }
 
     private static let requestRecordMarker = Data(#"{"type":"api-request"#.utf8)
-    private static let newlineByte = Data([0x0A])
 
     /// The session's most recently recorded launch options, read from
     /// the JSONL every writer shares (this app, a terminal, the desktop
@@ -1350,242 +1338,6 @@ enum AgentSessionScanner {
             }
         }
         return (last, lastModel, lastSpeed)
-    }
-
-    /// Seconds the NEWEST finished turn in this transcript took — the
-    /// cold seed for the composer's turn clock, so a session this app
-    /// has not run still shows its last turn's time. 0 when no finished
-    /// turn is in reach.
-    ///
-    /// Walks backwards to the newest turn END and answers from whatever
-    /// kind it turns out to be. Both kinds are needed:
-    ///
-    /// * `{"type":"system","subtype":"turn_duration","durationMs":…}` —
-    ///   claude's own number, used verbatim. Only a minority of
-    ///   transcripts carry one, so it cannot be the sole source; a
-    ///   `turn_duration`-only seed leaves most of the store blank.
-    /// * otherwise the assistant record whose `stop_reason` terminates
-    ///   the turn, timed back to the user prompt that opened it. The
-    ///   walk takes the newest turn end of EITHER kind rather than
-    ///   preferring the recorded one: a turn can end after the newest
-    ///   recorded `turn_duration`, and the derived value is then the
-    ///   more current answer.
-    ///
-    /// `away_summary` / `stop_hook_summary` are deliberately NOT turn
-    /// ends here even though `AgentSessionTailer` treats them as
-    /// liveness signals: they are written when the user walks away,
-    /// minutes after the turn, and timing to them would inflate every
-    /// derived value by exactly that idle gap.
-    ///
-    /// There is no `type: "result"` branch: stream-json emits those,
-    /// the transcript does not.
-    ///
-    /// Reads files. Call it off the main thread (see
-    /// `AgentSessionView.startHistoryLoad`).
-    static func lastTurnDurationSeconds(of url: URL) -> Double {
-        // Escalating windows, for the same reason `lastLaunchOptions`
-        // needs them: the turn END is always near the tail, but the
-        // PROMPT that opened it is however far back that turn's own
-        // records reach, and a tool-heavy turn buries it well past the
-        // standard window. Counted in conversation bytes
-        // (`conversationTail`), as `lastLaunchOptions` counts them.
-        for budget in [256 * 1024, 4 * 1024 * 1024] {
-            guard let tail = conversationTail(of: url, budget: budget) else { break }
-            let seconds = turnDurationScan(tail.text)
-            if seconds > 0 || tail.reachedStart { return seconds }
-        }
-        return 0
-    }
-
-    private static func turnDurationScan(_ text: String) -> Double {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-
-        func object(_ line: Substring) -> [String: Any]? {
-            guard let data = line.trimmingCharacters(in: .whitespaces)
-                    .data(using: .utf8) else { return nil }
-            return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        }
-
-        // Newest turn end, whichever kind comes first walking back.
-        var endIndex: Int? = nil
-        var endedAt: Date? = nil
-        var index = lines.count - 1
-        while index >= 0 {
-            let line = lines[index]
-            // Cheap pre-filter; correctness comes from the parse below.
-            if line.contains("turn_duration") || line.contains("stop_reason") {
-                if let obj = object(line), (obj["isSidechain"] as? Bool) != true {
-                    let type = obj["type"] as? String
-                    if type == "system", obj["subtype"] as? String == "turn_duration" {
-                        let ms = obj["durationMs"]
-                        let value = (ms as? Int) ?? Int((ms as? Double) ?? 0)
-                        if value > 0 { return Double(value) / 1000.0 }
-                    }
-                    if type == "assistant",
-                       let msg = obj["message"] as? [String: Any],
-                       let stop = msg["stop_reason"] as? String,
-                       AgentSessionTailer.terminatingStopReasons.contains(stop),
-                       let ts = isoDate(obj["timestamp"]) {
-                        endIndex = index
-                        endedAt = ts
-                        break
-                    }
-                }
-            }
-            index -= 1
-        }
-        guard let endIdx = endIndex, let end = endedAt else { return 0 }
-
-        // Back to the user prompt that opened it. A `tool_result`
-        // round-trip is also `type: user` and must not count as the
-        // turn's start — that is claude answering itself mid-turn.
-        //
-        // On the way, every wait on the user that the transcript can
-        // show is left out: the composer's clock held still through it
-        // while the turn ran. A question and a plan handed over for
-        // approval are calls that do nothing BUT wait for the user, so
-        // the whole gap between the call's tool_use record and the
-        // record carrying its result is the wait. Walking backwards, the
-        // result is met first.
-        //
-        // A permission card's wait is not recoverable this way: the gap
-        // around an ordinary tool call is the wait plus the tool's own
-        // run, and nothing in the transcript says where one ends.
-        var answeredAt: [String: Date] = [:]
-        var waits: [(from: Date, to: Date)] = []
-        var back = endIdx - 1
-        while back >= 0 {
-            let line = lines[back]
-            let mayBeUser = line.contains("\"user\"")
-            let mayAsk = userWaitTools.contains { line.contains("\"\($0)\"") }
-            if mayBeUser || mayAsk, let obj = object(line) {
-                let type = obj["type"] as? String
-                if type == "user" {
-                    if isTurnStartUser(obj), let start = isoDate(obj["timestamp"]) {
-                        let seconds = end.timeIntervalSince(start) - unionLength(of: waits)
-                        return seconds > 0 ? seconds : 0
-                    }
-                    if let at = isoDate(obj["timestamp"]) {
-                        for id in toolResultIds(in: obj) { answeredAt[id] = at }
-                    }
-                } else if type == "assistant", mayAsk, let asked = isoDate(obj["timestamp"]) {
-                    for id in userWaitToolUseIds(in: obj) {
-                        if let at = answeredAt[id], at > asked {
-                            waits.append((asked, at))
-                        }
-                    }
-                }
-            }
-            back -= 1
-        }
-        return 0
-    }
-
-    /// The calls whose whole life is a wait on the user: claude's
-    /// question tool, and the call that hands a plan over for approval.
-    private static let userWaitTools: Set<String> = ["AskUserQuestion", "ExitPlanMode"]
-
-    /// How long the given waits cover between them. Two that overlap are
-    /// one stretch of waiting, not two — the live clock stops once while
-    /// any card is up.
-    private static func unionLength(of waits: [(from: Date, to: Date)]) -> TimeInterval {
-        var total: TimeInterval = 0
-        var covered: Date? = nil
-        for wait in waits.sorted(by: { $0.from < $1.from }) {
-            let from = max(wait.from, covered ?? wait.from)
-            if wait.to > from {
-                total += wait.to.timeIntervalSince(from)
-                covered = wait.to
-            }
-        }
-        return total
-    }
-
-    /// The tool calls a user record answers — its `tool_result` blocks.
-    private static func toolResultIds(in obj: [String: Any]) -> [String] {
-        guard let message = obj["message"] as? [String: Any],
-              let content = message["content"] as? [[String: Any]] else { return [] }
-        return content.compactMap { block in
-            block["type"] as? String == "tool_result" ? block["tool_use_id"] as? String : nil
-        }
-    }
-
-    /// The calls in an assistant record that only wait on the user
-    /// (`userWaitTools`).
-    private static func userWaitToolUseIds(in obj: [String: Any]) -> [String] {
-        guard let message = obj["message"] as? [String: Any],
-              let content = message["content"] as? [[String: Any]] else { return [] }
-        return content.compactMap { block in
-            guard block["type"] as? String == "tool_use",
-                  let name = block["name"] as? String, userWaitTools.contains(name) else { return nil }
-            return block["id"] as? String
-        }
-    }
-
-    /// A real user prompt: not a subagent record, not a `tool_result`
-    /// round-trip, not a meta/system-injected record.
-    private static func isTurnStartUser(_ obj: [String: Any]) -> Bool {
-        guard obj["type"] as? String == "user",
-              (obj["isSidechain"] as? Bool) != true,
-              (obj["isMeta"] as? Bool) != true,
-              // A compaction summary is written as a user record in the
-              // middle of a turn. Counted as a turn start it re-times
-              // the sidebar row (`activityAt`) and the composer's clock
-              // for an external turn to the moment the agent summarised
-              // itself.
-              (obj["isCompactSummary"] as? Bool) != true else { return false }
-        if let blocks = (obj["message"] as? [String: Any])?["content"] as? [[String: Any]],
-           blocks.contains(where: { $0["type"] as? String == "tool_result" }) {
-            return false
-        }
-        return true
-    }
-
-    /// Timestamp of the newest turn-START user record — when the turn
-    /// currently in flight began, read from the writer's OWN record
-    /// stamps. Powers the composer's turn clock for turns some other
-    /// process is running (an orphaned `claude -p` after an app
-    /// relaunch, another SipAI instance): this app has no local clock
-    /// for those, but the transcript does, so the chip can tick
-    /// truthfully instead of sitting dead. Escalating windows for the
-    /// same reason `lastLaunchOptions` needs them — the opening user
-    /// record sits a whole turn's records back from EOF on a
-    /// tool-heavy turn.
-    ///
-    /// Reads files; call off the main thread.
-    static func lastTurnStartDate(of url: URL) -> Date? {
-        for budget in [256 * 1024, 4 * 1024 * 1024] {
-            guard let tail = conversationTail(of: url, budget: budget) else { break }
-            if let found = turnStartScan(tail.text) { return found }
-            if tail.reachedStart { break }
-        }
-        return nil
-    }
-
-    private static func turnStartScan(_ text: String) -> Date? {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
-        for line in lines.reversed() {
-            // Cheap pre-filter; correctness comes from the parse.
-            guard line.contains("\"user\"") else { continue }
-            guard let data = line.trimmingCharacters(in: .whitespaces)
-                    .data(using: .utf8),
-                  let obj = (try? JSONSerialization.jsonObject(with: data))
-                    as? [String: Any],
-                  isTurnStartUser(obj) else { continue }
-            // Wrapper-only records (system-reminder injections) and the
-            // synthetic interrupt record are claude bookkeeping, not
-            // the user opening a turn — same rule as the tailer's
-            // liveness check. A message of attached files alone is the
-            // user's, words or not.
-            let msg = obj["message"] as? [String: Any] ?? [:]
-            let rawText = extractText(fromContent: msg["content"] ?? "")
-            let text = cleanSessionMetaText(rawText)
-            guard !text.isEmpty || !AttachmentInline.names(in: rawText).isEmpty,
-                  !text.hasPrefix("[Request interrupted"),
-                  !isHarnessNotice(rawText) else { continue }
-            return isoDate(obj["timestamp"])
-        }
-        return nil
     }
 
     /// True when the transcript's newest liveness signal says a turn
@@ -2700,7 +2452,6 @@ struct ClaudeSkillLoadReader {
     private struct Held {
         let name: String
         let args: String
-        let rawText: String
         let recordUuid: String?
         /// The command record's `promptId`, which the text it expands
         /// into carries too (`SkillRecords.isClaudeExpansion`).
@@ -2737,8 +2488,7 @@ struct ClaudeSkillLoadReader {
         }
         var step = Step(rows: flushHeld())
         if !isMeta, let command = SkillRecords.claudeCommand(in: rawText) {
-            held = Held(name: command.name, args: command.args,
-                        rawText: rawText, recordUuid: recordUuid,
+            held = Held(name: command.name, args: command.args, recordUuid: recordUuid,
                         promptId: record["promptId"] as? String)
             step.absorbed = true
         }
@@ -2762,13 +2512,12 @@ struct ClaudeSkillLoadReader {
     private mutating func flushHeld() -> [AgentSessionHistoryItem] {
         guard let command = held else { return [] }
         held = nil
-        var rows = flushLoads()
-        let cleaned = AgentSessionScanner.cleanUserText(command.rawText)
-        if !cleaned.isEmpty {
-            rows.append(AgentSessionHistoryItem(kind: .userText(cleaned),
-                                                recordUuid: command.recordUuid))
-        }
-        return rows
+        // As the user typed it, which is what the live row says: the
+        // record holds the name twice, with its slash and without.
+        let args = AgentSessionScanner.cleanUserText(command.args)
+        return flushLoads() + [AgentSessionHistoryItem(
+            kind: .userText("/" + command.name + (args.isEmpty ? "" : " " + args)),
+            recordUuid: command.recordUuid)]
     }
 
     private mutating func flushLoads() -> [AgentSessionHistoryItem] {

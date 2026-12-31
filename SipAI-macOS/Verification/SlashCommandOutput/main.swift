@@ -209,10 +209,11 @@ check("the answer renders as a system notice, not as the model talking",
 check("the answer keeps its record uuid (so a row can point back at it)",
       answerRow?.recordUuid == "sys-1")
 
-// The command the user typed still renders — `cleanUserText`
-// deliberately keeps the inner text of the command wrappers.
+// The command reads as the user typed it, on the row the live turn drew:
+// its record holds the name twice (`/mcp` and `mcp`).
 let commandRow = items.firstIndex { textOf($0)?.hasPrefix("/mcp") == true }
-check("the command itself still renders", commandRow != nil)
+check("the command itself still renders, as typed", commandRow.map { textOf(items[$0]) } == "/mcp",
+      commandRow.flatMap { textOf(items[$0]) } ?? "no row")
 if let c = commandRow, let a = items.firstIndex(where: { $0.id == answerRow?.id }) {
     check("the answer comes after the command", a > c)
 }
@@ -220,6 +221,14 @@ if let c = commandRow, let a = items.firstIndex(where: { $0.id == answerRow?.id 
 // The caveat is bookkeeping and must not become a bubble.
 check("the local-command caveat is not a row",
       !items.contains { textOf($0)?.contains("Caveat:") == true })
+
+let withWords = sandbox.appendingPathComponent("with-words.jsonl")
+try! mcpTranscript(sessionId: "hist-3", answer: nil)
+    .replacingOccurrences(of: "mcp", with: "model")
+    .replacingOccurrences(of: "<command-args>", with: "<command-args>sonnet")
+    .write(to: withWords, atomically: true, encoding: .utf8)
+check("…with what was typed after it", AgentSessionScanner.readHistory(of: withWords).compactMap(textOf) == ["/model sonnet"],
+      "\(AgentSessionScanner.readHistory(of: withWords).compactMap(textOf))")
 
 // An answerless run has nothing to add.
 let emptyFile = sandbox.appendingPathComponent("empty.jsonl")

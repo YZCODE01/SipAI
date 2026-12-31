@@ -16,16 +16,25 @@
 #  * The ARGV. Three claude flags are variadic and swallow the `--resume`
 #    id if anything but a flag follows them; the web tools must be
 #    PRE-APPROVED, since the turn carries no approver (a scripted call
-#    runs with the pair and is refused without it); codex takes an unknown
-#    `-c` key SILENTLY, so a switch renamed upstream leaves the tools
+#    runs with the pair and is refused without it); an older codex takes
+#    an unknown `-c` key SILENTLY, and a newer one, which refuses a key
+#    off its fixed list, still takes the key of a feature it has dropped,
+#    so a switch renamed upstream leaves the tools
 #    on under a chip that says otherwise; the codex persona must never
 #    ride a thread's FIRST turn (the birth rule).
 #  * The KIMI FILE DANCE. `tool-policy/state.json` is honoured by
-#    `--prompt`, outlives kimi's server, and must be restored; a Chat
-#    only turn records a snapshot of its kept web tools alone, so the
-#    name source is the newest ORDINARY turn's; the server refuses `disabled_tools`
-#    without `profile` + `model`, and a session it created and still
-#    holds takes no recorded turn from another process's `--prompt`.
+#    `--prompt`, outlives kimi's server, and must be restored. What it
+#    stops is what RUNS: a kimi from 2.9 lists every tool a session started
+#    with and refuses the call. A tool it does not name runs, so an MCP
+#    server's are named by pattern. A Chat only turn can record a snapshot
+#    of its kept web tools alone, so the name source is the newest ORDINARY
+#    turn's.
+#  * The KIMI LIST. A kimi from 2.9 keeps the list of tools it makes at a
+#    session's first request for good: made while they are switched off, it
+#    leaves every later message, in any mode, without them — nothing on
+#    screen says so.
+#  * The KIMI SERVER. Its session answer changed keys once, and the wait
+#    for the first message then never ended.
 #  * The GATES. The row is offered only where the installed CLI names
 #    the switches; a saved pick below the gate is ignored.
 #  * The READERS. An inlined attachment block is stripped from every
@@ -71,7 +80,7 @@ for required in "enum ChatOnlyArgv" "enum ChatOnlyPersona" "enum ChatOnlyAvailab
     exit 1
   fi
 done
-for required in Models/KimiToolPolicy.swift Models/KimiWebTurn.swift \
+for required in Models/KimiToolPolicy.swift Models/KimiSettledTools.swift Models/KimiWebTurn.swift \
                 Models/AttachmentInline.swift Models/PlanUsage.swift; do
   if [ ! -f "$src/SipAI/$required" ]; then
     echo "PRE-FIX: $required is absent — this checkout has no Chat only mode."
@@ -102,19 +111,28 @@ done
 if ! swiftc -O -o "$out/chatonly" \
   "$here/Stubs.swift" "$out/Extracted.swift" "$here/main.swift" \
   "$src/SipAI/Models/AgentLaunchOptions.swift" \
+  "$src/SipAI/Models/AgentAccounts.swift" \
   "$src/SipAI/Models/ConfigManager.swift" \
   "$src/SipAI/Models/ProviderCatalog.swift" \
   "$src/SipAI/Models/AttachmentInline.swift" \
   "$src/SipAI/Models/KimiToolPolicy.swift" \
+  "$src/SipAI/Models/KimiSettledTools.swift" \
   "$src/SipAI/Models/KimiWebTurn.swift" \
   "$src/SipAI/Models/PlanUsage.swift" \
+  "$src/SipAI/Models/UsageMonitor+Homes.swift" \
+  "$src/SipAI/Models/AgentHomeAccounts.swift" \
+  "$src/SipAI/Models/AgentHomes.swift" \
   "$src/SipAI/Models/KimiMembership.swift" \
   "$src/SipAI/Models/CLIStartFailure.swift" \
+  "$src/SipAI/Models/AntigravityUsage.swift" \
   "$src/SipAI/Models/SkillModel.swift" \
+  "$src/SipAI/Models/SkillModel+Antigravity.swift" \
   "$src/SipAI/Models/ShellCommands.swift" \
   "$src/SipAI/Models/AgentSession.swift" \
+  "$src/SipAI/Models/AgentSessionScanner+Turns.swift" \
   "$src/SipAI/Models/AgentEventParsing.swift" \
   "$src/SipAI/Models/CodexSessions.swift" \
+  "$src/SipAI/Models/CodexSessions+Homes.swift" \
   "$src/SipAI/Models/CodexRecordedTools.swift" \
   "$src/SipAI/Models/CodexEventParsing.swift" \
   "$src/SipAI/Models/KimiSessions.swift" \

@@ -747,6 +747,23 @@ final class SkillCatalog: ObservableObject {
         claudeTakesBatch(installed: AgentManager.installedClaudeVersion()) ? nil : newerAgentNeeded
     }
 
+    /// The oldest Antigravity CLI that has every skill SipAI lists under it
+    /// and loads the ones a message opens on: it reads the common
+    /// `~/.agents/skills`, and over its front end (`agy acp`) takes one or
+    /// several leading `/name`s, each pointed out to the model in the one
+    /// request. An older one may hand the `/name` to the model as words;
+    /// its skills are listed, dimmed, with the reason. One whose version
+    /// has not been read yet is not held to it.
+    nonisolated static let antigravitySkillsFloor = "1.5.16"
+
+    /// Why the Antigravity CLI's skills cannot be loaded from here, nil
+    /// when they can.
+    static func antigravitySkillsRefusal() -> String? {
+        guard let installed = AgentCLIUpdateMonitor.shared.installed[SkillAgent.antigravity],
+              let floor = CLIVersion.parse(antigravitySkillsFloor), installed < floor else { return nil }
+        return newerAgentNeeded
+    }
+
     /// The installed agent is too old to load a skill from SipAI: claude
     /// below the batch's floor, kimi with no front end of its own.
     static var newerAgentNeeded: String { SkillSubfolderReach.newerAgentNeeded }
@@ -791,6 +808,7 @@ final class SkillCatalog: ObservableObject {
             switch agent {
             case SkillAgent.claude: return Self.claudeBatchRefusal()
             case SkillAgent.kimi: return kimiCanLoad ? nil : Self.newerAgentNeeded
+            case SkillAgent.antigravity: return Self.antigravitySkillsRefusal()
             default: return nil
             }
         }()
@@ -887,21 +905,28 @@ final class SkillCatalog: ObservableObject {
             return String(localized: "Switched off.",
                           comment: "Skill chip: a skill switched off for this agent")
         }
-        // Claude's `user-invocable: false`, and a kimi skill of the type
-        // kimi leaves out of its commands (`reference`): the model may
-        // read it, and nobody can start it.
+        // Claude's `user-invocable: false`, a kimi skill of the type kimi
+        // leaves out of its commands (`reference`), and an Antigravity CLI
+        // skill marked `disable-slash-command`: the model may read it, and
+        // nobody can start it.
         if (agent == SkillAgent.claude && !entry.frontmatter.userInvocable)
-            || (agent == SkillAgent.kimi && !entry.frontmatter.kimiUserCanStart) {
-            return String(localized: "Only the model can use it.",
-                          comment: "Skill chip: a skill the user cannot start — Claude's user-invocable: false, or a Kimi Code skill of the reference type")
+            || (agent == SkillAgent.kimi && !entry.frontmatter.kimiUserCanStart)
+            || (agent == SkillAgent.antigravity && entry.frontmatter.slashCommandOff) {
+            return String(
+                localized: "Only the model can use it.",
+                comment: "Skill chip: a skill only the model can start (the agent's own setting)")
         }
         // Kimi starts a skill from `/skill:<name> …`, reading the name up
         // to the first space and taking nothing with a slash in it for a
         // command at all (its own parser, read in its bundle): a name it
-        // cannot spell that way is one it cannot be asked for.
-        if agent == SkillAgent.kimi, entry.name.contains(where: { $0.isWhitespace || $0 == "/" }) {
-            return String(localized: "Its name has a space or a slash in it, so it can’t be called by name.",
-                          comment: "Skill chip: a Kimi Code skill whose name cannot be written as a /skill: command")
+        // cannot spell that way is one it cannot be asked for. The
+        // Antigravity CLI reads a message's leading `/name`s up to white
+        // space too, so a name with a space in it is no command to it.
+        if agent == SkillAgent.kimi || agent == SkillAgent.antigravity,
+           entry.name.contains(where: { $0.isWhitespace || $0 == "/" }) {
+            return String(
+                localized: "Its name has a space or a slash in it, so it can’t be called by name.",
+                comment: "Skill chip: a skill whose name cannot be written as the agent's command")
         }
         if agent == SkillAgent.claude, entry.frontmatter.runsForked {
             return String(localized: "Runs on its own — type /\(offered ?? entry.name) instead.",

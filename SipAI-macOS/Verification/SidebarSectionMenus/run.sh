@@ -45,7 +45,9 @@ if ! swiftc -O -target arm64-apple-macos15.0 -o "$out/sidebarmenus" \
   "$here/Stubs.swift" "$out/Ordering.swift" \
   "$app/Models/AgentSessionGrouping.swift" \
   "$app/Models/AgentLaunchOptions.swift" \
+  "$app/Models/AgentAccounts.swift" \
   "$app/Models/SkillModel.swift" \
+  "$app/Models/SkillModel+Antigravity.swift" \
   "$app/Models/KimiToolPolicy.swift" \
   "$app/Models/ConfigManager.swift" \
   "$app/Models/ProviderCatalog.swift" \

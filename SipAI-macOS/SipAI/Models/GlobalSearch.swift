@@ -138,6 +138,9 @@ enum SearchTextExtractor {
         case "kimi":
             items = KimiSessionScanner.readHistory(
                 of: url, maxTurns: .max, byteBudget: searchByteBudget)
+        case "agy":
+            items = AntigravitySessionScanner.readHistory(
+                of: url, maxTurns: .max, byteBudget: searchByteBudget)
         case "claude_code":
             items = AgentSessionScanner.readHistory(
                 of: url, maxTurns: .max, byteBudget: searchByteBudget)

@@ -10,9 +10,10 @@ through KIMI_CODE_BASE_URL and reads back what kimi's own usage route
 makes of it: the wire shape SipAI's reader has to follow.
 
 It also answers GET .../me — the account kimi's own usage server names
-the membership from (`parseManagedUserInfoPayload`: `user_id` and
-`user_level_name` in snake_case) — with a synthetic account, so the
-harness can read the membership's name back through kimi's route.
+the membership from (`parseManagedUserInfoPayload`: `user_id`,
+`user_level_name` and the optional `email`, in snake_case) — with a
+synthetic account, so the harness can read the membership's name and
+e-mail back through kimi's route.
 
 Every request is appended to <record-file> as one JSON line holding its
 path and whether it carried the planted bearer, so the harness can tell
@@ -23,7 +24,10 @@ Usage:  kimi_upstream.py <record-file>
 The port is printed on stdout as `PORT=<n>` once bound.
 """
 import json
+import os
 import sys
+import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 EXPECTED_BEARER = "Bearer harness-token"
@@ -51,6 +55,7 @@ ACCOUNT = {
     "region": "cn",
     "user_level": 20,
     "user_level_name": "Allegretto",
+    "email": "harness@example.com",
     "domain": 1,
     "domain_name": "",
 }
@@ -84,8 +89,17 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def end_with_parent(parent=os.getppid()):
+    """End with the harness that started this stand-in: one stopped by a signal
+    stops nothing it started, and this would go on listening."""
+    while parent != 1 and os.getppid() == parent:
+        time.sleep(1)
+    os._exit(0)
+
+
 if __name__ == "__main__":
     RECORD = sys.argv[1]
+    threading.Thread(target=end_with_parent, daemon=True).start()
     server = HTTPServer(("127.0.0.1", 0), Handler)
     print(f"PORT={server.server_address[1]}", flush=True)
     server.serve_forever()

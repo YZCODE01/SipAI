@@ -48,6 +48,9 @@ enum ScheduledTaskCreator {
         /// created from a codex session must not fire under claude, so
         /// every request names its agent.
         var agent: String
+        /// The account each run starts on (`AgentHome.index`): the new
+        /// session's, for a task made from its composer.
+        var homeIndex: Int = 1
     }
 
     struct Success {
@@ -120,6 +123,7 @@ enum ScheduledTaskCreator {
         def.serviceTier = r.serviceTier
         def.skills = r.skills
         def.agent = r.agent
+        def.homeIndex = r.homeIndex
         def.prompt = r.prompt
 
         do {
